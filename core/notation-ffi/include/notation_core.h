@@ -48,6 +48,8 @@ typedef struct {
     uint32_t tool;   // NT_TOOL_*
     uint32_t color;  // 0xRRGGBBAA
     float width;     // nominal width in points
+    uint32_t dash;   // 0 solid, 1 dashed, 2 dotted
+    uint32_t flags;  // bit 0: width follows pressure (highlighter)
 } NtStyle;
 
 // 28 bytes: position in page points, depth (draw with depth test "less"),

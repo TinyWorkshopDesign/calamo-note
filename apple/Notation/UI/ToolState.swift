@@ -27,6 +27,9 @@ final class ToolState: ObservableObject {
     @Published private(set) var highlighterColors = ToolState.loadColors("colors.highlighter", ToolState.defaultHighlighterColors)
     @Published var penColor = 0
     @Published var penType: InkTool = .pen
+    @Published var penDash: LineDash = .solid
+    @Published var highlighterDash: LineDash = .solid
+    @Published var highlighterPressure = false
     @Published var pencilColor = 0
     @Published var highlighterColor = 0
     /// Current size per tool, saved in UserDefaults.
@@ -108,10 +111,11 @@ final class ToolState: ObservableObject {
     var selection: ToolSelection {
         ToolSelection(
             kind: kind,
-            penStyle: InkStyle(tool: penType, color: penColors[penColor], width: Float(width(.pen))),
+            penStyle: InkStyle(tool: penType, color: penColors[penColor], width: Float(width(.pen)), dash: penDash),
             pencilStyle: InkStyle(tool: .pencil, color: pencilColors[pencilColor], width: Float(width(.pencil))),
             highlighterStyle: InkStyle(tool: .highlighter, color: highlighterColors[highlighterColor],
-                                       width: Float(width(.highlighter))),
+                                       width: Float(width(.highlighter)),
+                                       dash: highlighterDash, pressure: highlighterPressure),
             eraserPartial: eraserPartial,
             eraserRadius: CGFloat(width(.eraser)))
     }

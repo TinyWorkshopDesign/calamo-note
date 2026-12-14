@@ -72,6 +72,9 @@ enum PencilSettings {
     static let shapesKey = "ink.shapes"
     /// Show the tool tip while the Pencil hovers (default on).
     static let hoverKey = "pencil.hover"
+    /// Fingers draw too; scrolling then takes two fingers. (Also the
+    /// `-fingerDraws YES` launch argument.)
+    static let fingerDrawsKey = "fingerDraws"
     /// A squeeze released sooner than this is a quick squeeze.
     static let quickSqueeze: TimeInterval = 0.35
 
@@ -98,6 +101,7 @@ struct PencilSettingsMenu: View {
     @AppStorage(PencilSettings.autoDeselectEraserKey) private var autoDeselectEraser = false
     @AppStorage(PencilSettings.shapesKey) private var shapes = true
     @AppStorage(PencilSettings.hoverKey) private var hover = true
+    @AppStorage(PencilSettings.fingerDrawsKey) private var fingerDraws = false
 
     var body: some View {
         Menu {
@@ -123,6 +127,10 @@ struct PencilSettingsMenu: View {
             Toggle(isOn: $hover) {
                 Label("Hover Preview", systemImage: "circle.dashed")
                 Text("Show the tool tip before the Pencil touches")
+            }
+            Toggle(isOn: $fingerDraws) {
+                Label("Draw with Finger", systemImage: "hand.draw")
+                Text("Scroll and zoom with two fingers")
             }
             Toggle(isOn: $autoDeselectEraser) {
                 Label("Auto-Deselect Eraser", systemImage: "eraser.line.dashed")

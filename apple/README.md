@@ -86,7 +86,10 @@ To enable it:
   writing angles the lead touches with an ellipse elongated in the lean
   direction (azimuth), so shading is wide across the lean, narrower along it,
   and lighter.
-- Highlighter (under all ink), eraser (partial or whole stroke).
+- Highlighter (under all ink; tap the selected icon for line style and
+  pressure sensitivity), eraser (partial or whole stroke).
+- Pen and highlighter lines can be solid, dashed or dotted.
+- Apple Pencil menu > Draw with Finger: one finger draws, two fingers scroll.
 - Lasso: circle strokes to select them (those mostly inside). Drag inside the
   frame to move, a corner to scale, the top handle to rotate (snaps to 15°).
   The menu above cuts, copies, duplicates, deletes or recolors; a lasso tap on

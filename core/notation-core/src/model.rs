@@ -124,6 +124,40 @@ pub struct StrokeStyle {
     pub color: Color,
     /// Nominal width in points (pen: width at normal writing pressure).
     pub width: f32,
+    /// Line pattern; omitted in files when solid.
+    #[serde(default, skip_serializing_if = "Dash::is_solid")]
+    pub dash: Dash,
+    /// Highlighter only: width follows pressure (pens always do).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pressure: bool,
+}
+
+impl StrokeStyle {
+    pub const fn new(tool: Tool, color: Color, width: f32) -> StrokeStyle {
+        StrokeStyle { tool, color, width, dash: Dash::Solid, pressure: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Dash {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl Dash {
+    pub fn is_solid(&self) -> bool {
+        *self == Dash::Solid
+    }
+    pub fn from_index(i: u32) -> Dash {
+        match i {
+            1 => Dash::Dashed,
+            2 => Dash::Dotted,
+            _ => Dash::Solid,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

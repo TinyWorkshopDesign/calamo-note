@@ -11,7 +11,7 @@
 
 use notation_core::geometry::Affine;
 use notation_core::mesh::{self, Mesh, Vertex};
-use notation_core::{Color, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
+use notation_core::{Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
@@ -40,6 +40,10 @@ pub struct NtStyle {
     /// 0xRRGGBBAA.
     pub color: u32,
     pub width: f32,
+    /// 0 solid, 1 dashed, 2 dotted.
+    pub dash: u32,
+    /// Bit 0: width follows pressure (highlighter).
+    pub flags: u32,
 }
 
 #[repr(C)]
@@ -95,6 +99,8 @@ fn style(s: NtStyle) -> StrokeStyle {
         tool: Tool::from_index(s.tool),
         color: Color(s.color),
         width: s.width.clamp(0.1, 200.0),
+        dash: Dash::from_index(s.dash),
+        pressure: s.flags & 1 != 0,
     }
 }
 
@@ -510,7 +516,7 @@ mod tests {
             assert_eq!(json["title"], "Title");
             assert_eq!(json["pages"][0]["template"], "lined");
             let page = CString::new(json["pages"][0]["id"].as_str().unwrap()).unwrap();
-            assert!(nt_stroke_begin(nb, page.as_ptr(), NtStyle { tool: 0, color: 0x000000ff, width: 2.0 }));
+            assert!(nt_stroke_begin(nb, page.as_ptr(), NtStyle { tool: 0, color: 0x000000ff, width: 2.0, dash: 0, flags: 0 }));
             let s = [
                 NtSample { x: 10.0, y: 10.0, pressure: 0.2, altitude: 1.5, azimuth: 0.0, timestamp: 1.0 },
                 NtSample { x: 50.0, y: 20.0, pressure: 0.2, altitude: 1.5, azimuth: 0.0, timestamp: 1.1 },

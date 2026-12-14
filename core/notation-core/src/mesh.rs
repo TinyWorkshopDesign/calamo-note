@@ -6,7 +6,7 @@
 //! while every later stroke still draws over earlier ones.
 
 use crate::ink;
-use crate::model::{Color, InkPoint, PageTemplate, StrokeStyle};
+use crate::model::{Color, Dash, InkPoint, PageTemplate, StrokeStyle};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -186,8 +186,74 @@ pub fn tessellate_stroke(points: &[InkPoint], style: &StrokeStyle) -> Mesh {
             (x, y, rad, u32::from_le_bytes([r, g, b, alpha]))
         })
         .collect();
-    let mut mesh = tessellate_ribbon(&pts);
+    let mut mesh = match style.dash {
+        Dash::Solid => tessellate_ribbon(&pts),
+        Dash::Dashed | Dash::Dotted => tessellate_pattern(&pts, style.dash),
+    };
     mesh.set_material(ink::material(style), ink::texture_scale(style));
+    mesh
+}
+
+type ProfilePoint = (f32, f32, f32, u32);
+
+fn lerp_profile(a: &ProfilePoint, b: &ProfilePoint, t: f32) -> ProfilePoint {
+    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t, if t < 0.5 { a.3 } else { b.3 })
+}
+
+/// Dashed: ribbon pieces with gaps. Dotted: round dots. Lengths follow the
+/// stroke's mean width so patterns look the same at any size.
+fn tessellate_pattern(pts: &[ProfilePoint], dash: Dash) -> Mesh {
+    let mut mesh = Mesh::new();
+    if pts.len() < 2 {
+        return tessellate_ribbon(pts);
+    }
+    let width = 2.0 * pts.iter().map(|p| p.2).sum::<f32>() / pts.len() as f32;
+    let (on, off) = match dash {
+        Dash::Dotted => (0.0, (width * 2.2).max(1.5)),
+        _ => (width * 3.0 + 2.0, width * 2.0 + 1.5),
+    };
+    // Walk along the path, alternating on/off lengths.
+    let mut piece: Vec<ProfilePoint> = vec![pts[0]];
+    let mut drawing = true;
+    let mut left = on;
+    if dash == Dash::Dotted {
+        mesh.disc(pts[0].0, pts[0].1, pts[0].2, pts[0].3);
+        drawing = false;
+        left = off;
+    }
+    for w in pts.windows(2) {
+        let (mut a, b) = (w[0], w[1]);
+        loop {
+            let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+            if len <= left || len < 1e-6 {
+                left -= len;
+                if drawing {
+                    piece.push(b);
+                }
+                break;
+            }
+            let cut = lerp_profile(&a, &b, left / len);
+            if drawing {
+                piece.push(cut);
+                mesh.append(&tessellate_ribbon(&piece), 0.0);
+                piece.clear();
+            } else if dash == Dash::Dotted {
+                mesh.disc(cut.0, cut.1, cut.2, cut.3);
+            } else {
+                piece = vec![cut];
+            }
+            if dash != Dash::Dotted {
+                drawing = !drawing;
+                left = if drawing { on } else { off };
+            } else {
+                left = off;
+            }
+            a = cut;
+        }
+    }
+    if drawing && piece.len() > 1 {
+        mesh.append(&tessellate_ribbon(&piece), 0.0);
+    }
     mesh
 }
 
@@ -361,7 +427,7 @@ mod tests {
 
     #[test]
     fn dot_and_line() {
-        let style = StrokeStyle { tool: Tool::Pen, color: Color(0x000000ff), width: 2.0 };
+        let style = StrokeStyle::new(Tool::Pen, Color(0x000000ff), 2.0);
         let dot = tessellate_stroke(&[InkPoint::new(5.0, 5.0, 0.2)], &style);
         assert!(valid(&dot) && !dot.is_empty());
         let pts: Vec<InkPoint> = (0..100).map(|i| InkPoint::new(i as f32 * 0.1, 0.0, 0.2)).collect();
@@ -376,13 +442,33 @@ mod tests {
 
     #[test]
     fn sharp_turn_gets_round_join() {
-        let style = StrokeStyle { tool: Tool::Highlighter, color: Color(0xffff0080), width: 10.0 };
+        let style = StrokeStyle::new(Tool::Highlighter, Color(0xffff0080), 10.0);
         let pts = [InkPoint::new(0.0, 0.0, 0.5), InkPoint::new(10.0, 0.0, 0.5), InkPoint::new(0.0, 1.0, 0.5)];
         let m = tessellate_stroke(&pts, &style);
         assert!(valid(&m));
         // Two caps plus one join.
         let discs = m.vertices.iter().filter(|v| v.x == 10.0 && v.y == 0.0).count();
         assert_eq!(discs, 1);
+    }
+
+    #[test]
+    fn dashed_and_dotted() {
+        let pts: Vec<InkPoint> = (0..=100).map(|i| InkPoint::new(i as f32, 0.0, 0.2)).collect();
+        let mut style = StrokeStyle::new(Tool::Pen, Color(0x000000ff), 2.0);
+        let solid = tessellate_stroke(&pts, &style);
+        style.dash = Dash::Dashed;
+        let dashed = tessellate_stroke(&pts, &style);
+        assert!(valid(&dashed));
+        // Gaps: some x ranges have no vertices at all.
+        let covered = |m: &Mesh, x: f32| m.vertices.iter().any(|v| (v.x - x).abs() < 1.0);
+        assert!((0..100).any(|x| !covered(&dashed, x as f32)));
+        assert!((0..100).all(|x| covered(&solid, x as f32)));
+        style.dash = Dash::Dotted;
+        let dotted = tessellate_stroke(&pts, &style);
+        assert!(valid(&dotted) && !dotted.is_empty());
+        // About one dot every 2.2 widths.
+        let centers = dotted.vertices.iter().filter(|v| v.edge == 0.0).count();
+        assert!(centers > 10 && centers < 40, "{centers}");
     }
 
     #[test]

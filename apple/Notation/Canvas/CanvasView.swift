@@ -83,7 +83,15 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
                       eraserPartial: true, eraserRadius: 10)
     }
     /// Debug: let finger touches draw (for the simulator, which has no Pencil).
-    var fingerDraws = UserDefaults.standard.bool(forKey: "fingerDraws")
+    var fingerDraws: Bool { UserDefaults.standard.bool(forKey: PencilSettings.fingerDrawsKey) }
+
+    /// With finger drawing on, one finger draws and two fingers scroll.
+    @objc private func settingsChanged() {
+        let n = fingerDraws ? 2 : 1
+        if scrollView.panGestureRecognizer.minimumNumberOfTouches != n {
+            scrollView.panGestureRecognizer.minimumNumberOfTouches = n
+        }
+    }
 
     private let renderer: Renderer
     private let metalView = MetalLayerView()
@@ -169,6 +177,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let pencil = UIPencilInteraction()
         pencil.delegate = self
         addInteraction(pencil)
+
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
+                                               name: UserDefaults.didChangeNotification, object: nil)
+        settingsChanged()
 
         // Pencil hover (and pointer hover): preview where and what the tool will draw.
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
@@ -843,6 +855,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             return (x, y, 0.12, 0.3)
         }
         azimuth = 0
+        // Dashed and dotted lines.
+        stroke(InkStyle(tool: .pen, color: 0x1E4FD8FF, width: 2, dash: .dashed), 300) { u in (60 + u * 240, 815 + 4 * sin(u * 6), 0.15, 1.1) }
+        stroke(InkStyle(tool: .pen, color: 0xD2281EFF, width: 2.5, dash: .dotted), 300) { u in (320 + u * 240, 815 + 4 * sin(u * 6), 0.15, 1.1) }
         // Hand-drawn rectangle and circle, snapped as after holding the Pencil still.
         let green = InkStyle(tool: .pen, color: 0x1E8C3AFF, width: 2)
         stroke(green, 400, snap: true) { u in

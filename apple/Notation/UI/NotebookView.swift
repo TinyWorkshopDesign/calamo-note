@@ -221,7 +221,7 @@ struct ToolPalette: View {
         HStack(spacing: 8) {
             penButton
             toolButton(.pencil, symbol: "pencil", label: "Pencil")
-            toolButton(.highlighter, symbol: "highlighter", label: "Highlighter")
+            highlighterButton
             toolButton(.eraser, symbol: "eraser", label: "Eraser")
             toolButton(.lasso, symbol: "lasso", label: "Lasso")
 
@@ -279,6 +279,10 @@ struct ToolPalette: View {
                 Picker("Pen type", selection: $tools.penType) {
                     ForEach(ToolState.penTypes) { Label($0.title, systemImage: $0.symbol).tag($0) }
                 }
+                Picker("Line", selection: $tools.penDash) {
+                    ForEach(LineDash.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+                .pickerStyle(.menu)
             } label: {
                 icon.overlay(alignment: .bottomTrailing) {
                     Image(systemName: "chevron.down")
@@ -295,6 +299,39 @@ struct ToolPalette: View {
                 icon
             }
             .accessibilityLabel("Pen")
+        }
+    }
+
+    /// Highlighter: tapped again while selected, it opens line and pressure options.
+    @ViewBuilder
+    private var highlighterButton: some View {
+        let icon = Image(systemName: "highlighter")
+            .frame(width: 36, height: 32)
+            .background(RoundedRectangle(cornerRadius: 8).fill(tools.kind == .highlighter ? Color.accentColor.opacity(0.2) : .clear))
+        if tools.kind == .highlighter {
+            Menu {
+                Picker("Line", selection: $tools.highlighterDash) {
+                    ForEach(LineDash.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+                Toggle(isOn: $tools.highlighterPressure) {
+                    Label("Pressure Sensitive", systemImage: "hand.point.up.left")
+                }
+            } label: {
+                icon.overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .offset(x: -1, y: -1)
+                }
+            }
+            .accessibilityLabel("Highlighter options")
+        } else {
+            Button {
+                tools.select(.highlighter)
+                onPick()
+            } label: {
+                icon
+            }
+            .accessibilityLabel("Highlighter")
         }
     }
 
