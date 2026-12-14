@@ -62,6 +62,54 @@ private final class InkInputView: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputEnded(touches, event, cancelled: true) }
 }
 
+/// Bottom strip of the zoom window: forwards Pencil input to the canvas
+/// (mapped to the target box on the page) and holds the move buttons.
+private final class ZoomPanelView: UIView {
+    weak var canvas: CanvasView?
+    let buttons = UIStackView()
+
+    init(canvas: CanvasView) {
+        self.canvas = canvas
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isMultipleTouchEnabled = true
+        let top = UIView()
+        top.backgroundColor = UIColor.separator
+        top.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(top)
+        buttons.axis = .vertical
+        buttons.spacing = 8
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(buttons)
+        for (symbol, label, action) in [("arrow.left", "Move left", #selector(CanvasView.zoomMoveLeft)),
+                                         ("arrow.right", "Move right", #selector(CanvasView.zoomMoveRight)),
+                                         ("return", "New line", #selector(CanvasView.zoomNewLine))] {
+            var config = UIButton.Configuration.gray()
+            config.image = UIImage(systemName: symbol)
+            config.cornerStyle = .capsule
+            let b = UIButton(configuration: config)
+            b.accessibilityLabel = label
+            b.addTarget(canvas, action: action, for: .touchUpInside)
+            buttons.addArrangedSubview(b)
+        }
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: topAnchor),
+            top.leadingAnchor.constraint(equalTo: leadingAnchor),
+            top.trailingAnchor.constraint(equalTo: trailingAnchor),
+            top.heightAnchor.constraint(equalToConstant: 1),
+            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            buttons.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputBegan(touches, event, fromPanel: true) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputMoved(touches, event) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputEnded(touches, event, cancelled: false) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputEnded(touches, event, cancelled: true) }
+}
+
 private final class WeakDisplayLinkTarget: NSObject {
     weak var canvas: CanvasView?
     init(_ canvas: CanvasView) { self.canvas = canvas }
@@ -134,6 +182,17 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private weak var activeTouch: UITouch?
     private var gesture: Gesture?
 
+    // Zoom window: write large in a bottom panel, ink lands in a target box.
+    static let zoomPanelHeight: CGFloat = 220
+    /// Panel magnification relative to the page shown at fit-to-width.
+    static let zoomFactor: CGFloat = 3
+    private lazy var zoomPanel = ZoomPanelView(canvas: self)
+    private(set) var zoomWindowOn = false
+    /// Target box: page index and rectangle in page coordinates.
+    private var zoomTarget = (page: 0, rect: CGRect.zero)
+    /// The active gesture comes from the zoom panel.
+    private var inputFromPanel = false
+
     // Hold to snap: the Pencil resting still at the end of a stroke.
     static let holdDuration: CFTimeInterval = 0.55
     /// Movement (screen points) that still counts as holding still.
@@ -185,6 +244,13 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         // Pencil hover (and pointer hover): preview where and what the tool will draw.
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         scrollView.addGestureRecognizer(hover)
+
+        zoomPanel.isHidden = true
+        addSubview(zoomPanel)
+        // With the zoom window open, a one-finger tap on the page moves the target there.
+        let targetTap = UITapGestureRecognizer(target: self, action: #selector(zoomTargetTap(_:)))
+        targetTap.allowedTouchTypes = fingers
+        scrollView.addGestureRecognizer(targetTap)
 
         // Two-finger tap undoes, three-finger tap redoes.
         for (count, action) in [(2, #selector(undoTap)), (3, #selector(redoTap))] {
@@ -252,6 +318,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         super.layoutSubviews()
         metalView.frame = bounds
         scrollView.frame = bounds
+        zoomPanel.frame = CGRect(x: 0, y: bounds.height - Self.zoomPanelHeight, width: bounds.width, height: Self.zoomPanelHeight)
         let scale = window?.screen.nativeScale ?? UIScreen.main.nativeScale
         metalView.metalLayer.contentsScale = scale
         let size = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
@@ -289,7 +356,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     private func centerContent() {
         let dx = max(0, (scrollView.bounds.width - scrollView.contentSize.width) / 2)
-        let inset = UIEdgeInsets(top: 0, left: dx, bottom: 0, right: dx)
+        // Room to scroll the page above the zoom panel.
+        let inset = UIEdgeInsets(top: 0, left: dx, bottom: zoomWindowOn ? Self.zoomPanelHeight : 0, right: dx)
         if scrollView.contentInset != inset { scrollView.contentInset = inset }
     }
 
@@ -412,12 +480,131 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         if let h = hoverPoint, gesture == nil, h.page < pages.count, let preview = hoverPreview(at: h.point) {
             frame.draw(preview, scale: scale, offset: offset(h.page), ink: false)
         }
-        if let cursor = eraserCursor, cursor.page < pages.count,
+        if zoomWindowOn, zoomTarget.page < pages.count {
+            let r = zoomTarget.rect
+            let box = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY),
+                       CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.minX, y: r.minY)]
+            if let m = GPUMesh(Core.polylineMesh(box, width: 1.5 / z, dash: 6 / z, gap: 4 / z, color: 0x0A84FFFF), device: renderer.device) {
+                frame.draw(m, scale: scale, offset: offset(zoomTarget.page), ink: false)
+            }
+        }
+        if let cursor = eraserCursor, cursor.page < pages.count, !inputFromPanel,
            let ring = GPUMesh(Core.ringMesh(x: Float(cursor.point.x), y: Float(cursor.point.y), radius: Float(cursor.radius),
                                             width: Float(1.5 / z), color: 0x5A5A5EFF), device: renderer.device) {
             frame.draw(ring, scale: scale, offset: offset(cursor.page), ink: false)
         }
+        if zoomWindowOn { renderZoomPanel(frame, session: session, contentScale: s) }
         frame.commit()
+    }
+
+    /// The zoom panel: the target box of the page, magnified, at the bottom.
+    private func renderZoomPanel(_ frame: Renderer.Frame, session: NotebookSession, contentScale s: CGFloat) {
+        let i = zoomTarget.page
+        guard i < pages.count else { return }
+        let pr = zoomPanel.frame
+        frame.setScissor(x: Double(pr.minX * s), y: Double(pr.minY * s), width: Double(pr.width * s), height: Double(pr.height * s))
+        // Background behind the page.
+        if let bg = GPUMesh(Core.polylineMesh([CGPoint(x: pr.minX, y: pr.midY), CGPoint(x: pr.maxX, y: pr.midY)],
+                                              width: pr.height, dash: 0, gap: 0, color: 0xE8E8EBFF), device: renderer.device) {
+            frame.draw(bg, scale: Float(s), offset: .zero, ink: false)
+        }
+        let mag = zoomMagnification
+        let origin = zoomTarget.rect.origin
+        let scale = Float(mag * s)
+        let off = SIMD2<Float>(Float((pr.minX - origin.x * mag) * s), Float((pr.minY - origin.y * mag) * s))
+        let page = pages[i]
+        if templateMeshes[page.template] == nil {
+            templateMeshes[page.template] = GPUMesh(Core.templateMesh(page.template), device: renderer.device)
+        }
+        if pageMeshes[page.id]?.revision != page.revision {
+            pageMeshes[page.id] = (page.revision, GPUMesh(session.core.pageMesh(page.id), device: renderer.device))
+        }
+        if let t = templateMeshes[page.template] { frame.draw(t, scale: scale, offset: off, ink: false) }
+        // Ink stays inside the page within the panel.
+        let pageRect = CGRect(x: pr.minX - origin.x * mag, y: pr.minY - origin.y * mag,
+                              width: Core.pageWidth * mag, height: Core.pageHeight * mag).intersection(pr)
+        if pageRect.isNull { return }
+        frame.setScissor(x: Double(pageRect.minX * s), y: Double(pageRect.minY * s),
+                         width: Double(pageRect.width * s), height: Double(pageRect.height * s))
+        if let mesh = pageMeshes[pages[i].id]?.mesh { frame.draw(mesh, scale: scale, offset: off, ink: true) }
+        if activePage == i, let active = activeMesh { frame.draw(active, scale: scale, offset: off, ink: true) }
+        frame.resetScissor()
+        if let cursor = eraserCursor, inputFromPanel, cursor.page == i,
+           let ring = GPUMesh(Core.ringMesh(x: Float(cursor.point.x), y: Float(cursor.point.y), radius: Float(cursor.radius),
+                                            width: Float(1.5 / mag), color: 0x5A5A5EFF), device: renderer.device) {
+            frame.draw(ring, scale: scale, offset: off, ink: false)
+        }
+    }
+
+    // MARK: - Zoom window
+
+    /// Screen points per page point in the zoom panel.
+    private var zoomMagnification: CGFloat { fitZoom * Self.zoomFactor }
+
+    func setZoomWindow(_ on: Bool) {
+        guard on != zoomWindowOn else { return }
+        zoomWindowOn = on
+        zoomPanel.isHidden = !on
+        if on {
+            let size = CGSize(width: (bounds.width - 70) / zoomMagnification, height: Self.zoomPanelHeight / zoomMagnification)
+            let page = max(0, min(shownPage, pages.count - 1))
+            zoomTarget = (page, CGRect(origin: CGPoint(x: 30, y: 3 * 26 - size.height * 0.6), size: size))
+            revealZoomTarget()
+        }
+        centerContent()
+        setNeedsRender()
+    }
+
+    @objc fileprivate func zoomMoveLeft() { moveZoomTarget(dx: -0.65) }
+    @objc fileprivate func zoomMoveRight() { moveZoomTarget(dx: 0.65) }
+
+    @objc fileprivate func zoomNewLine() {
+        var r = zoomTarget.rect
+        r.origin.x = 30
+        r.origin.y += 26
+        if r.maxY > Core.pageHeight - 10, zoomTarget.page + 1 < pages.count {
+            zoomTarget.page += 1
+            r.origin.y = 3 * 26 - r.height * 0.6
+        }
+        r.origin.y = min(r.origin.y, Core.pageHeight - r.height)
+        zoomTarget.rect = r
+        revealZoomTarget()
+        setNeedsRender()
+    }
+
+    /// Moves the box by a fraction of its width; past the right edge, wraps to a new line.
+    private func moveZoomTarget(dx: CGFloat) {
+        var r = zoomTarget.rect
+        r.origin.x += r.width * dx
+        if r.maxX > Core.pageWidth - 10 {
+            zoomNewLine()
+            return
+        }
+        r.origin.x = max(0, r.origin.x)
+        zoomTarget.rect = r
+        revealZoomTarget()
+        setNeedsRender()
+    }
+
+    @objc private func zoomTargetTap(_ g: UITapGestureRecognizer) {
+        guard zoomWindowOn else { return }
+        let doc = g.location(in: contentView)
+        guard let page = pageIndex(at: doc) else { return }
+        let o = pageOrigin(page)
+        var r = zoomTarget.rect
+        r.origin = CGPoint(x: min(max(0, doc.x - o.x - r.width * 0.1), Core.pageWidth - r.width),
+                           y: min(max(0, doc.y - o.y - r.height * 0.6), Core.pageHeight - r.height))
+        zoomTarget = (page, r)
+        setNeedsRender()
+    }
+
+    /// Keeps the target box visible above the panel.
+    private func revealZoomTarget() {
+        let o = pageOrigin(zoomTarget.page)
+        let z = scrollView.zoomScale
+        let r = zoomTarget.rect.offsetBy(dx: o.x, dy: o.y)
+        let rect = CGRect(x: r.minX * z, y: r.minY * z, width: r.width * z, height: r.height * z).insetBy(dx: 0, dy: -40)
+        scrollView.scrollRectToVisible(rect, animated: true)
     }
 
     /// Pencil held still at the end of a stroke: try to snap it to a shape.
@@ -441,6 +628,11 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     }
 
     private func pagePoint(_ t: UITouch, page: Int) -> CGPoint {
+        if inputFromPanel {
+            let p = t.preciseLocation(in: zoomPanel)
+            let m = zoomMagnification
+            return CGPoint(x: zoomTarget.rect.minX + p.x / m, y: zoomTarget.rect.minY + p.y / m)
+        }
         let p = t.preciseLocation(in: contentView)
         let o = pageOrigin(page)
         return CGPoint(x: p.x - o.x, y: p.y - o.y)
@@ -456,11 +648,16 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
                          timestamp: t.timestamp)
     }
 
-    fileprivate func inputBegan(_ touches: Set<UITouch>, _ event: UIEvent?) {
+    fileprivate func inputBegan(_ touches: Set<UITouch>, _ event: UIEvent?, fromPanel: Bool = false) {
         guard activeTouch == nil, let session, let t = touches.first(where: accepts) else { return }
         let tool = currentTool()
         let core = session.core
-        if tool.kind == .lasso, let drag = selectionDrag(for: t) {
+        inputFromPanel = fromPanel
+        if fromPanel {
+            guard tool.kind != .lasso, zoomTarget.page < pages.count else { return }
+            beginGesture(tool, core: core, touch: t, page: zoomTarget.page)
+            guard gesture != nil else { return }
+        } else if tool.kind == .lasso, let drag = selectionDrag(for: t) {
             gesture = .transform(page: drag.page, drag: drag.drag, start: drag.start)
             selectionDragging = true
             delegate?.canvasView(self, selectionFrameChanged: nil)
@@ -479,6 +676,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         ingest(t, event)
     }
 
+    /// Screen points per page point where the current input happens.
+    private var inputZoom: CGFloat { inputFromPanel ? zoomMagnification : scrollView.zoomScale }
+
     private func beginGesture(_ tool: ToolSelection, core: CoreNotebook, touch t: UITouch, page: Int) {
         delegate?.canvasView(self, offerPasteAt: nil)
         switch tool.kind {
@@ -486,7 +686,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             var style = tool.kind == .pen ? tool.penStyle : tool.kind == .pencil ? tool.pencilStyle : tool.highlighterStyle
             // Presets are sizes on screen: zoomed in, the stroke is finer on the
             // page, so details can be corrected precisely.
-            style.width /= Float(scrollView.zoomScale / fitZoom)
+            style.width /= Float(inputZoom / fitZoom)
             guard core.beginStroke(page: pages[page].id, style: style) else { return }
             gesture = .ink(page: page)
             activePage = page
@@ -496,7 +696,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         case .eraser:
             core.beginGroup()
             let p = pagePoint(t, page: page)
-            gesture = .erase(page: page, last: p, partial: tool.eraserPartial, radius: tool.eraserRadius / scrollView.zoomScale)
+            gesture = .erase(page: page, last: p, partial: tool.eraserPartial, radius: tool.eraserRadius / inputZoom)
         case .lasso:
             clearSelection()
             gesture = .lasso(page: page, points: [pagePoint(t, page: page)])
@@ -512,11 +712,17 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         guard let t = activeTouch, touches.contains(t), let session else { return }
         ingest(t, event, predict: false)
         switch gesture {
-        case .ink:
+        case .ink(let page):
             // A cancelled touch (system gesture) still keeps what was drawn.
             session.core.endStroke()
             activeMesh = nil
             activePage = nil
+            // Zoom window: writing near the right edge moves the box on.
+            if inputFromPanel {
+                let end = pagePoint(t, page: page)
+                let r = zoomTarget.rect
+                if end.x > r.maxX - r.width * 0.2 { moveZoomTarget(dx: 0.65) }
+            }
         case .erase:
             session.core.endGroup()
             DispatchQueue.main.async { [weak self] in
