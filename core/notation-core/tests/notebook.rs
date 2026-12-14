@@ -291,3 +291,36 @@ fn concurrent_page_moves_converge() {
     assert_eq!(a.page_ids(), Notebook::open(&dir, "cccc").unwrap().page_ids());
     assert_eq!(a.page_ids().len(), 4);
 }
+
+#[test]
+fn document_pages_keep_their_background() {
+    let dir = temp_dir("pdfpages");
+    let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Lined).unwrap();
+    let first = nb.page_ids()[0].clone();
+    let last = nb.add_page(PageTemplate::Lined);
+    let ids = nb.insert_document_pages(Some(&first), "assets/doc.pdf", &[(612.0, 792.0), (792.0, 612.0), (612.0, 792.0)]);
+    assert_eq!(ids.len(), 3);
+    // Inserted between the two existing pages, in document order.
+    let mut expected = vec![first.clone()];
+    expected.extend(ids.iter().cloned());
+    expected.push(last.clone());
+    assert_eq!(nb.page_ids(), expected);
+    let info = nb.info();
+    assert_eq!(info.pages[2].background, Some(Background { asset: "assets/doc.pdf".into(), page: 1 }));
+    assert_eq!(info.pages[2].paper.width, 792.0);
+    assert_eq!(info.pages[2].template, PageTemplate::Blank);
+    // Duplicating keeps the background; one undo removes the whole import.
+    draw(&mut nb, &ids[0], 100.0);
+    let dup = nb.duplicate_page(&ids[0]).unwrap();
+    assert_eq!(nb.info().pages.iter().find(|p| p.id == dup).unwrap().background.as_ref().unwrap().page, 0);
+    nb.flush().unwrap();
+    let again = Notebook::open(&dir, "dev").unwrap();
+    let bg = |i: &notation_core::NotebookInfo, id: &str| i.pages.iter().find(|p| p.id == id).unwrap().background.clone();
+    for id in &ids {
+        assert_eq!(bg(&again.info(), id), bg(&info, id));
+    }
+    nb.undo();
+    nb.undo();
+    nb.undo();
+    assert_eq!(nb.page_ids(), vec![first, last]);
+}

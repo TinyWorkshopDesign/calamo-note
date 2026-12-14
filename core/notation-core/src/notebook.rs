@@ -5,7 +5,7 @@ use crate::document::{redo_form, Document};
 use crate::erase::{self, Eraser};
 use crate::ink::{RawSample, StrokeBuilder};
 use crate::mesh::{self, Mesh, Vertex};
-use crate::model::{InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
+use crate::model::{Background, InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
 use crate::geometry::{point_in_polygon, Affine, Rect, V2};
 use crate::model::Color;
 use crate::shapes;
@@ -47,6 +47,8 @@ pub struct PageInfo {
     pub revision: u64,
     pub stroke_count: usize,
     pub paper: Paper,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<Background>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -111,7 +113,7 @@ impl Notebook {
         store::write_manifest(dir, &manifest)?;
         let mut nb = Notebook::empty(dir, device, manifest);
         let page = nb.next_id().entity(0);
-        nb.commit(vec![Change::SetTitle { title: title.into() }, Change::AddPage { page, template, position: None, paper: None }]);
+        nb.commit(vec![Change::SetTitle { title: title.into() }, Change::AddPage { page, template, position: None, paper: None, background: None }]);
         nb.flush()?;
         Ok(nb)
     }
@@ -311,7 +313,7 @@ impl Notebook {
         let paper = source.map(|p| p.paper.value);
         let template = template.or(source.map(|p| p.template.value)).unwrap_or_default();
         let page = self.next_id().entity(0);
-        self.perform(vec![Change::AddPage { page: page.clone(), template, position: Some(position), paper }]);
+        self.perform(vec![Change::AddPage { page: page.clone(), template, position: Some(position), paper, background: None }]);
         page
     }
 
@@ -332,20 +334,59 @@ impl Notebook {
     /// Copies a page with its strokes right after it. Returns the new page id.
     pub fn duplicate_page(&mut self, page: &str) -> Option<String> {
         let p = self.doc.page(page)?;
-        let (template, paper) = (p.template.value, p.paper.value);
+        let (template, paper, background) = (p.template.value, p.paper.value, p.background.clone());
         let strokes: Vec<Stroke> = self.doc.page_strokes(p).cloned().collect();
         let list = self.ordered_visible();
         let index = list.iter().position(|q| q.0 == page)? + 1;
         let position = Self::position_at(&list, index);
         let next = self.next_id();
         let new_page = next.entity(0);
-        let mut changes = vec![Change::AddPage { page: new_page.clone(), template, position: Some(position), paper: Some(paper) }];
+        let mut changes =
+            vec![Change::AddPage { page: new_page.clone(), template, position: Some(position), paper: Some(paper), background }];
         for (n, s) in strokes.into_iter().enumerate() {
             let copy = Stroke { id: next.entity(n + 1), page: new_page.clone(), ..s };
             changes.push(Change::AddStroke { stroke: StrokeRecord::from(&copy) });
         }
         self.perform(changes);
         Some(new_page)
+    }
+
+    /// Inserts one page per document page after `after` (None: at the start),
+    /// each sized `sizes[i]` (points) with page `i` of `asset` as background.
+    /// One undo step. Returns the new page ids.
+    pub fn insert_document_pages(&mut self, after: Option<&str>, asset: &str, sizes: &[(f32, f32)]) -> Vec<String> {
+        if sizes.is_empty() {
+            return Vec::new();
+        }
+        let list = self.ordered_visible();
+        let index = after.and_then(|a| list.iter().position(|p| p.0 == a)).map(|i| i + 1).unwrap_or(0);
+        let start = Self::position_at(&list, index);
+        let end = list.get(index).map(|p| p.1);
+        let next = self.next_id();
+        let n = sizes.len();
+        let mut ids = Vec::new();
+        let changes: Vec<Change> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &(w, h))| {
+                // Spread the new pages between the neighbours.
+                let position = match end {
+                    Some(e) => start + (e - start) * i as f64 / n as f64,
+                    None => start + i as f64,
+                };
+                let id = next.entity(i);
+                ids.push(id.clone());
+                Change::AddPage {
+                    page: id,
+                    template: PageTemplate::Blank,
+                    position: Some(position),
+                    paper: Some(Paper { width: w, height: h, ..Paper::default() }.clamped()),
+                    background: Some(Background { asset: asset.into(), page: i as u32 }),
+                }
+            })
+            .collect();
+        self.perform(changes);
+        ids
     }
 
     /// Sets the paper of one page, or of every page when `page` is None (one undo step).
@@ -548,6 +589,7 @@ impl Notebook {
                     id: p.id.clone(),
                     template: p.template.value,
                     paper: p.paper.value,
+                    background: p.background.clone(),
                     revision: p.revision,
                     stroke_count: self.doc.page_strokes(p).count(),
                 })

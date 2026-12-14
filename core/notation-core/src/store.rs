@@ -11,6 +11,8 @@ pub const FORMAT_NAME: &str = "notation-notebook";
 pub const FORMAT_VERSION: u32 = 1;
 pub const MANIFEST_FILE: &str = "manifest.json";
 pub const OPS_DIR: &str = "ops";
+/// Imported documents (written once, never modified; unique file names).
+pub const ASSETS_DIR: &str = "assets";
 pub const LOG_EXTENSION: &str = "jsonl";
 /// File name extension of a notebook package folder.
 pub const PACKAGE_EXTENSION: &str = "notation";

@@ -1,6 +1,6 @@
 //! Operations: the unit of the append-only log, and their JSON encoding.
 
-use crate::model::{InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
+use crate::model::{Background, InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -87,6 +87,9 @@ pub enum Change {
         /// Absent: default paper (A4 portrait, white).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<Paper>,
+        /// Imported document page drawn under the ink (fixed for the page's life).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<Background>,
     },
     SetPagePosition { page: String, position: f64 },
     SetPagePaper { page: String, paper: Paper },

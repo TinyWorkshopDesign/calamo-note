@@ -207,6 +207,15 @@ impl Paper {
     }
 }
 
+/// A page drawn from an imported document (e.g. a PDF page), under the ink.
+/// `asset` is a path inside the notebook package (`assets/<id>.pdf`); assets
+/// are written once and never modified. `page` is zero-based.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Background {
+    pub asset: String,
+    pub page: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PageTemplate {
