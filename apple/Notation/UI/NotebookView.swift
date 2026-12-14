@@ -218,7 +218,7 @@ struct ToolPalette: View {
     @State private var editingColor: SwatchEdit?
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             penButton
             toolButton(.pencil, symbol: "pencil", label: "Pencil")
             toolButton(.highlighter, symbol: "highlighter", label: "Highlighter")
@@ -256,18 +256,8 @@ struct ToolPalette: View {
                     }
                 }
             }
-            ForEach(tools.kind == .lasso ? 0..<0 : 0..<3, id: \.self) { i in
-                Button {
-                    tools.widthIndex = i
-                    onPick()
-                } label: {
-                    Circle()
-                        .fill(Color.primary.opacity(0.8))
-                        .frame(width: 5 + CGFloat(i) * 4, height: 5 + CGFloat(i) * 4)
-                        .frame(width: 26, height: 26)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(tools.widthIndex == i ? Color.accentColor.opacity(0.2) : .clear))
-                }
-                .accessibilityLabel("Size \(i + 1)")
+            if tools.kind != .lasso {
+                SizeSlider(tools: tools)
             }
 
         }
@@ -494,6 +484,33 @@ struct SwatchColorPicker: UIViewControllerRepresentable {
             color.getRed(&r, green: &g, blue: &b, alpha: &a)
             let c = { (v: CGFloat) in UInt32(max(0, min(255, (v * 255).rounded()))) }
             onChange(c(r) << 24 | c(g) << 16 | c(b) << 8 | 0xFF)
+        }
+    }
+}
+
+/// Size of the current tool: a preview dot and a slider.
+struct SizeSlider: View {
+    @ObservedObject var tools: ToolState
+
+    var body: some View {
+        let width = tools.width(tools.kind)
+        // Eraser values are radii; the dot shows the diameter, capped to fit.
+        let diameter = tools.kind == .eraser ? width * 2 : width
+        HStack(spacing: 6) {
+            ZStack {
+                if tools.kind == .eraser {
+                    Circle().stroke(Color.primary.opacity(0.7), lineWidth: 1.2)
+                        .frame(width: min(diameter, 26), height: min(diameter, 26))
+                } else {
+                    Circle().fill(Color(rgba: tools.colors.indices.contains(tools.colorIndex) ? tools.colors[tools.colorIndex] | 0xFF : 0x333333FF))
+                        .frame(width: min(max(diameter, 2), 26), height: min(max(diameter, 2), 26))
+                }
+            }
+            .frame(width: 26, height: 28)
+            Slider(value: Binding(get: { tools.widthSlider }, set: { tools.widthSlider = $0 }), in: 0...1)
+                .frame(width: 104)
+                .accessibilityLabel("Size")
+                .accessibilityValue(String(format: "%.1f points", width))
         }
     }
 }
