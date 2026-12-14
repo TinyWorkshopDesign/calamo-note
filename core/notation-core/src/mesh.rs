@@ -21,6 +21,9 @@ pub struct Vertex {
     /// Position across the stroke: 0 on the centre line, ±1 at the edges
     /// (interpolated; the shader uses |edge| for soft graphite edges).
     pub edge: f32,
+    /// Size of texture detail relative to the default (pencil grain follows
+    /// the stroke width, so fine strokes drawn zoomed in get fine grain).
+    pub texture_scale: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -54,7 +57,7 @@ impl Mesh {
     }
 
     fn push_edge(&mut self, x: f32, y: f32, color: u32, edge: f32) -> u32 {
-        self.vertices.push(Vertex { x, y, z: 0.0, color, material: 0, edge });
+        self.vertices.push(Vertex { x, y, z: 0.0, color, material: 0, edge, texture_scale: 1.0 });
         (self.vertices.len() - 1) as u32
     }
 
@@ -69,9 +72,10 @@ impl Mesh {
         self.indices.extend(other.indices.iter().map(|i| i + base));
     }
 
-    pub fn set_material(&mut self, material: u32) {
+    pub fn set_material(&mut self, material: u32, texture_scale: f32) {
         for v in &mut self.vertices {
             v.material = material;
+            v.texture_scale = texture_scale;
         }
     }
 
@@ -144,7 +148,7 @@ pub fn tessellate_stroke(points: &[InkPoint], style: &StrokeStyle) -> Mesh {
         })
         .collect();
     let mut mesh = tessellate_ribbon(&pts);
-    mesh.set_material(ink::material(style));
+    mesh.set_material(ink::material(style), ink::texture_scale(style));
     mesh
 }
 

@@ -87,6 +87,10 @@ To enable it:
   and lighter.
 - Highlighter (under all ink), eraser (partial or whole stroke).
 
+Size presets are sizes on screen: a stroke started at 3x zoom is a third as
+wide on the page, for precise corrections (the eraser works the same way).
+Pencil grain scales with the stroke width.
+
 All width and opacity curves are in `core/notation-core/src/ink.rs`.
 
 ## Input

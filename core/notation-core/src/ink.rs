@@ -47,7 +47,7 @@ fn base_width(style: &StrokeStyle, p: &InkPoint) -> f32 {
         Tool::Ballpoint => w * (0.75 + 0.35 * gain(p.pressure, 0.12)) * (1.0 + 0.15 * tilt(p.altitude)),
         Tool::Fountain => w * (0.7 + 0.5 * gain(p.pressure, 0.12)),
         Tool::Brush => w * (0.12 + 2.0 * gain(p.pressure, 0.18).powf(1.3)) * (1.0 + 1.0 * tilt(p.altitude)),
-        Tool::Pencil => w * (0.75 + 0.35 * gain(p.pressure, 0.12)),
+        Tool::Pencil => w * (0.95 + 0.45 * gain(p.pressure, 0.12)),
     }
 }
 
@@ -84,7 +84,7 @@ pub fn max_radius(style: &StrokeStyle) -> f32 {
         Tool::Ballpoint => w * 1.1 * 1.15,
         Tool::Fountain => w * 1.2 * 1.25,
         Tool::Brush => w * 2.12 * 2.0,
-        Tool::Pencil => w * 1.1 * (1.0 + PENCIL_MAJOR),
+        Tool::Pencil => w * 1.4 * (1.0 + PENCIL_MAJOR),
     }
 }
 
@@ -102,6 +102,18 @@ pub fn opacity(style: &StrokeStyle, p: &InkPoint) -> f32 {
 /// Surface material for the shader: 0 = solid, 1 = graphite grain.
 pub fn material(style: &StrokeStyle) -> u32 {
     if style.tool == Tool::Pencil { 1 } else { 0 }
+}
+
+/// Pencil width whose grain uses the paper texture at its default size.
+pub const PENCIL_REFERENCE_WIDTH: f32 = 2.4;
+
+/// Texture detail scale for the shader: pencil grain is proportional to the
+/// stroke width (clamped), so a thin line drawn zoomed in stays continuous.
+pub fn texture_scale(style: &StrokeStyle) -> f32 {
+    match style.tool {
+        Tool::Pencil => (style.width / PENCIL_REFERENCE_WIDTH).clamp(0.1, 4.0),
+        _ => 1.0,
+    }
 }
 
 /// Distance over which a brush stroke tapers in at its start and out at its end.

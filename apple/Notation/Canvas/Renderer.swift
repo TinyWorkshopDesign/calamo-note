@@ -14,6 +14,7 @@ struct VertexIn {
     float4 color [[attribute(2)]];
     uint material [[attribute(3)]];
     float edge [[attribute(4)]];
+    float texture_scale [[attribute(5)]];
 };
 
 struct Uniforms {
@@ -27,6 +28,7 @@ struct VertexOut {
     float4 color;
     float2 page;            // position in page points, for paper-fixed textures
     float edge;             // 0 centre line, +-1 stroke edges
+    float texture_scale [[flat]];
     uint material [[flat]];
 };
 
@@ -37,6 +39,7 @@ vertex VertexOut mesh_vertex(VertexIn in [[stage_in]], constant Uniforms &u [[bu
     o.color = in.color;
     o.page = in.position;
     o.edge = in.edge;
+    o.texture_scale = in.texture_scale;
     o.material = in.material;
     return o;
 }
@@ -52,17 +55,18 @@ fragment float4 mesh_fragment(VertexOut in [[stage_in]], texture2d<float> paper 
         // 1 - coverage, so light pressure catches the peaks and firm pressure
         // fills the valleys. Coverage thins out towards the stroke edges.
         constexpr sampler s(address::repeat, filter::linear);
-        float2 uv = in.page / PAPER_TILE;
+        float2 uv = in.page / (PAPER_TILE * in.texture_scale);
         float h = paper.sample(s, uv, level(0)).r;
         float e = abs(in.edge);
-        float coverage = c.a * (1.0 - 0.6 * e * e);
+        // Graphite thins out steadily from the centre line, so the edges fade.
+        float coverage = c.a * (1.0 - 0.8 * smoothstep(0.0, 1.0, e));
         float threshold = 1.0 - coverage;
         float w = max(fwidth(h) * 0.75, 0.04);
         float grain = smoothstep(threshold - w, threshold + w, h);
         // Zoomed out the tooth is smaller than a pixel: show its average instead.
         float texelsPerPixel = length(fwidth(uv)) * float(paper.get_width());
         float a = mix(grain, coverage, saturate((texelsPerPixel - 1.6) / 2.0));
-        a *= 1.0 - smoothstep(0.7, 1.0, e);
+        a *= 1.0 - smoothstep(0.3, 1.0, e);
         return float4(c.rgb, a * 0.92);
     }
     return c;
@@ -131,7 +135,9 @@ final class Renderer {
         vd.attributes[3].offset = 16
         vd.attributes[4].format = .float
         vd.attributes[4].offset = 20
-        for i in 0..<5 { vd.attributes[i].bufferIndex = 0 }
+        vd.attributes[5].format = .float
+        vd.attributes[5].offset = 24
+        for i in 0..<6 { vd.attributes[i].bufferIndex = 0 }
         vd.layouts[0].stride = CoreMesh.vertexStride
 
         func pipeline() -> MTLRenderPipelineState? {
