@@ -74,6 +74,7 @@ To enable it:
 | `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
 | `-selftestLasso YES` | with `-selftest`: lasso and rotate the green shapes |
 | `-sizePreview YES` | show the size preview bubble |
+| `-writingHand left` | preset the writing hand (skips the first-launch question) |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
 ## Tools
@@ -91,6 +92,9 @@ To enable it:
   pressure sensitivity), eraser (partial or whole stroke).
 - Pen and highlighter lines can be solid, dashed or dotted.
 - Apple Pencil menu > Draw with Finger: one finger draws, two fingers scroll.
+- Writing hand: asked at first launch (Apple Pencil menu > Writing Hand to
+  change). The size preview shown while dragging the size slider appears on
+  the side of the slider the hand leaves free (left of it for right-handed).
 - Lasso: circle strokes to select them (those mostly inside). Drag inside the
   frame to move, a corner to scale, the top handle to rotate (snaps to 15°).
   The menu above cuts, copies, duplicates, deletes or recolors; a lasso tap on

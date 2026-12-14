@@ -64,6 +64,20 @@ enum PencilAction: String, CaseIterable, Identifiable {
     }
 }
 
+/// The hand the user writes with; popups go on the side it does not cover.
+enum WritingHand: String, CaseIterable, Identifiable {
+    case right, left
+    static let key = "writingHand"
+    var id: String { rawValue }
+    var title: String { self == .right ? "Right Hand" : "Left Hand" }
+
+    /// Right unless the user chose left.
+    static var current: WritingHand {
+        UserDefaults.standard.string(forKey: key).flatMap(WritingHand.init(rawValue:)) ?? .right
+    }
+    static var isChosen: Bool { UserDefaults.standard.string(forKey: key) != nil }
+}
+
 enum PencilSettings {
     static let doubleTapKey = "pencil.doubleTap"
     static let squeezeKey = "pencil.squeeze"
@@ -102,6 +116,7 @@ struct PencilSettingsMenu: View {
     @AppStorage(PencilSettings.shapesKey) private var shapes = true
     @AppStorage(PencilSettings.hoverKey) private var hover = true
     @AppStorage(PencilSettings.fingerDrawsKey) private var fingerDraws = false
+    @AppStorage(WritingHand.key) private var hand: String = WritingHand.right.rawValue
 
     var body: some View {
         Menu {
@@ -117,6 +132,13 @@ struct PencilSettingsMenu: View {
             } label: {
                 Label("Squeeze (Apple Pencil Pro)", systemImage: "hand.pinch")
                 Text(squeeze.title)
+            }
+            .pickerStyle(.menu)
+            Picker(selection: $hand) {
+                ForEach(WritingHand.allCases) { Text($0.title).tag($0.rawValue) }
+            } label: {
+                Label("Writing Hand", systemImage: "hand.raised")
+                Text(WritingHand(rawValue: hand)?.title ?? "")
             }
             .pickerStyle(.menu)
             Divider()
@@ -141,5 +163,47 @@ struct PencilSettingsMenu: View {
             Image(systemName: "applepencil")
         }
         .accessibilityLabel("Apple Pencil settings")
+    }
+}
+
+/// Asked once, at first launch.
+struct WritingHandSheet: View {
+    var done: () -> Void
+
+    var body: some View {
+        VStack(spacing: 28) {
+            Image(systemName: "applepencil.and.scribble")
+                .font(.system(size: 54))
+                .foregroundStyle(.tint)
+            VStack(spacing: 8) {
+                Text("Which hand do you write with?").font(.title2.bold())
+                Text("Menus and previews appear on the side your hand leaves free. You can change this later in the Apple Pencil menu.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            HStack(spacing: 20) {
+                choice(.left, symbol: "hand.raised")
+                choice(.right, symbol: "hand.raised")
+            }
+        }
+        .padding(36)
+        .interactiveDismissDisabled()
+    }
+
+    private func choice(_ hand: WritingHand, symbol: String) -> some View {
+        Button {
+            UserDefaults.standard.set(hand.rawValue, forKey: WritingHand.key)
+            done()
+        } label: {
+            VStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 40))
+                    .scaleEffect(x: hand == .left ? -1 : 1, y: 1)
+                Text(hand.title).font(.headline)
+            }
+            .frame(width: 150, height: 130)
+        }
+        .buttonStyle(.bordered)
     }
 }

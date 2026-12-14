@@ -24,10 +24,15 @@ struct RootView: View {
     @State private var session: NotebookSession?
     @State private var openError: String?
     @State private var autoOpened = false
+    /// First launch: ask for the writing hand (skipped by the debug auto-open).
+    @State private var askHand = !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
 
     var body: some View {
         NavigationStack {
             NotebookListView(open: open)
+        }
+        .sheet(isPresented: $askHand) {
+            WritingHandSheet { askHand = false }
         }
         .fullScreenCover(item: $session) { s in
             NotebookView(session: s) {
