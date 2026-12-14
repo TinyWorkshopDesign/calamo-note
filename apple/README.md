@@ -75,10 +75,16 @@ To enable it:
 | `-selftestLasso YES` | with `-selftest`: lasso and rotate the green shapes |
 | `-sizePreview YES` | show the size preview bubble |
 | `-writingHand left` | preset the writing hand (skips the first-launch question) |
+| `-toolboxDemo YES` | add a blue copy of the pen to the toolbox |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
 ## Tools
 
+- Toolbox: the tool bar shows a list of tools, each with its own type, color,
+  size and line style; a colored bar under the icon tells copies apart. Tap
+  the selected tool for its options: type/line/pressure, Duplicate, Move
+  Left/Right, Remove, Customize Toolbox (reorder by dragging, swipe to remove,
+  add tools, reset). Color swatches are shared per kind. Saved in UserDefaults.
 - Pen (tap the selected pen icon to pick its type), with types: felt pen (clear pressure taper), ballpoint (even width),
   fountain pen (italic nib: width follows the stroke direction), brush pen
   (strong pressure and tilt response, tapered ends).

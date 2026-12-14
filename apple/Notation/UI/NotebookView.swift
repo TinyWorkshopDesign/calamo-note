@@ -51,6 +51,12 @@ struct NotebookView: View {
         .onAppear {
             // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze).
             if UserDefaults.standard.bool(forKey: "showPalette") { paletteAt = CGPoint(x: 420, y: 560) }
+            // Debug: `-toolboxDemo YES` adds a blue copy of the pen.
+            if UserDefaults.standard.bool(forKey: "toolboxDemo"), tools.slots.filter({ $0.kind == .pen }).count == 1,
+               let pen = tools.slots.first(where: { $0.kind == .pen }) {
+                tools.duplicate(pen.id)
+                tools.colorIndex = 1
+            }
             // Debug: `-sizePreview YES` shows the size preview.
             if UserDefaults.standard.bool(forKey: "sizePreview") { tools.adjustingSize = true }
         }
@@ -238,13 +244,13 @@ struct ToolPalette: View {
     var onPick: () -> Void = {}
     @State private var editingColor: SwatchEdit?
 
+    @State private var customizing = false
+
     var body: some View {
         HStack(spacing: 8) {
-            penButton
-            toolButton(.pencil, symbol: "pencil", label: "Pencil")
-            highlighterButton
-            toolButton(.eraser, symbol: "eraser", label: "Eraser")
-            toolButton(.lasso, symbol: "lasso", label: "Lasso")
+            ForEach(tools.slots) { slot in
+                slotButton(slot)
+            }
 
             Divider().frame(height: 24)
 
@@ -280,30 +286,33 @@ struct ToolPalette: View {
             if tools.kind != .lasso {
                 SizeSlider(tools: tools)
             }
-
         }
         .popover(item: $editingColor) { edit in
             SwatchColorPicker(initial: edit.rgba) { tools.setColor($0, at: edit.index) }
                 .frame(width: 340, height: 520)
         }
+        .sheet(isPresented: $customizing) {
+            ToolboxEditor(tools: tools)
+        }
     }
 
-    /// Pen tool: tap selects it; tapped again while selected, it opens the
-    /// pen type menu (a small arrow shows the menu is there).
+    /// A tool of the toolbox: tap selects it; tapped again while selected, it
+    /// opens its options (a small arrow shows the menu is there). A colored
+    /// bar tells tools of the same kind apart.
     @ViewBuilder
-    private var penButton: some View {
-        let icon = Image(systemName: tools.penType.symbol)
+    private func slotButton(_ slot: ToolSlot) -> some View {
+        let selected = slot.id == tools.selectedID
+        let icon = Image(systemName: slot.symbol)
             .frame(width: 36, height: 32)
-            .background(RoundedRectangle(cornerRadius: 8).fill(tools.kind == .pen ? Color.accentColor.opacity(0.2) : .clear))
-        if tools.kind == .pen {
+            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.accentColor.opacity(0.2) : .clear))
+            .overlay(alignment: .bottom) {
+                if slot.hasColor {
+                    Capsule().fill(Color(rgba: slot.color | 0xFF)).frame(width: 14, height: 3).offset(y: 2)
+                }
+            }
+        if selected {
             Menu {
-                Picker("Pen type", selection: $tools.penType) {
-                    ForEach(ToolState.penTypes) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                }
-                Picker("Line", selection: $tools.penDash) {
-                    ForEach(LineDash.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                }
-                .pickerStyle(.menu)
+                slotOptions(slot)
             } label: {
                 icon.overlay(alignment: .bottomTrailing) {
                     Image(systemName: "chevron.down")
@@ -311,63 +320,132 @@ struct ToolPalette: View {
                         .offset(x: -1, y: -1)
                 }
             }
-            .accessibilityLabel("Pen type: \(tools.penType.title)")
+            .accessibilityLabel("\(slot.title) options")
         } else {
             Button {
-                tools.select(.pen)
+                tools.select(id: slot.id)
                 onPick()
             } label: {
                 icon
             }
-            .accessibilityLabel("Pen")
+            .accessibilityLabel(slot.title)
         }
     }
 
-    /// Highlighter: tapped again while selected, it opens line and pressure options.
     @ViewBuilder
-    private var highlighterButton: some View {
-        let icon = Image(systemName: "highlighter")
-            .frame(width: 36, height: 32)
-            .background(RoundedRectangle(cornerRadius: 8).fill(tools.kind == .highlighter ? Color.accentColor.opacity(0.2) : .clear))
-        if tools.kind == .highlighter {
-            Menu {
-                Picker("Line", selection: $tools.highlighterDash) {
-                    ForEach(LineDash.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                }
-                Toggle(isOn: $tools.highlighterPressure) {
-                    Label("Pressure Sensitive", systemImage: "hand.point.up.left")
-                }
-            } label: {
-                icon.overlay(alignment: .bottomTrailing) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .bold))
-                        .offset(x: -1, y: -1)
-                }
+    private func slotOptions(_ slot: ToolSlot) -> some View {
+        switch slot.kind {
+        case .pen:
+            Picker("Pen type", selection: $tools.penType) {
+                ForEach(ToolState.penTypes) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
-            .accessibilityLabel("Highlighter options")
-        } else {
-            Button {
-                tools.select(.highlighter)
-                onPick()
-            } label: {
-                icon
+            Picker("Line", selection: $tools.penDash) {
+                ForEach(LineDash.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
-            .accessibilityLabel("Highlighter")
+            .pickerStyle(.menu)
+        case .highlighter:
+            Picker("Line", selection: $tools.highlighterDash) {
+                ForEach(LineDash.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+            }
+            Toggle(isOn: $tools.highlighterPressure) {
+                Label("Pressure Sensitive", systemImage: "hand.point.up.left")
+            }
+        case .eraser:
+            Picker("Eraser", selection: $tools.eraserPartial) {
+                Text("Partial").tag(true)
+                Text("Whole Strokes").tag(false)
+            }
+        case .pencil, .lasso:
+            EmptyView()
         }
-    }
-
-    private func toolButton(_ kind: ToolKind, symbol: String, label: String) -> some View {
+        Section {
+            Button {
+                tools.duplicate(slot.id)
+            } label: {
+                Label("Duplicate", systemImage: "plus.square.on.square")
+            }
+            Button {
+                tools.move(slot.id, by: -1)
+            } label: {
+                Label("Move Left", systemImage: "arrow.left")
+            }
+            Button {
+                tools.move(slot.id, by: 1)
+            } label: {
+                Label("Move Right", systemImage: "arrow.right")
+            }
+            if tools.slots.count > 1 {
+                Button(role: .destructive) {
+                    tools.remove(slot.id)
+                } label: {
+                    Label("Remove", systemImage: "minus.circle")
+                }
+            }
+        }
         Button {
-            tools.select(kind)
-            onPick()
+            customizing = true
         } label: {
-            Image(systemName: symbol)
-                .frame(width: 36, height: 32)
-                .background(RoundedRectangle(cornerRadius: 8).fill(tools.kind == kind ? Color.accentColor.opacity(0.2) : .clear))
+            Label("Customize Toolbox…", systemImage: "slider.horizontal.3")
         }
-        .accessibilityLabel(label)
     }
+}
 
+/// Reorder (drag), remove (swipe) and add tools.
+struct ToolboxEditor: View {
+    @ObservedObject var tools: ToolState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(tools.slots) { slot in
+                        HStack(spacing: 12) {
+                            Image(systemName: slot.symbol)
+                                .frame(width: 28)
+                                .foregroundStyle(.tint)
+                            Text(slot.title)
+                            Spacer()
+                            if slot.hasColor {
+                                Circle().fill(Color(rgba: slot.color | 0xFF)).frame(width: 16, height: 16)
+                            }
+                            if slot.kind != .lasso {
+                                Text(String(format: "%.1f pt", slot.width))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .onMove { tools.move(fromOffsets: $0, toOffset: $1) }
+                    .onDelete { tools.remove(atOffsets: $0) }
+                } footer: {
+                    Text("Drag to reorder, swipe to remove. Duplicate a tool from its menu to keep several pens or highlighters with different colors and sizes.")
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Toolbox")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button("Pen") { tools.add(.pen) }
+                        Button("Pencil") { tools.add(.pencil) }
+                        Button("Highlighter") { tools.add(.highlighter) }
+                        Button("Eraser") { tools.add(.eraser) }
+                        Button("Lasso") { tools.add(.lasso) }
+                        Divider()
+                        Button("Reset to Default", role: .destructive) { tools.resetToolbox() }
+                    } label: {
+                        Label("Add Tool", systemImage: "plus")
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
 }
 
 struct ScrollRequest: Equatable {
