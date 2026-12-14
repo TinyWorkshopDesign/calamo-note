@@ -73,6 +73,7 @@ To enable it:
 | `-selftest YES` | draw synthetic strokes (pressure 0.01-0.23, tilt, highlighter, partial erase) through the core |
 | `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
 | `-selftestLasso YES` | with `-selftest`: lasso and rotate the green shapes |
+| `-sizePreview YES` | show the size preview bubble |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
 ## Tools

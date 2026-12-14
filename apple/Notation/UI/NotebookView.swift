@@ -26,12 +26,23 @@ struct NotebookView: View {
                                 onPencilGesture: handlePencil, onFinishedErasing: finishedErasing)
                 .ignoresSafeArea(edges: .bottom)
                 .overlay { SelectionMenu(controller: canvas) }
+                .overlay(alignment: .top) {
+                    if tools.adjustingSize {
+                        SizePreview(tools: tools, scale: canvas.canvas?.fitScale ?? 1.3)
+                            .padding(.top, 12)
+                            .transition(.opacity)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .animation(.easeOut(duration: 0.15), value: tools.adjustingSize)
                 .overlay { floatingPalette }
         }
         .background(Color(uiColor: .systemBackground))
         .onAppear {
             // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze).
             if UserDefaults.standard.bool(forKey: "showPalette") { paletteAt = CGPoint(x: 420, y: 560) }
+            // Debug: `-sizePreview YES` shows the size preview.
+            if UserDefaults.standard.bool(forKey: "sizePreview") { tools.adjustingSize = true }
         }
         .alert("Rename Notebook", isPresented: $renaming) {
             TextField("Title", text: $newTitle)
@@ -544,10 +555,58 @@ struct SizeSlider: View {
                 }
             }
             .frame(width: 26, height: 28)
-            Slider(value: Binding(get: { tools.widthSlider }, set: { tools.widthSlider = $0 }), in: 0...1)
+            Slider(value: Binding(get: { tools.widthSlider }, set: { tools.widthSlider = $0 }), in: 0...1) { editing in
+                tools.adjustingSize = editing
+            }
                 .frame(width: 104)
                 .accessibilityLabel("Size")
                 .accessibilityValue(String(format: "%.1f points", width))
         }
+    }
+}
+
+/// Shown while dragging the size slider: a sample stroke at the size and color
+/// it will have on screen at fit zoom (the eraser shows its outline).
+struct SizePreview: View {
+    @ObservedObject var tools: ToolState
+    /// Screen points per page point at fit zoom.
+    var scale: CGFloat
+
+    var body: some View {
+        let width = tools.width(tools.kind)
+        VStack(spacing: 6) {
+            ZStack {
+                if tools.kind == .eraser {
+                    Circle()
+                        .stroke(Color.primary.opacity(0.7), lineWidth: 1.5)
+                        .frame(width: width * 2, height: width * 2)
+                } else {
+                    let rgba = tools.colors.indices.contains(tools.colorIndex) ? tools.colors[tools.colorIndex] : 0x333333FF
+                    let opacity = tools.kind == .pencil ? 0.8 : 1.0
+                    Wave()
+                        .stroke(Color(rgba: rgba).opacity(opacity),
+                                style: StrokeStyle(lineWidth: width * scale, lineCap: tools.kind == .highlighter ? .butt : .round, lineJoin: .round))
+                        .frame(width: 180, height: 50)
+                }
+            }
+            .frame(width: 220, height: max(70, tools.kind == .eraser ? width * 2 + 16 : width * scale + 40))
+            Text(String(format: "%.1f pt", width))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.15), radius: 10, y: 3)
+    }
+}
+
+private struct Wave: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.midY))
+        p.addCurve(to: CGPoint(x: r.maxX, y: r.midY),
+                   control1: CGPoint(x: r.minX + r.width * 0.35, y: r.minY),
+                   control2: CGPoint(x: r.minX + r.width * 0.65, y: r.maxY))
+        return p
     }
 }
