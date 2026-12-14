@@ -4,7 +4,7 @@
 //! the operation that set it, so applying the same set of operations always gives
 //! the same state, whatever order the device logs were read in.
 
-use crate::model::{PageTemplate, Paper, Stroke};
+use crate::model::{Background, PageTemplate, Paper, Stroke};
 use crate::ops::{Change, Op, OpId};
 use std::collections::HashMap;
 
@@ -38,6 +38,7 @@ pub struct Page {
     /// Explicit sort key; None = creation rank.
     pub position: Register<Option<f64>>,
     pub paper: Register<Paper>,
+    pub background: Option<Background>,
     /// Stroke ids in creation order.
     pub strokes: Vec<String>,
     /// Bumped whenever something on the page changes (for render caches).
@@ -144,7 +145,7 @@ impl Document {
             Change::SetTitle { title } => {
                 self.title.set(title.clone(), id);
             }
-            Change::AddPage { page, template, position, paper } => {
+            Change::AddPage { page, template, position, paper, background } => {
                 if self.page_index.contains_key(page) {
                     return;
                 }
@@ -155,6 +156,7 @@ impl Document {
                     visible: Register::new(true, id.clone()),
                     position: Register::new(*position, id.clone()),
                     paper: Register::new(paper.map(Paper::clamped).unwrap_or_default(), id.clone()),
+                    background: background.clone(),
                     strokes: Vec::new(),
                     revision: 0,
                 };

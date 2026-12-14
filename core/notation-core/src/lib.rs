@@ -18,5 +18,5 @@ pub mod store;
 pub use erase::Eraser;
 pub use ink::RawSample;
 pub use mesh::{Mesh, Vertex};
-pub use model::{Color, Dash, InkPoint, Paper, PageTemplate, Stroke, StrokeStyle, Tool, PAGE_HEIGHT, PAGE_WIDTH};
+pub use model::{Background, Color, Dash, InkPoint, Paper, PageTemplate, Stroke, StrokeStyle, Tool, PAGE_HEIGHT, PAGE_WIDTH};
 pub use notebook::{Notebook, NotebookInfo};

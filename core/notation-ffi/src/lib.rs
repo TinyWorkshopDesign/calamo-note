@@ -308,6 +308,25 @@ pub unsafe extern "C" fn nt_notebook_set_paper(
     (*nb).nb.set_paper(str_arg(page), Paper { width, height, color: Color(color), spacing })
 }
 
+/// Inserts one page per document page after `after` (NULL: first). `sizes`
+/// holds `count` width,height pairs in points; `asset` is the package-relative
+/// path of the document (e.g. "assets/<id>.pdf"). Returns the first new page id.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_insert_document_pages(
+    nb: *mut NtNotebook,
+    after: *const c_char,
+    asset: *const c_char,
+    sizes: *const f32,
+    count: usize,
+) -> *mut c_char {
+    let Some(asset) = str_arg(asset) else { return ptr::null_mut() };
+    let sizes = points_arg(sizes, count);
+    match (*nb).nb.insert_document_pages(str_arg(after), asset, &sizes).into_iter().next() {
+        Some(id) => out_string(id),
+        None => ptr::null_mut(),
+    }
+}
+
 /// Page background for a paper.
 #[no_mangle]
 pub extern "C" fn nt_paper_mesh(template: u32, width: f32, height: f32, color: u32, spacing: f32) -> *mut NtMesh {

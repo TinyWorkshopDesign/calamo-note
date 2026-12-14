@@ -13,6 +13,8 @@ The implementation is `core/notation-core/src/{store,ops,document}.rs`.
 ```
 Physics.notation/                 any folder name; the app uses <uuid>.notation
 ├── manifest.json                 written once at creation, never modified
+├── assets/                       imported documents, e.g. <uuid>.pdf; each
+│                                 written once, never modified
 └── ops/
     ├── 3f9c1a2b7d4e8f01.jsonl    append-only log of device 3f9c1a2b7d4e8f01
     └── a07b55e1c2d39f6e.jsonl    append-only log of another device
@@ -91,7 +93,7 @@ Pages and strokes are named after the operation that created them:
 | `type` | Fields | Effect |
 | --- | --- | --- |
 | `setTitle` | `title` | sets the notebook title (register) |
-| `addPage` | `page`, `template`, optional `position`, `paper` | creates a page, visible, with a template |
+| `addPage` | `page`, `template`, optional `position`, `paper`, `background` | creates a page, visible, with a template |
 | `setPagePosition` | `page`, `position` | moves a page (register) |
 | `setPagePaper` | `page`, `paper` | sets size, color and ruling spacing (register) |
 | `setPageTemplate` | `page`, `template` | sets the page template (register) |
@@ -100,6 +102,9 @@ Pages and strokes are named after the operation that created them:
 | `setStrokeVisible` | `stroke`, `visible` | hides (erases) or restores a stroke (register) |
 
 `template` is one of `blank`, `lined`, `grid`, `dotted`.
+
+`background` is `{"asset": "assets/<id>.pdf", "page": 0}`: a page of an
+imported document drawn under the ink (page numbers start at 0).
 
 `paper` is `{"width": 595, "height": 842, "color": "#ffffffff", "spacing": 0}`:
 page size in points, paper color, and the spacing of the ruling in points
