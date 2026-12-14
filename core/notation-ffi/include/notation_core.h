@@ -50,14 +50,17 @@ typedef struct {
     float width;     // nominal width in points
 } NtStyle;
 
-// 20 bytes: position in page points, depth (draw with depth test "less"),
-// color as RGBA8 (bytes r, g, b, a in memory order), material (NT_MATERIAL_*).
+// 24 bytes: position in page points, depth (draw with depth test "less"),
+// color as RGBA8 (bytes r, g, b, a in memory order), material (NT_MATERIAL_*),
+// edge: 0 on a stroke's centre line, +-1 at its edges (interpolate, use |edge|).
+// For NT_MATERIAL_GRAPHITE the color alpha is graphite coverage (0...1).
 typedef struct {
     float x;
     float y;
     float z;
     uint32_t color;
     uint32_t material;
+    float edge;
 } NtVertex;
 
 typedef struct {

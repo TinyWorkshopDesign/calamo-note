@@ -13,6 +13,7 @@ struct VertexIn {
     float depth [[attribute(1)]];
     float4 color [[attribute(2)]];
     uint material [[attribute(3)]];
+    float edge [[attribute(4)]];
 };
 
 struct Uniforms {
@@ -25,6 +26,7 @@ struct VertexOut {
     float4 position [[position]];
     float4 color;
     float2 page;            // position in page points, for paper-fixed textures
+    float edge;             // 0 centre line, +-1 stroke edges
     uint material [[flat]];
 };
 
@@ -34,28 +36,34 @@ vertex VertexOut mesh_vertex(VertexIn in [[stage_in]], constant Uniforms &u [[bu
     o.position = float4(px.x / u.viewport.x * 2.0 - 1.0, 1.0 - px.y / u.viewport.y * 2.0, in.depth, 1.0);
     o.color = in.color;
     o.page = in.position;
+    o.edge = in.edge;
     o.material = in.material;
     return o;
 }
 
-static float grain_hash(float2 p) {
-    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
-}
+// Page points covered by one tile of the paper texture.
+constant float PAPER_TILE = 192.0;
 
-static float value_noise(float2 p) {
-    float2 i = floor(p);
-    float2 f = fract(p);
-    float2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(grain_hash(i), grain_hash(i + float2(1, 0)), u.x),
-               mix(grain_hash(i + float2(0, 1)), grain_hash(i + float2(1, 1)), u.x), u.y);
-}
-
-fragment float4 mesh_fragment(VertexOut in [[stage_in]]) {
+fragment float4 mesh_fragment(VertexOut in [[stage_in]], texture2d<float> paper [[texture(0)]]) {
     float4 c = in.color;
     if (in.material == 1) {
-        // Graphite: the paper's tooth (fixed to the page) breaks up the stroke.
-        float n = 0.65 * value_noise(in.page * 2.6) + 0.35 * value_noise(in.page * 7.0);
-        c.a *= mix(0.25, 1.0, smoothstep(0.2, 0.6, n));
+        // Graphite on paper. `paper` is the height of the paper's tooth with a
+        // uniform distribution; the lead only touches the tooth above
+        // 1 - coverage, so light pressure catches the peaks and firm pressure
+        // fills the valleys. Coverage thins out towards the stroke edges.
+        constexpr sampler s(address::repeat, filter::linear);
+        float2 uv = in.page / PAPER_TILE;
+        float h = paper.sample(s, uv, level(0)).r;
+        float e = abs(in.edge);
+        float coverage = c.a * (1.0 - 0.6 * e * e);
+        float threshold = 1.0 - coverage;
+        float w = max(fwidth(h) * 0.75, 0.04);
+        float grain = smoothstep(threshold - w, threshold + w, h);
+        // Zoomed out the tooth is smaller than a pixel: show its average instead.
+        float texelsPerPixel = length(fwidth(uv)) * float(paper.get_width());
+        float a = mix(grain, coverage, saturate((texelsPerPixel - 1.6) / 2.0));
+        a *= 1.0 - smoothstep(0.7, 1.0, e);
+        return float4(c.rgb, a * 0.92);
     }
     return c;
 }
@@ -94,6 +102,8 @@ final class Renderer {
     private let inkPipeline: MTLRenderPipelineState
     private let noDepth: MTLDepthStencilState
     private let depthLess: MTLDepthStencilState
+    /// Paper tooth heights for the pencil (see `PaperTexture`).
+    private let paper: MTLTexture
     private var msaaTexture: MTLTexture?
     private var depthTexture: MTLTexture?
 
@@ -119,7 +129,9 @@ final class Renderer {
         vd.attributes[2].offset = 12
         vd.attributes[3].format = .uint
         vd.attributes[3].offset = 16
-        for i in 0..<4 { vd.attributes[i].bufferIndex = 0 }
+        vd.attributes[4].format = .float
+        vd.attributes[4].offset = 20
+        for i in 0..<5 { vd.attributes[i].bufferIndex = 0 }
         vd.layouts[0].stride = CoreMesh.vertexStride
 
         func pipeline() -> MTLRenderPipelineState? {
@@ -150,6 +162,8 @@ final class Renderer {
         ld.isDepthWriteEnabled = true
         guard let n = device.makeDepthStencilState(descriptor: nd),
               let l = device.makeDepthStencilState(descriptor: ld) else { return nil }
+        guard let paperTexture = PaperTexture.make(device: device) else { return nil }
+        paper = paperTexture
         noDepth = n
         depthLess = l
     }
@@ -244,6 +258,7 @@ final class Renderer {
             var u = Uniforms(transform: SIMD4(scale, scale, offset.x, offset.y), viewport: viewport)
             encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+            encoder.setFragmentTexture(renderer.paper, index: 0)
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32, indexBuffer: mesh.indices, indexBufferOffset: 0)
         }
 

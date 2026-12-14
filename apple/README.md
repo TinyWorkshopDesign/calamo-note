@@ -79,8 +79,12 @@ To enable it:
 - Pen, with types: felt pen (clear pressure taper), ballpoint (even width),
   fountain pen (italic nib: width follows the stroke direction), brush pen
   (strong pressure and tilt response, tapered ends).
-- Pencil: translucent graphite with paper grain (fragment shader noise fixed to
-  the page), darker with pressure; tilting the Pencil shades wider and lighter.
+- Pencil: graphite on a procedural paper tooth (`Canvas/PaperTexture.swift`,
+  fixed to the page). Pressure sets coverage: light strokes only catch the
+  tooth's peaks, firm strokes fill the valleys; edges thin out. Below normal
+  writing angles the lead touches with an ellipse elongated in the lean
+  direction (azimuth), so shading is wide across the lean, narrower along it,
+  and lighter.
 - Highlighter (under all ink), eraser (partial or whole stroke).
 
 All width and opacity curves are in `core/notation-core/src/ink.rs`.

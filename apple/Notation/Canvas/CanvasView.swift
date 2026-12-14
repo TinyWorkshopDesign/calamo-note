@@ -456,6 +456,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let page = pages[0].id
         let pen = InkStyle(tool: .pen, color: 0x1C1C1EFF, width: 2)
         var t = 0.0
+        var azimuth = 0.0
         func stroke(_ style: InkStyle, _ n: Int, _ f: (Double) -> (Double, Double, Double, Double)) {
             _ = core.beginStroke(page: page, style: style)
             var samples: [InkSample] = []
@@ -463,7 +464,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
                 let u = Double(i) / Double(n)
                 let (x, y, p, alt) = f(u)
                 t += 1.0 / 240
-                samples.append(InkSample(x: Float(x), y: Float(y), pressure: Float(p), altitude: Float(alt), azimuth: 0, timestamp: t))
+                samples.append(InkSample(x: Float(x), y: Float(y), pressure: Float(p), altitude: Float(alt), azimuth: Float(azimuth), timestamp: t))
             }
             core.addSamples(samples)
             core.endStroke()
@@ -499,12 +500,15 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
                 return (x, y, p, 1.05)
             }
         }
+        // Shading with the Pencil held flat, barrel towards the lower right
+        // (right hand): the lead's contact ellipse makes wide, light strokes.
+        azimuth = .pi / 4
         stroke(InkStyle(tool: .pencil, color: 0x38383CFF, width: 2.4), 400) { u in
-            // Zig-zag shading with the pencil tilted flat.
             let x = 400 + u * 130
-            let y = 660 + 120 * abs(sin(u * 20 * .pi / 2))
-            return (x, y, 0.12, 0.35)
+            let y = 660 + 120 * abs(sin(u * 10 * .pi / 2))
+            return (x, y, 0.12, 0.3)
         }
+        azimuth = 0
         // Partial erase through the middle of the second and third line.
         core.beginGroup()
         _ = core.erase(page: page, from: CGPoint(x: 420, y: 140), to: CGPoint(x: 440, y: 270), radius: 8, partial: true)
