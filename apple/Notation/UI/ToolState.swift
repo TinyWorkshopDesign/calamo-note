@@ -28,6 +28,23 @@ final class ToolState: ObservableObject {
         kind = k
     }
 
+    /// Tool to return to when a held squeeze ends; nil when not holding.
+    private var heldFrom: ToolKind?
+
+    /// Squeeze held: eraser until `endHeldEraser`, without touching the
+    /// previous-tool history.
+    func beginHeldEraser() {
+        guard heldFrom == nil, kind != .eraser else { return }
+        heldFrom = kind
+        kind = .eraser
+    }
+
+    func endHeldEraser() {
+        guard let from = heldFrom else { return }
+        heldFrom = nil
+        kind = from
+    }
+
     /// Back to the tool used before the current one.
     func switchToPrevious() {
         select(previousKind)

@@ -44,13 +44,21 @@ struct NotebookView: View {
 
     /// Runs the action configured for a Pencil double tap or squeeze.
     private func handlePencil(_ gesture: PencilGesture, at location: CGPoint?) {
-        switch PencilSettings.action(for: gesture) {
+        let action = PencilSettings.action(for: gesture)
+        if action == .holdEraser {
+            // Eraser for as long as the squeeze is held.
+            if gesture == .squeezeBegan { tools.beginHeldEraser() } else { tools.endHeldEraser() }
+            return
+        }
+        // Other actions run once: on double tap, or when the squeeze is released.
+        guard gesture == .doubleTap || gesture == .squeeze else { return }
+        switch action {
         case .toggleEraser: tools.toggleEraser()
         case .previousTool: tools.switchToPrevious()
         case .undo: session.undo()
         case .showPalette:
             paletteAt = paletteAt == nil ? (location ?? CGPoint(x: -1, y: -1)) : nil
-        case .system, .nothing: break
+        case .system, .nothing, .holdEraser: break
         }
     }
 

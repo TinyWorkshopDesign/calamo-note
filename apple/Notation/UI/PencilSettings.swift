@@ -4,7 +4,12 @@ import UIKit
 /// Pencil gestures the app reacts to. Squeeze exists on Apple Pencil Pro only.
 enum PencilGesture {
     case doubleTap
+    /// Squeeze pressed (Apple Pencil Pro).
+    case squeezeBegan
+    /// Squeeze released: the moment one-shot actions run.
     case squeeze
+    /// Squeeze interrupted by the system.
+    case squeezeCancelled
 }
 
 /// What a Pencil gesture does.
@@ -12,6 +17,8 @@ enum PencilAction: String, CaseIterable, Identifiable {
     /// Use the action chosen in the system Apple Pencil settings.
     case system
     case toggleEraser
+    /// Eraser only while the squeeze is held (squeeze only).
+    case holdEraser
     case previousTool
     case showPalette
     case undo
@@ -19,10 +26,14 @@ enum PencilAction: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Holding only exists for squeeze; double tap is a single event.
+    static let doubleTapChoices = allCases.filter { $0 != .holdEraser }
+
     var title: String {
         switch self {
         case .system: return "System Setting"
-        case .toggleEraser: return "Switch to Eraser"
+        case .toggleEraser: return "Eraser On/Off"
+        case .holdEraser: return "Eraser While Squeezing"
         case .previousTool: return "Switch to Previous Tool"
         case .showPalette: return "Show Tool Palette"
         case .undo: return "Undo"
@@ -34,6 +45,7 @@ enum PencilAction: String, CaseIterable, Identifiable {
         switch self {
         case .system: return "gearshape"
         case .toggleEraser: return "eraser"
+        case .holdEraser: return "eraser.line.dashed"
         case .previousTool: return "arrow.left.arrow.right"
         case .showPalette: return "paintpalette"
         case .undo: return "arrow.uturn.backward"
@@ -58,12 +70,16 @@ enum PencilSettings {
 
     /// Action to run for a gesture, after resolving "System Setting".
     static func action(for gesture: PencilGesture) -> PencilAction {
-        let key = gesture == .doubleTap ? doubleTapKey : squeezeKey
-        let chosen = UserDefaults.standard.string(forKey: key).flatMap(PencilAction.init(rawValue:)) ?? .system
-        guard chosen == .system else { return chosen }
-        switch gesture {
-        case .doubleTap: return .fromSystem(UIPencilInteraction.preferredTapAction)
-        case .squeeze: return .fromSystem(UIPencilInteraction.preferredSqueezeAction)
+        let isTap = gesture == .doubleTap
+        let chosen = UserDefaults.standard.string(forKey: isTap ? doubleTapKey : squeezeKey)
+            .flatMap(PencilAction.init(rawValue:)) ?? .system
+        switch chosen {
+        case .system:
+            return .fromSystem(isTap ? UIPencilInteraction.preferredTapAction : UIPencilInteraction.preferredSqueezeAction)
+        case .holdEraser where isTap:
+            return .toggleEraser
+        default:
+            return chosen
         }
     }
 }
@@ -76,7 +92,7 @@ struct PencilSettingsMenu: View {
     var body: some View {
         Menu {
             Picker(selection: $doubleTap) {
-                ForEach(PencilAction.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                ForEach(PencilAction.doubleTapChoices) { Label($0.title, systemImage: $0.symbol).tag($0) }
             } label: {
                 Label("Double Tap", systemImage: "hand.tap")
                 Text(doubleTap.title)

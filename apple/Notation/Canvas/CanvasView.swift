@@ -433,9 +433,14 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     }
 
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        // Act once, when the squeeze is released.
-        guard squeeze.phase == .ended else { return }
-        delegate?.canvasView(self, didReceive: .squeeze, at: squeeze.hoverPose?.location)
+        let gesture: PencilGesture
+        switch squeeze.phase {
+        case .began: gesture = .squeezeBegan
+        case .ended: gesture = .squeeze
+        case .cancelled: gesture = .squeezeCancelled
+        default: return
+        }
+        delegate?.canvasView(self, didReceive: gesture, at: squeeze.hoverPose?.location)
     }
 
     // MARK: - Self test
