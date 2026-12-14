@@ -1,6 +1,6 @@
 //! Operations: the unit of the append-only log, and their JSON encoding.
 
-use crate::model::{InkPoint, PageTemplate, Stroke, StrokeStyle};
+use crate::model::{InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -78,7 +78,18 @@ impl StrokeRecord {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Change {
     SetTitle { title: String },
-    AddPage { page: String, template: PageTemplate },
+    AddPage {
+        page: String,
+        template: PageTemplate,
+        /// Sort key among pages; absent: the page's creation rank.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<f64>,
+        /// Absent: default paper (A4 portrait, white).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paper: Option<Paper>,
+    },
+    SetPagePosition { page: String, position: f64 },
+    SetPagePaper { page: String, paper: Paper },
     SetPageTemplate { page: String, template: PageTemplate },
     SetPageVisible { page: String, visible: bool },
     AddStroke { stroke: StrokeRecord },

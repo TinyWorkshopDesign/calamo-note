@@ -178,6 +178,35 @@ impl Stroke {
     }
 }
 
+/// Paper of a page: size in points, color, and the spacing of its ruling
+/// (0 = the template's default).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Paper {
+    pub width: f32,
+    pub height: f32,
+    pub color: Color,
+    #[serde(default)]
+    pub spacing: f32,
+}
+
+impl Default for Paper {
+    fn default() -> Self {
+        Paper { width: PAGE_WIDTH, height: PAGE_HEIGHT, color: Color(0xFFFFFFFF), spacing: 0.0 }
+    }
+}
+
+impl Paper {
+    /// Sanitized copy (sizes and spacing within sensible limits).
+    pub fn clamped(self) -> Paper {
+        Paper {
+            width: self.width.clamp(100.0, 4000.0),
+            height: self.height.clamp(100.0, 4000.0),
+            color: Color(self.color.0 | 0xFF),
+            spacing: if self.spacing <= 0.0 { 0.0 } else { self.spacing.clamp(4.0, 200.0) },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PageTemplate {

@@ -228,3 +228,66 @@ fn lasso_move_recolor_copy_paste_delete() {
     nb.flush().unwrap();
     assert_eq!(visible_strokes(&Notebook::open(&dir, "dev").unwrap()), visible_strokes(&nb));
 }
+
+#[test]
+fn pages_insert_move_duplicate_and_paper() {
+    let dir = temp_dir("pages");
+    let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Lined).unwrap();
+    let p1 = nb.page_ids()[0].clone();
+    let p3 = nb.add_page(PageTemplate::Grid);
+    // Insert between the two.
+    let p2 = nb.add_page_after(Some(&p1), None);
+    assert_eq!(nb.page_ids(), vec![p1.clone(), p2.clone(), p3.clone()]);
+    // The inserted page takes the template of the page it follows.
+    assert_eq!(nb.info().pages[1].template, PageTemplate::Lined);
+    // Insert at the start.
+    let p0 = nb.add_page_after(None, Some(PageTemplate::Blank));
+    assert_eq!(nb.page_ids(), vec![p0.clone(), p1.clone(), p2.clone(), p3.clone()]);
+    // Move the first page to the end and back.
+    assert!(nb.move_page(&p0, 3));
+    assert_eq!(nb.page_ids(), vec![p1.clone(), p2.clone(), p3.clone(), p0.clone()]);
+    assert!(nb.undo());
+    assert_eq!(nb.page_ids()[0], p0);
+    assert!(nb.redo());
+    // Duplicate a page with its strokes.
+    draw(&mut nb, &p1, 100.0);
+    let copy = nb.duplicate_page(&p1).unwrap();
+    assert_eq!(nb.page_ids(), vec![p1.clone(), copy.clone(), p2.clone(), p3.clone(), p0.clone()]);
+    assert_eq!(nb.info().pages[1].stroke_count, 1);
+    // Paper: landscape A5 cream on one page, then on all.
+    let a5 = Paper { width: 595.0, height: 420.0, color: Color(0xFBF7ECFF), spacing: 30.0 };
+    assert!(nb.set_paper(Some(&p2), a5));
+    assert_eq!(nb.info().pages[2].paper, a5);
+    assert!(nb.set_paper(None, Paper::default()));
+    assert!(nb.info().pages.iter().all(|p| p.paper == Paper::default()));
+    assert!(nb.undo());
+    assert_eq!(nb.info().pages[2].paper, a5);
+    nb.flush().unwrap();
+    let again = Notebook::open(&dir, "dev").unwrap();
+    assert_eq!(again.page_ids(), nb.page_ids());
+    assert_eq!(again.info().pages[2].paper, a5);
+    // A page added by an older version (no position) keeps creation order.
+    let text = std::fs::read_to_string(store::log_path(&dir, "dev")).unwrap();
+    assert!(text.lines().next().unwrap().contains("\"addPage\"") && !text.lines().next().unwrap().contains("position"));
+}
+
+#[test]
+fn concurrent_page_moves_converge() {
+    let dir = temp_dir("pagemerge");
+    let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Blank).unwrap();
+    let p1 = a.page_ids()[0].clone();
+    let p2 = a.add_page(PageTemplate::Blank);
+    let p3 = a.add_page(PageTemplate::Blank);
+    a.flush().unwrap();
+    let mut b = Notebook::open(&dir, "bbbb").unwrap();
+    a.move_page(&p1, 2);
+    b.move_page(&p3, 0);
+    b.add_page_after(Some(&p2), None);
+    a.flush().unwrap();
+    b.flush().unwrap();
+    a.reload().unwrap();
+    b.reload().unwrap();
+    assert_eq!(a.page_ids(), b.page_ids());
+    assert_eq!(a.page_ids(), Notebook::open(&dir, "cccc").unwrap().page_ids());
+    assert_eq!(a.page_ids().len(), 4);
+}

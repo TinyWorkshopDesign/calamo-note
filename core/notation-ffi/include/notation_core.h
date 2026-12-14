@@ -95,6 +95,13 @@ char *nt_notebook_info_json(const NtNotebook *nb);
 // Edits.
 void nt_notebook_set_title(NtNotebook *nb, const char *title);
 char *nt_notebook_add_page(NtNotebook *nb, uint32_t tmpl);
+// Inserts a page after `after` (NULL: first); tmpl < 0 copies the previous page's template.
+char *nt_notebook_add_page_after(NtNotebook *nb, const char *after, int32_t tmpl);
+bool nt_notebook_move_page(NtNotebook *nb, const char *page, size_t index);
+char *nt_notebook_duplicate_page(NtNotebook *nb, const char *page);
+// Paper of a page (NULL page: all pages); color 0xRRGGBBAA; spacing 0 = template default.
+bool nt_notebook_set_paper(NtNotebook *nb, const char *page, float width, float height, uint32_t color, float spacing);
+NtMesh *nt_paper_mesh(uint32_t tmpl, float width, float height, uint32_t color, float spacing);
 bool nt_notebook_set_page_template(NtNotebook *nb, const char *page, uint32_t tmpl);
 bool nt_notebook_delete_page(NtNotebook *nb, const char *page);
 bool nt_notebook_undo(NtNotebook *nb);
