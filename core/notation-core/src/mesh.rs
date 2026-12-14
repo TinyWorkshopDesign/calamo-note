@@ -18,6 +18,9 @@ pub struct Vertex {
     pub color: u32,
     /// Surface for the fragment shader: 0 = solid, 1 = graphite grain.
     pub material: u32,
+    /// Position across the stroke: 0 on the centre line, ±1 at the edges
+    /// (interpolated; the shader uses |edge| for soft graphite edges).
+    pub edge: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -47,7 +50,11 @@ impl Mesh {
     }
 
     fn push(&mut self, x: f32, y: f32, color: u32) -> u32 {
-        self.vertices.push(Vertex { x, y, z: 0.0, color, material: 0 });
+        self.push_edge(x, y, color, 0.0)
+    }
+
+    fn push_edge(&mut self, x: f32, y: f32, color: u32, edge: f32) -> u32 {
+        self.vertices.push(Vertex { x, y, z: 0.0, color, material: 0, edge });
         (self.vertices.len() - 1) as u32
     }
 
@@ -89,7 +96,7 @@ impl Mesh {
         let first = self.vertices.len() as u32;
         for i in 0..n {
             let a = i as f32 / n as f32 * std::f32::consts::TAU;
-            self.push(cx + r * a.cos(), cy + r * a.sin(), color);
+            self.push_edge(cx + r * a.cos(), cy + r * a.sin(), color, 1.0);
         }
         for i in 0..n as u32 {
             self.tri(c, first + i, first + (i + 1) % n as u32);
@@ -196,8 +203,8 @@ pub fn tessellate_ribbon(input: &[(f32, f32, f32, u32)]) -> Mesh {
         if i == 0 || i == n - 1 {
             let d = if i == 0 { dir(0) } else { dir(n - 2) };
             let nm = normal(d);
-            let l = mesh.push(x + nm.0 * r, y + nm.1 * r, color);
-            let rr = mesh.push(x - nm.0 * r, y - nm.1 * r, color);
+            let l = mesh.push_edge(x + nm.0 * r, y + nm.1 * r, color, 1.0);
+            let rr = mesh.push_edge(x - nm.0 * r, y - nm.1 * r, color, -1.0);
             connect(&mut mesh, &mut prev, l, rr);
             mesh.disc(x, y, r, color);
             continue;
@@ -212,17 +219,17 @@ pub fn tessellate_ribbon(input: &[(f32, f32, f32, u32)]) -> Mesh {
             let ml = (mx * mx + my * my).sqrt().max(1e-6);
             let m = (mx / ml, my / ml);
             let s = r / (m.0 * n0.0 + m.1 * n0.1).max(0.5);
-            let l = mesh.push(x + m.0 * s, y + m.1 * s, color);
-            let rr = mesh.push(x - m.0 * s, y - m.1 * s, color);
+            let l = mesh.push_edge(x + m.0 * s, y + m.1 * s, color, 1.0);
+            let rr = mesh.push_edge(x - m.0 * s, y - m.1 * s, color, -1.0);
             connect(&mut mesh, &mut prev, l, rr);
         } else {
             // Sharp turn: end the incoming ribbon, round join, start the outgoing one.
-            let l = mesh.push(x + n0.0 * r, y + n0.1 * r, color);
-            let rr = mesh.push(x - n0.0 * r, y - n0.1 * r, color);
+            let l = mesh.push_edge(x + n0.0 * r, y + n0.1 * r, color, 1.0);
+            let rr = mesh.push_edge(x - n0.0 * r, y - n0.1 * r, color, -1.0);
             connect(&mut mesh, &mut prev, l, rr);
             mesh.disc(x, y, r, color);
-            let l = mesh.push(x + n1.0 * r, y + n1.1 * r, color);
-            let rr = mesh.push(x - n1.0 * r, y - n1.1 * r, color);
+            let l = mesh.push_edge(x + n1.0 * r, y + n1.1 * r, color, 1.0);
+            let rr = mesh.push_edge(x - n1.0 * r, y - n1.1 * r, color, -1.0);
             prev = Some((l, rr));
         }
     }

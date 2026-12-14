@@ -47,7 +47,7 @@ fn base_width(style: &StrokeStyle, p: &InkPoint) -> f32 {
         Tool::Ballpoint => w * (0.75 + 0.35 * gain(p.pressure, 0.12)) * (1.0 + 0.15 * tilt(p.altitude)),
         Tool::Fountain => w * (0.7 + 0.5 * gain(p.pressure, 0.12)),
         Tool::Brush => w * (0.12 + 2.0 * gain(p.pressure, 0.18).powf(1.3)) * (1.0 + 1.0 * tilt(p.altitude)),
-        Tool::Pencil => w * (0.7 + 0.4 * gain(p.pressure, 0.15)) * (1.0 + 2.0 * tilt(p.altitude).powi(2)),
+        Tool::Pencil => w * (0.75 + 0.35 * gain(p.pressure, 0.12)),
     }
 }
 
@@ -55,8 +55,25 @@ fn base_width(style: &StrokeStyle, p: &InkPoint) -> f32 {
 /// For the fountain pen this is the mean over directions.
 pub fn radius(style: &StrokeStyle, p: &InkPoint) -> f32 {
     let w = base_width(style, p);
-    0.5 * if style.tool == Tool::Fountain { w * 0.85 } else { w }
+    0.5 * match style.tool {
+        Tool::Fountain => w * 0.85,
+        // Shading: the mean of the contact ellipse's axes.
+        Tool::Pencil => w * (1.0 + 0.5 * (PENCIL_MAJOR + PENCIL_MINOR) * pencil_shade(p.altitude)),
+        _ => w,
+    }
 }
+
+/// How much a tilted pencil shades instead of writing: 0 at normal writing
+/// angles, 1 with the Pencil almost flat.
+pub fn pencil_shade(altitude: f32) -> f32 {
+    let t = ((tilt(altitude) - 0.45) / 0.4).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Extra size of the tilted lead's contact ellipse at full shade, relative to
+/// the writing width: along the lean direction (major) and across it (minor).
+pub const PENCIL_MAJOR: f32 = 6.0;
+pub const PENCIL_MINOR: f32 = 1.0;
 
 /// Upper bound of the half width for any point of a stroke with this style.
 pub fn max_radius(style: &StrokeStyle) -> f32 {
@@ -67,14 +84,17 @@ pub fn max_radius(style: &StrokeStyle) -> f32 {
         Tool::Ballpoint => w * 1.1 * 1.15,
         Tool::Fountain => w * 1.2 * 1.25,
         Tool::Brush => w * 2.12 * 2.0,
-        Tool::Pencil => w * 1.1 * 3.0,
+        Tool::Pencil => w * 1.1 * (1.0 + PENCIL_MAJOR),
     }
 }
 
-/// Opacity factor at a point (multiplies the color's alpha).
+/// Opacity factor at a point (multiplies the color's alpha). For the pencil
+/// it is graphite coverage, used by the grain shader.
 pub fn opacity(style: &StrokeStyle, p: &InkPoint) -> f32 {
     match style.tool {
-        Tool::Pencil => (0.5 + 0.5 * gain(p.pressure, 0.12)) * (1.0 - 0.45 * tilt(p.altitude)),
+        // For the pencil this is graphite coverage: how far into the paper's
+        // tooth the lead reaches (the shader turns it into grain).
+        Tool::Pencil => (0.3 + 0.65 * gain(p.pressure, 0.12)) * (1.0 - 0.55 * pencil_shade(p.altitude)),
         _ => 1.0,
     }
 }
@@ -104,6 +124,28 @@ pub fn profile(points: &[InkPoint], style: &StrokeStyle) -> Vec<(f32, f32, f32, 
                 let l = (dx * dx + dy * dy).sqrt();
                 let across = if l > 1e-4 { ((dx * ny - dy * nx) / l).abs() } else { 0.6 };
                 out[i].2 *= 0.25 + 1.0 * across;
+            }
+        }
+        Tool::Pencil => {
+            // A tilted lead touches the paper with an ellipse elongated in the
+            // direction the Pencil leans (azimuth). The stroke is as wide as
+            // that ellipse measured across the direction of motion: shading
+            // sideways to the lean is wide, along it narrower.
+            for i in 0..n {
+                let shade = pencil_shade(points[i].altitude);
+                if shade <= 0.0 {
+                    continue;
+                }
+                let a = 1.0 + PENCIL_MAJOR * shade;
+                let b = 1.0 + PENCIL_MINOR * shade;
+                let p0 = &points[i.saturating_sub(2)];
+                let p1 = &points[(i + 2).min(n - 1)];
+                let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
+                let l = (dx * dx + dy * dy).sqrt();
+                let (ux, uy) = (points[i].azimuth.cos(), points[i].azimuth.sin());
+                // Component of the lean direction across the motion (1 if no motion yet).
+                let c = if l > 1e-4 { ((ux * -dy + uy * dx) / l).abs() } else { 1.0 };
+                out[i].2 *= (a * a * c * c + b * b * (1.0 - c * c)).sqrt();
             }
         }
         Tool::Brush if n > 1 => {
@@ -273,6 +315,11 @@ mod tests {
         tilted.altitude = 0.3;
         assert!(opacity(&s, &tilted) < opacity(&s, &firm));
         assert!(radius(&s, &tilted) > 1.5 * radius(&s, &firm));
+        // Normal writing angles do not shade.
+        let mut writing = firm;
+        writing.altitude = 0.95;
+        assert_eq!(pencil_shade(writing.altitude), 0.0);
+        assert_eq!(radius(&s, &writing), radius(&s, &firm));
         assert_eq!(material(&s), 1);
         assert_eq!(material(&style(Tool::Pen)), 0);
         // Every tool stays within its bound.
@@ -300,6 +347,22 @@ mod tests {
         let along = line(NIB_ANGLE.cos(), NIB_ANGLE.sin());
         let across = line(-NIB_ANGLE.sin(), NIB_ANGLE.cos());
         assert!(across > 3.0 * along, "across {across} along {along}");
+    }
+
+    #[test]
+    fn pencil_shading_follows_the_lean_direction() {
+        let s = style(Tool::Pencil);
+        // Horizontal stroke with the Pencil almost flat.
+        let width = |azimuth: f32| -> f32 {
+            let pts: Vec<InkPoint> = (0..10)
+                .map(|i| InkPoint { altitude: 0.2, azimuth, ..InkPoint::new(i as f32, 0.0, 0.15) })
+                .collect();
+            profile(&pts, &s)[5].2
+        };
+        let leaning_across = width(std::f32::consts::FRAC_PI_2);
+        let leaning_along = width(0.0);
+        assert!(leaning_across > 3.0 * leaning_along, "across {leaning_across} along {leaning_along}");
+        assert!(leaning_across <= max_radius(&s));
     }
 
     #[test]
