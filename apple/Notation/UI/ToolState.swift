@@ -10,13 +10,14 @@ final class ToolState: ObservableObject {
     static let defaultPencilColors: [UInt32] = [0x38383CFF, 0x111114FF, 0x1E4FD8FF, 0xD2281EFF, 0x8B5A2BFF]
     /// Highlighters are always translucent.
     static let highlighterAlpha: UInt32 = 0x66
-    static let penWidths: [Float] = [1.2, 2.0, 3.5]
-    static let pencilWidths: [Float] = [1.4, 2.4, 4.0]
     /// Pen types offered under the pen tool.
     static let penTypes: [InkTool] = [.pen, .ballpoint, .fountain, .brush]
-    static let highlighterWidths: [Float] = [8, 14, 22]
+    /// Size ranges for the slider (screen points; the eraser value is its radius).
+    static let widthRanges: [ToolKind: ClosedRange<Double>] = [
+        .pen: 0.5...10, .pencil: 0.8...12, .highlighter: 4...40, .eraser: 3...48,
+    ]
+    static let defaultWidths: [ToolKind: Double] = [.pen: 2, .pencil: 2.4, .highlighter: 14, .eraser: 12]
     /// Eraser radius in screen points.
-    static let eraserRadii: [CGFloat] = [6, 12, 24]
 
     @Published private(set) var kind: ToolKind = .pen
     @Published private(set) var lastInkKind: ToolKind = .pen
@@ -25,14 +26,12 @@ final class ToolState: ObservableObject {
     @Published private(set) var pencilColors = ToolState.loadColors("colors.pencil", ToolState.defaultPencilColors)
     @Published private(set) var highlighterColors = ToolState.loadColors("colors.highlighter", ToolState.defaultHighlighterColors)
     @Published var penColor = 0
-    @Published var penWidth = 1
     @Published var penType: InkTool = .pen
     @Published var pencilColor = 0
-    @Published var pencilWidth = 1
     @Published var highlighterColor = 0
-    @Published var highlighterWidth = 1
+    /// Current size per tool, saved in UserDefaults.
+    @Published private(set) var widths: [ToolKind: Double] = ToolState.loadWidths()
     @Published var eraserPartial = true
-    @Published var eraserSize = 1
 
     func select(_ k: ToolKind) {
         guard k != kind else { return }
@@ -109,12 +108,12 @@ final class ToolState: ObservableObject {
     var selection: ToolSelection {
         ToolSelection(
             kind: kind,
-            penStyle: InkStyle(tool: penType, color: penColors[penColor], width: Self.penWidths[penWidth]),
-            pencilStyle: InkStyle(tool: .pencil, color: pencilColors[pencilColor], width: Self.pencilWidths[pencilWidth]),
+            penStyle: InkStyle(tool: penType, color: penColors[penColor], width: Float(width(.pen))),
+            pencilStyle: InkStyle(tool: .pencil, color: pencilColors[pencilColor], width: Float(width(.pencil))),
             highlighterStyle: InkStyle(tool: .highlighter, color: highlighterColors[highlighterColor],
-                                       width: Self.highlighterWidths[highlighterWidth]),
+                                       width: Float(width(.highlighter))),
             eraserPartial: eraserPartial,
-            eraserRadius: Self.eraserRadii[eraserSize])
+            eraserRadius: CGFloat(width(.eraser)))
     }
 
     /// Colors offered for the current tool (none for the eraser).
@@ -144,25 +143,32 @@ final class ToolState: ObservableObject {
         }
     }
 
-    /// Number of width presets and the selected one for the current tool.
-    var widthIndex: Int {
+    func width(_ tool: ToolKind) -> Double {
+        widths[tool] ?? Self.defaultWidths[tool] ?? 2
+    }
+
+    private static func loadWidths() -> [ToolKind: Double] {
+        var out = defaultWidths
+        for tool in out.keys {
+            let v = UserDefaults.standard.double(forKey: "width." + tool.rawValue)
+            if v > 0, let r = widthRanges[tool] { out[tool] = min(max(v, r.lowerBound), r.upperBound) }
+        }
+        return out
+    }
+
+    /// Slider position 0...1 for the current tool's size (logarithmic, so the
+    /// fine sizes get most of the travel).
+    var widthSlider: Double {
         get {
-            switch kind {
-            case .pen: return penWidth
-            case .pencil: return pencilWidth
-            case .highlighter: return highlighterWidth
-            case .eraser: return eraserSize
-            case .lasso: return 0
-            }
+            guard let r = Self.widthRanges[kind] else { return 0 }
+            return log(width(kind) / r.lowerBound) / log(r.upperBound / r.lowerBound)
         }
         set {
-            switch kind {
-            case .pen: penWidth = newValue
-            case .pencil: pencilWidth = newValue
-            case .highlighter: highlighterWidth = newValue
-            case .eraser: eraserSize = newValue
-            case .lasso: break
-            }
+            guard let r = Self.widthRanges[kind] else { return }
+            let v = r.lowerBound * pow(r.upperBound / r.lowerBound, min(max(newValue, 0), 1))
+            let rounded = (v * 10).rounded() / 10
+            widths[kind] = rounded
+            UserDefaults.standard.set(rounded, forKey: "width." + kind.rawValue)
         }
     }
 }
