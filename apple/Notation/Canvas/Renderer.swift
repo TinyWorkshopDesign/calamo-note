@@ -1,0 +1,227 @@
+import Metal
+import QuartzCore
+
+// Shader source compiled at runtime (device.makeLibrary(source:)) so the build
+// does not need Xcode's separately downloaded Metal toolchain.
+private let shaderSource = """
+#include <metal_stdlib>
+using namespace metal;
+
+// Must match NtVertex (core/notation-ffi/include/notation_core.h).
+struct VertexIn {
+    float2 position [[attribute(0)]];
+    float depth [[attribute(1)]];
+    float4 color [[attribute(2)]];
+};
+
+struct Uniforms {
+    float4 transform;   // pixel = position * transform.xy + transform.zw
+    float2 viewport;    // drawable size in pixels
+    float2 unused;
+};
+
+struct VertexOut {
+    float4 position [[position]];
+    float4 color;
+};
+
+vertex VertexOut mesh_vertex(VertexIn in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
+    float2 px = in.position * u.transform.xy + u.transform.zw;
+    VertexOut o;
+    o.position = float4(px.x / u.viewport.x * 2.0 - 1.0, 1.0 - px.y / u.viewport.y * 2.0, in.depth, 1.0);
+    o.color = in.color;
+    return o;
+}
+
+fragment float4 mesh_fragment(VertexOut in [[stage_in]]) {
+    return in.color;
+}
+"""
+
+struct Uniforms {
+    var transform: SIMD4<Float>
+    var viewport: SIMD2<Float>
+    var unused: SIMD2<Float> = .zero
+}
+
+/// A mesh uploaded to the GPU.
+final class GPUMesh {
+    let vertices: MTLBuffer
+    let indices: MTLBuffer
+    let indexCount: Int
+
+    init?(_ mesh: CoreMesh, device: MTLDevice) {
+        guard !mesh.isEmpty, let vb = mesh.vertexBytes, let ib = mesh.indexBytes,
+              let v = device.makeBuffer(bytes: vb, length: mesh.vertexCount * CoreMesh.vertexStride, options: .storageModeShared),
+              let i = device.makeBuffer(bytes: ib, length: mesh.indexCount * 4, options: .storageModeShared)
+        else { return nil }
+        vertices = v
+        indices = i
+        indexCount = mesh.indexCount
+    }
+}
+
+/// Pipelines and render targets. Meshes are drawn with 4x MSAA; ink uses a
+/// depth test so overlapping triangles of one stroke never blend twice.
+final class Renderer {
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    let sampleCount: Int
+    private let flatPipeline: MTLRenderPipelineState
+    private let inkPipeline: MTLRenderPipelineState
+    private let noDepth: MTLDepthStencilState
+    private let depthLess: MTLDepthStencilState
+    private var msaaTexture: MTLTexture?
+    private var depthTexture: MTLTexture?
+
+    static let colorFormat = MTLPixelFormat.bgra8Unorm
+    static let depthFormat = MTLPixelFormat.depth32Float
+
+    init?() {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let library = try? device.makeLibrary(source: shaderSource, options: nil)
+        else { return nil }
+        self.device = device
+        self.queue = queue
+        let samples = device.supportsTextureSampleCount(4) ? 4 : 1
+        sampleCount = samples
+
+        let vd = MTLVertexDescriptor()
+        vd.attributes[0].format = .float2
+        vd.attributes[0].offset = 0
+        vd.attributes[1].format = .float
+        vd.attributes[1].offset = 8
+        vd.attributes[2].format = .uchar4Normalized
+        vd.attributes[2].offset = 12
+        for i in 0..<3 { vd.attributes[i].bufferIndex = 0 }
+        vd.layouts[0].stride = CoreMesh.vertexStride
+
+        func pipeline() -> MTLRenderPipelineState? {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name: "mesh_vertex")
+            d.fragmentFunction = library.makeFunction(name: "mesh_fragment")
+            d.vertexDescriptor = vd
+            d.rasterSampleCount = samples
+            d.depthAttachmentPixelFormat = Renderer.depthFormat
+            let a = d.colorAttachments[0]!
+            a.pixelFormat = Renderer.colorFormat
+            a.isBlendingEnabled = true
+            a.sourceRGBBlendFactor = .sourceAlpha
+            a.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            a.sourceAlphaBlendFactor = .one
+            a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            return try? device.makeRenderPipelineState(descriptor: d)
+        }
+        guard let flat = pipeline(), let ink = pipeline() else { return nil }
+        flatPipeline = flat
+        inkPipeline = ink
+
+        let nd = MTLDepthStencilDescriptor()
+        nd.depthCompareFunction = .always
+        nd.isDepthWriteEnabled = false
+        let ld = MTLDepthStencilDescriptor()
+        ld.depthCompareFunction = .less
+        ld.isDepthWriteEnabled = true
+        guard let n = device.makeDepthStencilState(descriptor: nd),
+              let l = device.makeDepthStencilState(descriptor: ld) else { return nil }
+        noDepth = n
+        depthLess = l
+    }
+
+    private func ensureTargets(width: Int, height: Int) {
+        if let t = depthTexture, t.width == width, t.height == height { return }
+        #if targetEnvironment(simulator)
+        let transient = MTLStorageMode.private
+        #else
+        let transient = MTLStorageMode.memoryless
+        #endif
+        let depth = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.depthFormat, width: width, height: height, mipmapped: false)
+        depth.textureType = sampleCount > 1 ? .type2DMultisample : .type2D
+        depth.sampleCount = sampleCount
+        depth.usage = .renderTarget
+        depth.storageMode = transient
+        depthTexture = device.makeTexture(descriptor: depth)
+        if sampleCount > 1 {
+            let color = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.colorFormat, width: width, height: height, mipmapped: false)
+            color.textureType = .type2DMultisample
+            color.sampleCount = sampleCount
+            color.usage = .renderTarget
+            color.storageMode = transient
+            msaaTexture = device.makeTexture(descriptor: color)
+        } else {
+            msaaTexture = nil
+        }
+    }
+
+    /// Starts a frame into `drawable`, cleared to `clear`.
+    func beginFrame(drawable: CAMetalDrawable, clear: MTLClearColor) -> Frame? {
+        let target = drawable.texture
+        ensureTargets(width: target.width, height: target.height)
+        guard let cb = queue.makeCommandBuffer() else { return nil }
+        let rp = MTLRenderPassDescriptor()
+        let c = rp.colorAttachments[0]!
+        if let msaa = msaaTexture {
+            c.texture = msaa
+            c.resolveTexture = target
+            c.storeAction = .multisampleResolve
+        } else {
+            c.texture = target
+            c.storeAction = .store
+        }
+        c.loadAction = .clear
+        c.clearColor = clear
+        rp.depthAttachment.texture = depthTexture
+        rp.depthAttachment.loadAction = .clear
+        rp.depthAttachment.clearDepth = 1
+        rp.depthAttachment.storeAction = .dontCare
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return nil }
+        let viewport = SIMD2<Float>(Float(target.width), Float(target.height))
+        return Frame(renderer: self, commandBuffer: cb, encoder: enc, drawable: drawable, viewport: viewport)
+    }
+
+    final class Frame {
+        let renderer: Renderer
+        let commandBuffer: MTLCommandBuffer
+        let encoder: MTLRenderCommandEncoder
+        let drawable: CAMetalDrawable
+        let viewport: SIMD2<Float>
+
+        init(renderer: Renderer, commandBuffer: MTLCommandBuffer, encoder: MTLRenderCommandEncoder, drawable: CAMetalDrawable, viewport: SIMD2<Float>) {
+            self.renderer = renderer
+            self.commandBuffer = commandBuffer
+            self.encoder = encoder
+            self.drawable = drawable
+            self.viewport = viewport
+        }
+
+        /// Pixel scissor rectangle, clamped to the drawable.
+        func setScissor(x: Double, y: Double, width: Double, height: Double) {
+            let x0 = max(0, min(Double(viewport.x), x.rounded(.down)))
+            let y0 = max(0, min(Double(viewport.y), y.rounded(.down)))
+            let x1 = max(x0, min(Double(viewport.x), (x + width).rounded(.up)))
+            let y1 = max(y0, min(Double(viewport.y), (y + height).rounded(.up)))
+            encoder.setScissorRect(MTLScissorRect(x: Int(x0), y: Int(y0), width: Int(x1 - x0), height: Int(y1 - y0)))
+        }
+
+        func resetScissor() {
+            encoder.setScissorRect(MTLScissorRect(x: 0, y: 0, width: Int(viewport.x), height: Int(viewport.y)))
+        }
+
+        /// Draws a mesh; `scale` and `offset` map mesh coordinates to pixels.
+        func draw(_ mesh: GPUMesh, scale: Float, offset: SIMD2<Float>, ink: Bool) {
+            encoder.setRenderPipelineState(ink ? renderer.inkPipeline : renderer.flatPipeline)
+            encoder.setDepthStencilState(ink ? renderer.depthLess : renderer.noDepth)
+            var u = Uniforms(transform: SIMD4(scale, scale, offset.x, offset.y), viewport: viewport)
+            encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
+            encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+            encoder.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32, indexBuffer: mesh.indices, indexBufferOffset: 0)
+        }
+
+        func commit() {
+            encoder.endEncoding()
+            commandBuffer.present(drawable)
+            commandBuffer.commit()
+        }
+    }
+}

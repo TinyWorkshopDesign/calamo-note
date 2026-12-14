@@ -1,0 +1,174 @@
+import Combine
+import Foundation
+
+/// An open notebook: the core notebook plus file coordination. Local edits are
+/// appended to this device's log (debounced); changes to other devices' logs
+/// (sync) are merged when the file system reports them.
+@MainActor
+final class NotebookSession: NSObject, ObservableObject {
+    let url: URL
+    let core: CoreNotebook
+    @Published private(set) var info: NotebookInfo
+    @Published var lastError: String?
+
+    /// Called after the document changed for a reason other than a local edit
+    /// made through the canvas (sync, undo from the toolbar...).
+    var onExternalChange: (() -> Void)?
+
+    private var flushScheduled = false
+    private var reloadScheduled = false
+    private var isOpen = true
+    private let presenterQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.maxConcurrentOperationCount = 1
+        q.name = "notebook file presenter"
+        return q
+    }()
+
+    var logURL: URL { url.appendingPathComponent("ops/\(DeviceIdentity.id).jsonl") }
+
+    static func open(url: URL) throws -> NotebookSession {
+        var error: NSError?
+        var result: Result<CoreNotebook, Error> = .failure(CoreError(message: "not opened"))
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { url in
+            result = Result { try CoreNotebook.open(at: url, device: DeviceIdentity.id) }
+        }
+        if let error { throw error }
+        return NotebookSession(url: url, core: try result.get())
+    }
+
+    private init(url: URL, core: CoreNotebook) {
+        self.url = url
+        self.core = core
+        self.info = core.info
+        super.init()
+        NSFileCoordinator.addFilePresenter(self)
+        startDownloadingLogs()
+    }
+
+    func close() {
+        guard isOpen else { return }
+        flush()
+        isOpen = false
+        NSFileCoordinator.removeFilePresenter(self)
+    }
+
+    // MARK: - Edits
+
+    /// Call after any change made to `core`.
+    func didEdit() {
+        refreshInfo()
+        scheduleFlush()
+    }
+
+    func refreshInfo() {
+        let new = core.info
+        if new != info { info = new }
+    }
+
+    func undo() {
+        if core.undo() { didEdit(); onExternalChange?() }
+    }
+
+    func redo() {
+        if core.redo() { didEdit(); onExternalChange?() }
+    }
+
+    func addPage(template: PageTemplate) {
+        core.addPage(template)
+        didEdit()
+        onExternalChange?()
+    }
+
+    func setTemplate(_ template: PageTemplate, page: String) {
+        if core.setTemplate(template, page: page) { didEdit(); onExternalChange?() }
+    }
+
+    func deletePage(_ page: String) {
+        if core.deletePage(page) { didEdit(); onExternalChange?() }
+    }
+
+    func setTitle(_ title: String) {
+        core.setTitle(title)
+        didEdit()
+    }
+
+    // MARK: - Persistence
+
+    private func scheduleFlush() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.flushScheduled = false
+            self?.flush()
+        }
+    }
+
+    /// Appends pending operations to this device's log (coordinated write).
+    func flush() {
+        guard isOpen, core.hasPending else { return }
+        var error: NSError?
+        NSFileCoordinator(filePresenter: self).coordinate(writingItemAt: logURL, options: .forMerging, error: &error) { _ in
+            do { try core.flush() } catch { lastError = error.localizedDescription }
+        }
+        if let error { lastError = error.localizedDescription }
+    }
+
+    private func scheduleReload() {
+        guard !reloadScheduled else { return }
+        reloadScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.reloadScheduled = false
+            self?.reload()
+        }
+    }
+
+    /// Merges what other devices wrote (coordinated read of the package).
+    func reload() {
+        guard isOpen else { return }
+        startDownloadingLogs()
+        var changed = false
+        var error: NSError?
+        NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [], error: &error) { _ in
+            do { changed = try core.reload() } catch { lastError = error.localizedDescription }
+        }
+        if changed {
+            refreshInfo()
+            onExternalChange?()
+        }
+    }
+
+    /// iCloud may keep other devices' logs in the cloud until asked for them.
+    private func startDownloadingLogs() {
+        let ops = url.appendingPathComponent("ops", isDirectory: true)
+        let fm = FileManager.default
+        guard fm.isUbiquitousItem(at: url),
+              let items = try? fm.contentsOfDirectory(at: ops, includingPropertiesForKeys: nil, options: [])
+        else { return }
+        for item in items {
+            try? fm.startDownloadingUbiquitousItem(at: item)
+        }
+    }
+}
+
+extension NotebookSession: NSFilePresenter {
+    nonisolated var presentedItemURL: URL? { url }
+    nonisolated var presentedItemOperationQueue: OperationQueue { presenterQueue }
+
+    nonisolated private func externalChange(at changed: URL?) {
+        // Our own log only changes through coordinated writes made with this
+        // presenter, which are not reported back to it.
+        DispatchQueue.main.async { [weak self] in self?.scheduleReload() }
+    }
+
+    nonisolated func presentedItemDidChange() { externalChange(at: nil) }
+    nonisolated func presentedSubitemDidChange(at url: URL) { externalChange(at: url) }
+    nonisolated func presentedSubitemDidAppear(at url: URL) { externalChange(at: url) }
+
+    nonisolated func savePresentedItemChanges(completionHandler: @escaping (Error?) -> Void) {
+        // Pending edits are appended by the debounced flush shortly after. Doing it
+        // here would need the main thread, which may itself be waiting on a
+        // coordinator, so answer right away.
+        completionHandler(nil)
+    }
+}
