@@ -109,6 +109,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private var eraserCursor: (page: Int, point: CGPoint, radius: CGFloat)?
     private var shownPage = -1
     private var fitZoom: CGFloat = 1
+    /// Screen points per page point at fit-to-width (size presets are drawn at this scale).
+    var fitScale: CGFloat { fitZoom }
 
     private enum SelectionDrag {
         case move

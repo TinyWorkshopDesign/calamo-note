@@ -35,6 +35,8 @@ final class ToolState: ObservableObject {
     /// Current size per tool, saved in UserDefaults.
     @Published private(set) var widths: [ToolKind: Double] = ToolState.loadWidths()
     @Published var eraserPartial = true
+    /// The size slider is being dragged: show the size preview.
+    @Published var adjustingSize = false
 
     func select(_ k: ToolKind) {
         guard k != kind else { return }
