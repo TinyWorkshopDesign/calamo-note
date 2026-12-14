@@ -32,10 +32,6 @@ struct NotebookView: View {
         .onAppear {
             // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze).
             if UserDefaults.standard.bool(forKey: "showPalette") { paletteAt = CGPoint(x: 420, y: 560) }
-            // Debug: `-zoomWindow YES` opens the zoom window.
-            if UserDefaults.standard.bool(forKey: "zoomWindow") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { canvas.zoomWindow = true }
-            }
         }
         .alert("Rename Notebook", isPresented: $renaming) {
             TextField("Title", text: $newTitle)
@@ -159,12 +155,6 @@ struct NotebookView: View {
             .frame(maxWidth: .infinity)
             .layoutPriority(-1)
 
-            Button { canvas.zoomWindow.toggle() } label: {
-                Image(systemName: "rectangle.and.text.magnifyingglass")
-                    .frame(width: 36, height: 32)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(canvas.zoomWindow ? Color.accentColor.opacity(0.2) : .clear))
-            }
-            .accessibilityLabel("Zoom window")
             Button { session.undo() } label: { Image(systemName: "arrow.uturn.backward") }
                 .disabled(!session.info.canUndo)
                 .accessibilityLabel("Undo")
@@ -441,10 +431,6 @@ final class CanvasController: ObservableObject {
     @Published var selectionFrame: CGRect?
     /// Where to offer Paste (canvas coordinates).
     @Published var pasteOffer: CGPoint?
-    /// Zoom window (magnified writing panel) shown.
-    @Published var zoomWindow = false {
-        didSet { canvas?.setZoomWindow(zoomWindow) }
-    }
 }
 
 /// Floating actions above a lasso selection, or a Paste button after a tap.

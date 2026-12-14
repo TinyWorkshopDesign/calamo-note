@@ -73,7 +73,6 @@ To enable it:
 | `-selftest YES` | draw synthetic strokes (pressure 0.01-0.23, tilt, highlighter, partial erase) through the core |
 | `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
 | `-selftestLasso YES` | with `-selftest`: lasso and rotate the green shapes |
-| `-zoomWindow YES` | open the zoom window |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
 ## Tools
@@ -91,11 +90,6 @@ To enable it:
   pressure sensitivity), eraser (partial or whole stroke).
 - Pen and highlighter lines can be solid, dashed or dotted.
 - Apple Pencil menu > Draw with Finger: one finger draws, two fingers scroll.
-- Zoom window (magnifier button): a bottom panel shows the blue target box
-  of the page at 3x; write there at a comfortable size and the ink lands small
-  in the box. Ending a stroke near the right edge moves the box on (and wraps
-  to the next line); the panel buttons move it left, right or to a new line;
-  a one-finger tap on the page puts the box there.
 - Lasso: circle strokes to select them (those mostly inside). Drag inside the
   frame to move, a corner to scale, the top handle to rotate (snaps to 15°).
   The menu above cuts, copies, duplicates, deletes or recolors; a lasso tap on
