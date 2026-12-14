@@ -355,7 +355,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let core = session.core
         switch tool.kind {
         case .pen, .pencil, .highlighter:
-            let style = tool.kind == .pen ? tool.penStyle : tool.kind == .pencil ? tool.pencilStyle : tool.highlighterStyle
+            var style = tool.kind == .pen ? tool.penStyle : tool.kind == .pencil ? tool.pencilStyle : tool.highlighterStyle
+            // Presets are sizes on screen: zoomed in, the stroke is finer on the
+            // page, so details can be corrected precisely.
+            style.width /= Float(scrollView.zoomScale / fitZoom)
             guard core.beginStroke(page: pages[page].id, style: style) else { return }
             gesture = .ink(page: page)
             activePage = page

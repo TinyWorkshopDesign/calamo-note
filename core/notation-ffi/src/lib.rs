@@ -410,7 +410,7 @@ mod tests {
             assert!(nt_stroke_end(nb));
             let m = nt_notebook_page_mesh(nb, page.as_ptr());
             assert!((*m).index_count > 0);
-            assert_eq!(std::mem::size_of::<Vertex>(), 24);
+            assert_eq!(std::mem::size_of::<Vertex>(), 28);
             nt_mesh_free(m);
             assert_eq!(nt_notebook_flush(nb), 0);
             nt_notebook_free(nb);
