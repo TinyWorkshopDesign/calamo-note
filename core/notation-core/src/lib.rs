@@ -12,6 +12,7 @@ pub mod mesh;
 pub mod model;
 pub mod notebook;
 pub mod ops;
+pub mod shapes;
 pub mod store;
 
 pub use erase::Eraser;

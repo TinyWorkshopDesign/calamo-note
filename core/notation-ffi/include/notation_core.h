@@ -109,6 +109,9 @@ void nt_stroke_add(NtNotebook *nb, const NtSample *samples, size_t count);
 void nt_stroke_predict(NtNotebook *nb, const NtSample *samples, size_t count);
 bool nt_stroke_end(NtNotebook *nb);
 void nt_stroke_cancel(NtNotebook *nb);
+// Replaces the live stroke with the clean shape it resembles (line, ellipse,
+// polygon); later samples are ignored until nt_stroke_end. False if no shape.
+bool nt_stroke_snap(NtNotebook *nb);
 NtMesh *nt_stroke_active_mesh(const NtNotebook *nb);
 
 // Meshes.

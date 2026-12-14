@@ -68,6 +68,8 @@ enum PencilSettings {
     static let doubleTapKey = "pencil.doubleTap"
     static let squeezeKey = "pencil.squeeze"
     static let autoDeselectEraserKey = "eraser.autoDeselect"
+    /// Hold the Pencil still at the end of a stroke to snap it to a shape (default on).
+    static let shapesKey = "ink.shapes"
     /// A squeeze released sooner than this is a quick squeeze.
     static let quickSqueeze: TimeInterval = 0.35
 
@@ -92,6 +94,7 @@ struct PencilSettingsMenu: View {
     @AppStorage(PencilSettings.doubleTapKey) private var doubleTap: PencilAction = .system
     @AppStorage(PencilSettings.squeezeKey) private var squeeze: PencilAction = .system
     @AppStorage(PencilSettings.autoDeselectEraserKey) private var autoDeselectEraser = false
+    @AppStorage(PencilSettings.shapesKey) private var shapes = true
 
     var body: some View {
         Menu {
@@ -110,6 +113,10 @@ struct PencilSettingsMenu: View {
             }
             .pickerStyle(.menu)
             Divider()
+            Toggle(isOn: $shapes) {
+                Label("Shape Recognition", systemImage: "triangle")
+                Text("Hold the Pencil still to straighten lines and shapes")
+            }
             Toggle(isOn: $autoDeselectEraser) {
                 Label("Auto-Deselect Eraser", systemImage: "eraser.line.dashed")
                 Text("Back to the last pen after erasing")

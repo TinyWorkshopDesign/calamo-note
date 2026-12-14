@@ -89,6 +89,14 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private weak var activeTouch: UITouch?
     private var gesture: Gesture?
 
+    // Hold to snap: the Pencil resting still at the end of a stroke.
+    static let holdDuration: CFTimeInterval = 0.55
+    /// Movement (screen points) that still counts as holding still.
+    static let holdTolerance: CGFloat = 3
+    private var holdAnchor = CGPoint.zero
+    private var lastMoveTime: CFTimeInterval = 0
+    private var snapTried = false
+
     override init(frame: CGRect) {
         guard let renderer = Renderer() else { fatalError("Metal is not available") }
         self.renderer = renderer
@@ -272,6 +280,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     }
 
     fileprivate func tick() {
+        checkHold()
         if needsRender { render() }
     }
 
@@ -337,6 +346,20 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         frame.commit()
     }
 
+    /// Pencil held still at the end of a stroke: try to snap it to a shape.
+    private func checkHold() {
+        guard case .ink = gesture, !snapTried, let session,
+              CACurrentMediaTime() - lastMoveTime > Self.holdDuration,
+              UserDefaults.standard.object(forKey: PencilSettings.shapesKey) as? Bool ?? true
+        else { return }
+        snapTried = true
+        if session.core.snapStroke() {
+            activeMesh = GPUMesh(session.core.activeMesh(), device: renderer.device)
+            playSnapHaptic(at: holdAnchor)
+            render()
+        }
+    }
+
     // MARK: - Pencil input
 
     private func accepts(_ t: UITouch) -> Bool {
@@ -373,6 +396,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             guard core.beginStroke(page: pages[page].id, style: style) else { return }
             gesture = .ink(page: page)
             activePage = page
+            holdAnchor = t.preciseLocation(in: self)
+            lastMoveTime = t.timestamp
+            snapTried = false
         case .eraser:
             core.beginGroup()
             let p = pagePoint(t, page: page)
@@ -424,6 +450,13 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         if coalesced.isEmpty { coalesced = [t] }
         switch gesture {
         case .ink(let page):
+            for c in coalesced {
+                let p = c.preciseLocation(in: self)
+                if hypot(p.x - holdAnchor.x, p.y - holdAnchor.y) > Self.holdTolerance {
+                    holdAnchor = p
+                    lastMoveTime = c.timestamp
+                }
+            }
             session.core.addSamples(coalesced.map { sample($0, page: page) })
             let predicted = predict ? (event?.predictedTouches(for: t) ?? []) : []
             session.core.setPredicted(predicted.map { sample($0, page: page) })
@@ -493,7 +526,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let pen = InkStyle(tool: .pen, color: 0x1C1C1EFF, width: 2)
         var t = 0.0
         var azimuth = 0.0
-        func stroke(_ style: InkStyle, _ n: Int, _ f: (Double) -> (Double, Double, Double, Double)) {
+        func stroke(_ style: InkStyle, _ n: Int, snap: Bool = false, _ f: (Double) -> (Double, Double, Double, Double)) {
             _ = core.beginStroke(page: page, style: style)
             var samples: [InkSample] = []
             for i in 0...n {
@@ -503,6 +536,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
                 samples.append(InkSample(x: Float(x), y: Float(y), pressure: Float(p), altitude: Float(alt), azimuth: Float(azimuth), timestamp: t))
             }
             core.addSamples(samples)
+            if snap { _ = core.snapStroke() }
             core.endStroke()
         }
         // Cursive-like loops: pressure 0.01...0.23 with tapered ends.
@@ -545,6 +579,17 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             return (x, y, 0.12, 0.3)
         }
         azimuth = 0
+        // Hand-drawn rectangle and circle, snapped as after holding the Pencil still.
+        let green = InkStyle(tool: .pen, color: 0x1E8C3AFF, width: 2)
+        stroke(green, 400, snap: true) { u in
+            let c = [(440.0, 440.0), (562.0, 444.0), (559.0, 522.0), (442.0, 518.0)]
+            let x = u * 4, i = min(Int(x), 3), f = x - Double(i)
+            let (a, b) = (c[i], c[(i + 1) % 4])
+            return (a.0 + (b.0 - a.0) * f + 1.2 * sin(u * 90), a.1 + (b.1 - a.1) * f + 1.2 * cos(u * 70), 0.15, 1.1)
+        }
+        stroke(green, 300, snap: true) { u in
+            (500 + 36 * cos(u * 2 * .pi) + sin(u * 40), 575 + 33 * sin(u * 2 * .pi), 0.15, 1.1)
+        }
         // Partial erase through the middle of the second and third line.
         core.beginGroup()
         _ = core.erase(page: page, from: CGPoint(x: 420, y: 140), to: CGPoint(x: 440, y: 270), radius: 8, partial: true)
