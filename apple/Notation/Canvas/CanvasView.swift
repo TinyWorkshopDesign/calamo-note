@@ -3,7 +3,22 @@ import QuartzCore
 import UIKit
 
 enum ToolKind: String, CaseIterable {
-    case pen, pencil, highlighter, eraser
+    case pen, pencil, highlighter, eraser, lasso
+}
+
+/// Strokes copied with the lasso, as core JSON; kept on the system pasteboard
+/// under a private type so they can be pasted into another notebook.
+enum InkClipboard {
+    static let pasteboardType = "design.tinyworkshop.notation.strokes"
+
+    static var json: String? {
+        get { UIPasteboard.general.data(forPasteboardType: pasteboardType).flatMap { String(data: $0, encoding: .utf8) } }
+        set {
+            if let newValue { UIPasteboard.general.setData(Data(newValue.utf8), forPasteboardType: pasteboardType) }
+        }
+    }
+
+    static var hasContent: Bool { UIPasteboard.general.contains(pasteboardTypes: [pasteboardType]) }
 }
 
 /// What the Pencil does right now.
@@ -25,6 +40,11 @@ struct ToolSelection: Equatable {
     func canvasView(_ canvas: CanvasView, didReceive gesture: PencilGesture, at location: CGPoint?) -> Bool
     /// The Pencil lifted after erasing.
     func canvasViewDidFinishErasing(_ canvas: CanvasView)
+    /// Where the lasso selection is on screen (canvas coordinates); nil when
+    /// there is none or it is being dragged.
+    func canvasView(_ canvas: CanvasView, selectionFrameChanged frame: CGRect?)
+    /// A lasso tap on empty paper: offer Paste there (nil hides the offer).
+    func canvasView(_ canvas: CanvasView, offerPasteAt point: CGPoint?)
 }
 
 private final class MetalLayerView: UIView {
@@ -82,10 +102,25 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private var shownPage = -1
     private var fitZoom: CGFloat = 1
 
+    private enum SelectionDrag {
+        case move
+        case scale(anchor: CGPoint)
+        case rotate(center: CGPoint)
+    }
+
     private enum Gesture {
         case ink(page: Int)
         case erase(page: Int, last: CGPoint, partial: Bool, radius: CGFloat)
+        case lasso(page: Int, points: [CGPoint])
+        case transform(page: Int, drag: SelectionDrag, start: CGPoint)
     }
+
+    // Lasso selection (the strokes live in the core).
+    private var selectionPage: Int?
+    private var selectionMesh: GPUMesh?
+    private var selectionDirty = true
+    private var selectionDragging = false
+    private var lassoPath: (page: Int, points: [CGPoint])?
     private weak var activeTouch: UITouch?
     private var gesture: Gesture?
 
@@ -162,6 +197,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         if pages.count != old { updateContentSize() }
         let live = Set(pages.map(\.id))
         pageMeshes = pageMeshes.filter { live.contains($0.key) }
+        refreshSelection()
         setNeedsRender()
         reportShownPage()
     }
@@ -248,6 +284,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         render()
+        reportSelectionFrame()
         reportShownPage()
     }
 
@@ -336,8 +373,24 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             if activePage == i, let active = activeMesh {
                 frame.draw(active, scale: scale, offset: off, ink: true)
             }
+            if selectionPage == i {
+                if selectionDirty {
+                    selectionMesh = GPUMesh(session.core.selectionMesh(), device: renderer.device)
+                    selectionDirty = false
+                }
+                if let m = selectionMesh { frame.draw(m, scale: scale, offset: off, ink: true) }
+            }
         }
         frame.resetScissor()
+        if let sp = selectionPage, sp < pages.count,
+           let outline = GPUMesh(session.core.selectionOutlineMesh(zoom: z), device: renderer.device) {
+            frame.draw(outline, scale: scale, offset: offset(sp), ink: false)
+        }
+        if let lasso = lassoPath, lasso.points.count > 1, lasso.page < pages.count,
+           let path = GPUMesh(Core.polylineMesh(lasso.points + [lasso.points[0]], width: 1.5 / z, dash: 6 / z, gap: 4 / z,
+                                                color: 0x5A5A5ECC), device: renderer.device) {
+            frame.draw(path, scale: scale, offset: offset(lasso.page), ink: false)
+        }
         if let cursor = eraserCursor, cursor.page < pages.count,
            let ring = GPUMesh(Core.ringMesh(x: Float(cursor.point.x), y: Float(cursor.point.y), radius: Float(cursor.radius),
                                             width: Float(1.5 / z), color: 0x5A5A5EFF), device: renderer.device) {
@@ -383,10 +436,30 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     }
 
     fileprivate func inputBegan(_ touches: Set<UITouch>, _ event: UIEvent?) {
-        guard activeTouch == nil, let session, let t = touches.first(where: accepts),
-              let page = pageIndex(at: t.preciseLocation(in: contentView)) else { return }
+        guard activeTouch == nil, let session, let t = touches.first(where: accepts) else { return }
         let tool = currentTool()
         let core = session.core
+        if tool.kind == .lasso, let drag = selectionDrag(for: t) {
+            gesture = .transform(page: drag.page, drag: drag.drag, start: drag.start)
+            selectionDragging = true
+            delegate?.canvasView(self, selectionFrameChanged: nil)
+        } else {
+            guard let page = pageIndex(at: t.preciseLocation(in: contentView)) else {
+                if tool.kind == .lasso { clearSelection() }
+                return
+            }
+            beginGesture(tool, core: core, touch: t, page: page)
+            guard gesture != nil else { return }
+        }
+        activeTouch = t
+        // A resting palm or finger must not scroll the page while the Pencil is down.
+        scrollView.panGestureRecognizer.isEnabled = false
+        scrollView.pinchGestureRecognizer?.isEnabled = false
+        ingest(t, event)
+    }
+
+    private func beginGesture(_ tool: ToolSelection, core: CoreNotebook, touch t: UITouch, page: Int) {
+        delegate?.canvasView(self, offerPasteAt: nil)
         switch tool.kind {
         case .pen, .pencil, .highlighter:
             var style = tool.kind == .pen ? tool.penStyle : tool.kind == .pencil ? tool.pencilStyle : tool.highlighterStyle
@@ -403,12 +476,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             core.beginGroup()
             let p = pagePoint(t, page: page)
             gesture = .erase(page: page, last: p, partial: tool.eraserPartial, radius: tool.eraserRadius / scrollView.zoomScale)
+        case .lasso:
+            clearSelection()
+            gesture = .lasso(page: page, points: [pagePoint(t, page: page)])
         }
-        activeTouch = t
-        // A resting palm or finger must not scroll the page while the Pencil is down.
-        scrollView.panGestureRecognizer.isEnabled = false
-        scrollView.pinchGestureRecognizer?.isEnabled = false
-        ingest(t, event)
     }
 
     fileprivate func inputMoved(_ touches: Set<UITouch>, _ event: UIEvent?) {
@@ -432,6 +503,20 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
                 self.delegate?.canvasViewDidFinishErasing(self)
             }
             eraserCursor = nil
+        case .lasso(let page, let points):
+            lassoPath = nil
+            let length = zip(points, points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
+            if length * scrollView.zoomScale < 6 {
+                // A tap: offer to paste here.
+                if InkClipboard.hasContent { delegate?.canvasView(self, offerPasteAt: t.preciseLocation(in: self)) }
+            } else if session.core.selectLasso(page: pages[page].id, points: points) > 0 {
+                playSnapHaptic(at: t.preciseLocation(in: self))
+            }
+            refreshSelection()
+        case .transform:
+            session.core.commitSelection()
+            selectionDragging = false
+            refreshSelection()
         case nil:
             break
         }
@@ -475,8 +560,137 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
                 session.refreshInfo()
                 pages = session.info.pages
             }
+        case .lasso(let page, var points):
+            let minStep = 1 / scrollView.zoomScale
+            for c in coalesced {
+                let p = pagePoint(c, page: page)
+                if let last = points.last, hypot(p.x - last.x, p.y - last.y) < minStep { continue }
+                points.append(p)
+            }
+            self.gesture = .lasso(page: page, points: points)
+            lassoPath = (page, points)
+        case .transform(let page, let drag, let start):
+            let p = pagePoint(coalesced.last ?? t, page: page)
+            session.core.setSelectionTransform(Self.transform(drag, from: start, to: p))
+            selectionDirty = true
         }
         render()
+    }
+
+    // MARK: - Selection
+
+    /// Which part of the selection frame the touch grabs, if any.
+    private func selectionDrag(for t: UITouch) -> (page: Int, drag: SelectionDrag, start: CGPoint)? {
+        guard let sp = selectionPage, sp < pages.count, let b = session?.core.selectionBounds else { return nil }
+        let z = scrollView.zoomScale
+        let p = pagePoint(t, page: sp)
+        let pad = Core.selectionPadding / z
+        let r = b.insetBy(dx: -pad, dy: -pad)
+        let reach = Core.handleRadius * 2.2 / z
+        let near = { (q: CGPoint) in hypot(p.x - q.x, p.y - q.y) < reach }
+        let rotateHandle = CGPoint(x: r.midX, y: r.minY - Core.rotateHandleOffset / z)
+        let corners = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+                       CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
+        if near(rotateHandle) { return (sp, .rotate(center: CGPoint(x: r.midX, y: r.midY)), p) }
+        if let i = corners.firstIndex(where: near) { return (sp, .scale(anchor: corners[(i + 2) % 4]), p) }
+        if r.contains(p) { return (sp, .move, p) }
+        return nil
+    }
+
+    private static func transform(_ drag: SelectionDrag, from start: CGPoint, to p: CGPoint) -> CGAffineTransform {
+        switch drag {
+        case .move:
+            return CGAffineTransform(translationX: p.x - start.x, y: p.y - start.y)
+        case .scale(let a):
+            let d0 = max(hypot(start.x - a.x, start.y - a.y), 0.01)
+            let s = max(0.05, hypot(p.x - a.x, p.y - a.y) / d0)
+            return CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: a.x * (1 - s), ty: a.y * (1 - s))
+        case .rotate(let c):
+            var angle = atan2(p.y - c.y, p.x - c.x) - atan2(start.y - c.y, start.x - c.x)
+            // Snap to 15° steps when close.
+            let step = CGFloat.pi / 12
+            if abs(angle - (angle / step).rounded() * step) < 0.05 { angle = (angle / step).rounded() * step }
+            let (cs, sn) = (cos(angle), sin(angle))
+            return CGAffineTransform(a: cs, b: sn, c: -sn, d: cs, tx: c.x - cs * c.x + sn * c.y, ty: c.y - sn * c.x - cs * c.y)
+        }
+    }
+
+    /// Syncs with the core's selection (after lasso, edits, undo...).
+    private func refreshSelection() {
+        guard let session else { return }
+        let id = session.core.selectionPage
+        let index = id.flatMap { id in pages.firstIndex { $0.id == id } }
+        for i in [selectionPage, index].compactMap({ $0 }) where i < pages.count {
+            pageMeshes.removeValue(forKey: pages[i].id)
+        }
+        selectionPage = index
+        selectionDirty = true
+        reportSelectionFrame()
+        setNeedsRender()
+    }
+
+    private func reportSelectionFrame() {
+        guard !selectionDragging else { return }
+        guard let sp = selectionPage, sp < pages.count, let b = session?.core.selectionBounds else {
+            delegate?.canvasView(self, selectionFrameChanged: nil)
+            return
+        }
+        let z = scrollView.zoomScale
+        let o = pageOrigin(sp)
+        let v = viewOrigin
+        let pad = Core.selectionPadding
+        let rect = CGRect(x: (o.x + b.minX) * z + v.x - pad, y: (o.y + b.minY) * z + v.y - pad,
+                          width: b.width * z + 2 * pad, height: b.height * z + 2 * pad)
+        delegate?.canvasView(self, selectionFrameChanged: rect)
+    }
+
+    func clearSelection() {
+        guard let session, selectionPage != nil else { return }
+        session.core.clearSelection()
+        refreshSelection()
+    }
+
+    private func selectionEdited() {
+        session?.didEdit()
+        pages = session?.info.pages ?? pages
+        refreshSelection()
+        render()
+    }
+
+    func deleteSelection() {
+        if session?.core.deleteSelection() == true { selectionEdited() }
+    }
+
+    func copySelection() {
+        if let json = session?.core.copySelection() { InkClipboard.json = json }
+    }
+
+    func cutSelection() {
+        copySelection()
+        deleteSelection()
+    }
+
+    func duplicateSelection() {
+        guard let session, let sp = selectionPage, let json = session.core.copySelection(),
+              let b = session.core.selectionBounds else { return }
+        session.core.paste(json: json, page: pages[sp].id, at: CGPoint(x: b.midX + 20, y: b.midY + 20))
+        selectionEdited()
+    }
+
+    func recolorSelection(_ rgba: UInt32) {
+        if session?.core.recolorSelection(rgba) == true { selectionEdited() }
+    }
+
+    /// Pastes the clipboard centred at a canvas point.
+    func paste(at canvasPoint: CGPoint) {
+        guard let session, let json = InkClipboard.json else { return }
+        let doc = CGPoint(x: (canvasPoint.x - viewOrigin.x) / scrollView.zoomScale,
+                          y: (canvasPoint.y - viewOrigin.y) / scrollView.zoomScale)
+        guard let page = pageIndex(at: doc) else { return }
+        let o = pageOrigin(page)
+        session.core.clearSelection()
+        session.core.paste(json: json, page: pages[page].id, at: CGPoint(x: doc.x - o.x, y: doc.y - o.y))
+        selectionEdited()
     }
 
     // MARK: - Pencil double tap and squeeze
@@ -596,5 +810,18 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         core.endGroup()
         session.didEdit()
         documentChanged()
+        if UserDefaults.standard.bool(forKey: "selftestLasso") {
+            // Lasso the green shapes, rotate them 15°, keep them selected.
+            let lasso = [CGPoint(x: 425, y: 425), CGPoint(x: 580, y: 425), CGPoint(x: 580, y: 625), CGPoint(x: 425, y: 625)]
+            _ = core.selectLasso(page: page, points: lasso)
+            if let b = core.selectionBounds {
+                let a = CGFloat.pi / 12, c = CGPoint(x: b.midX, y: b.midY)
+                core.setSelectionTransform(CGAffineTransform(a: cos(a), b: sin(a), c: -sin(a), d: cos(a),
+                                                             tx: c.x - cos(a) * c.x + sin(a) * c.y,
+                                                             ty: c.y - sin(a) * c.x - cos(a) * c.y))
+                core.commitSelection()
+            }
+            selectionEdited()
+        }
     }
 }

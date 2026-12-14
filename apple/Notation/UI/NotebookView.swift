@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -7,6 +8,7 @@ struct NotebookView: View {
     var onClose: () -> Void
 
     @StateObject private var tools = ToolState()
+    @StateObject private var canvas = CanvasController()
     @State private var shownPage = 0
     @State private var scrollRequest: ScrollRequest?
     @State private var renaming = false
@@ -19,9 +21,11 @@ struct NotebookView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            CanvasRepresentable(session: session, tools: tools, shownPage: $shownPage, scrollRequest: $scrollRequest,
+            CanvasRepresentable(session: session, tools: tools, controller: canvas, shownPage: $shownPage,
+                                scrollRequest: $scrollRequest,
                                 onPencilGesture: handlePencil, onFinishedErasing: finishedErasing)
                 .ignoresSafeArea(edges: .bottom)
+                .overlay { SelectionMenu(controller: canvas) }
                 .overlay { floatingPalette }
         }
         .background(Color(uiColor: .systemBackground))
@@ -210,6 +214,7 @@ struct ToolPalette: View {
             toolButton(.pencil, symbol: "pencil", label: "Pencil")
             toolButton(.highlighter, symbol: "highlighter", label: "Highlighter")
             toolButton(.eraser, symbol: "eraser", label: "Eraser")
+            toolButton(.lasso, symbol: "lasso", label: "Lasso")
 
             Divider().frame(height: 24)
 
@@ -246,7 +251,7 @@ struct ToolPalette: View {
                     .accessibilityLabel("Color \(i + 1)")
                 }
             }
-            ForEach(0..<3, id: \.self) { i in
+            ForEach(tools.kind == .lasso ? 0..<0 : 0..<3, id: \.self) { i in
                 Button {
                     tools.widthIndex = i
                     onPick()
@@ -286,6 +291,7 @@ struct ScrollRequest: Equatable {
 struct CanvasRepresentable: UIViewRepresentable {
     let session: NotebookSession
     let tools: ToolState
+    let controller: CanvasController
     @Binding var shownPage: Int
     @Binding var scrollRequest: ScrollRequest?
     var onPencilGesture: (PencilGesture, CGPoint?) -> Bool
@@ -294,7 +300,16 @@ struct CanvasRepresentable: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, CanvasViewDelegate {
         var parent: CanvasRepresentable
         var lastScroll: ScrollRequest?
+        var toolWatch: AnyCancellable?
         init(_ parent: CanvasRepresentable) { self.parent = parent }
+
+        func canvasView(_ canvas: CanvasView, selectionFrameChanged frame: CGRect?) {
+            if parent.controller.selectionFrame != frame { parent.controller.selectionFrame = frame }
+        }
+
+        func canvasView(_ canvas: CanvasView, offerPasteAt point: CGPoint?) {
+            parent.controller.pasteOffer = point
+        }
 
         func canvasView(_ canvas: CanvasView, didShowPage index: Int) {
             DispatchQueue.main.async { self.parent.shownPage = index }
@@ -317,6 +332,14 @@ struct CanvasRepresentable: UIViewRepresentable {
         let tools = self.tools
         canvas.currentTool = { tools.selection }
         canvas.attach(session)
+        controller.canvas = canvas
+        // Leaving the lasso drops the selection.
+        context.coordinator.toolWatch = tools.$kind.sink { [weak canvas, weak controller] kind in
+            if kind != .lasso {
+                canvas?.clearSelection()
+                controller?.pasteOffer = nil
+            }
+        }
         session.onExternalChange = { [weak canvas] in canvas?.documentChanged() }
         if UserDefaults.standard.bool(forKey: "selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak canvas] in canvas?.drawSelfTest() }
@@ -330,5 +353,71 @@ struct CanvasRepresentable: UIViewRepresentable {
             context.coordinator.lastScroll = r
             DispatchQueue.main.async { canvas.scrollToPage(r.page, animated: true) }
         }
+    }
+}
+
+/// Bridge from SwiftUI to the canvas for selection commands.
+@MainActor
+final class CanvasController: ObservableObject {
+    weak var canvas: CanvasView?
+    /// Selection frame in canvas coordinates (nil: no selection or dragging).
+    @Published var selectionFrame: CGRect?
+    /// Where to offer Paste (canvas coordinates).
+    @Published var pasteOffer: CGPoint?
+}
+
+/// Floating actions above a lasso selection, or a Paste button after a tap.
+struct SelectionMenu: View {
+    @ObservedObject var controller: CanvasController
+
+    var body: some View {
+        GeometryReader { geo in
+            if let f = controller.selectionFrame {
+                bar
+                    .position(x: min(max(f.midX, 230), geo.size.width - 230),
+                              y: f.minY > 90 ? f.minY - 60 : min(f.maxY + 40, geo.size.height - 30))
+            } else if let p = controller.pasteOffer {
+                Button {
+                    controller.canvas?.paste(at: p)
+                    controller.pasteOffer = nil
+                } label: {
+                    Label("Paste", systemImage: "doc.on.clipboard")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                }
+                .background(.regularMaterial, in: Capsule())
+                .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
+                .position(x: p.x, y: max(p.y - 40, 24))
+            }
+        }
+    }
+
+    private var bar: some View {
+        HStack(spacing: 16) {
+            action("Cut", "scissors") { controller.canvas?.cutSelection() }
+            action("Copy", "doc.on.doc") { controller.canvas?.copySelection() }
+            action("Duplicate", "plus.square.on.square") { controller.canvas?.duplicateSelection() }
+            action("Delete", "trash") { controller.canvas?.deleteSelection() }
+            Divider().frame(height: 20)
+            ForEach(ToolState.penColors, id: \.self) { rgba in
+                Button {
+                    controller.canvas?.recolorSelection(rgba)
+                } label: {
+                    Circle().fill(Color(rgba: rgba)).frame(width: 20, height: 20)
+                }
+                .accessibilityLabel("Recolor")
+            }
+        }
+        .font(.body)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
+        .fixedSize()
+    }
+
+    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Image(systemName: symbol) }
+            .accessibilityLabel(title)
     }
 }

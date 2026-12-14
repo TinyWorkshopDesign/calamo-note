@@ -127,6 +127,45 @@ impl Mesh {
     }
 }
 
+impl Mesh {
+    /// Dashed polyline of constant width (`dash` = 0: solid).
+    pub fn dashed_polyline(&mut self, points: &[(f32, f32)], width: f32, dash: f32, gap: f32, color: u32) {
+        let h = width * 0.5;
+        let mut on = true;
+        let mut left = if dash > 0.0 { dash } else { f32::INFINITY };
+        for w in points.windows(2) {
+            let (mut a, b) = (w[0], w[1]);
+            loop {
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let len = (dx * dx + dy * dy).sqrt();
+                if len < 1e-6 {
+                    break;
+                }
+                let step = len.min(left);
+                let e = (a.0 + dx / len * step, a.1 + dy / len * step);
+                if on {
+                    let (nx, ny) = (-dy / len * h, dx / len * h);
+                    let i = self.push(a.0 + nx, a.1 + ny, color);
+                    self.push(a.0 - nx, a.1 - ny, color);
+                    self.push(e.0 - nx, e.1 - ny, color);
+                    self.push(e.0 + nx, e.1 + ny, color);
+                    self.tri(i, i + 1, i + 2);
+                    self.tri(i, i + 2, i + 3);
+                }
+                left -= step;
+                if left <= 0.0 {
+                    on = !on;
+                    left = if on { dash } else { gap };
+                }
+                if step >= len {
+                    break;
+                }
+                a = e;
+            }
+        }
+    }
+}
+
 fn circle_segments(r: f32) -> usize {
     ((8.0 + r * 3.0).ceil() as usize).clamp(8, 48)
 }

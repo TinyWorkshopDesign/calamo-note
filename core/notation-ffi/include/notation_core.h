@@ -119,6 +119,26 @@ NtMesh *nt_notebook_page_mesh(NtNotebook *nb, const char *page);
 NtMesh *nt_template_mesh(uint32_t tmpl, float width, float height);
 NtMesh *nt_ring_mesh(float cx, float cy, float radius, float width, uint32_t color);
 
+// Selection (lasso). Frame geometry in screen points:
+#define NT_SELECTION_PADDING 8.0f
+#define NT_HANDLE_RADIUS 7.0f
+#define NT_ROTATE_HANDLE_OFFSET 28.0f
+size_t nt_select_lasso(NtNotebook *nb, const char *page, const float *xy, size_t count);
+void nt_selection_clear(NtNotebook *nb);
+size_t nt_selection_count(const NtNotebook *nb);
+char *nt_selection_page(const NtNotebook *nb);
+bool nt_selection_bounds(const NtNotebook *nb, float *out4);
+// Live transform (CGAffineTransform layout), shown until committed.
+void nt_selection_set_transform(NtNotebook *nb, float a, float b, float c, float d, float tx, float ty);
+NtMesh *nt_selection_mesh(NtNotebook *nb);
+NtMesh *nt_selection_outline_mesh(const NtNotebook *nb, float zoom);
+bool nt_selection_commit(NtNotebook *nb);
+bool nt_selection_delete(NtNotebook *nb);
+bool nt_selection_recolor(NtNotebook *nb, uint32_t color);
+char *nt_selection_copy(NtNotebook *nb);
+size_t nt_selection_paste(NtNotebook *nb, const char *page, const char *json, float x, float y);
+NtMesh *nt_polyline_mesh(const float *xy, size_t count, float width, float dash, float gap, uint32_t color);
+
 #ifdef __cplusplus
 }
 #endif

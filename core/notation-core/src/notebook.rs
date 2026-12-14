@@ -4,8 +4,10 @@
 use crate::document::{redo_form, Document};
 use crate::erase::{self, Eraser};
 use crate::ink::{RawSample, StrokeBuilder};
-use crate::mesh::{self, Mesh};
+use crate::mesh::{self, Mesh, Vertex};
 use crate::model::{InkPoint, PageTemplate, Stroke, StrokeStyle};
+use crate::geometry::{point_in_polygon, Affine, Rect, V2};
+use crate::model::Color;
 use crate::shapes;
 use crate::ops::{Change, Op, OpId, StrokeRecord};
 use crate::store::{self, Manifest};
@@ -18,6 +20,14 @@ use std::path::{Path, PathBuf};
 struct UndoEntry {
     undo: Vec<Change>,
     redo: Vec<Change>,
+}
+
+/// Strokes picked with the lasso, with a pending transform shown live while
+/// the user drags; committed as one undoable operation.
+struct Selection {
+    page: String,
+    ids: Vec<String>,
+    transform: Affine,
 }
 
 struct ActiveStroke {
@@ -66,6 +76,7 @@ pub struct Notebook {
     redo: Vec<UndoEntry>,
     group: Option<UndoEntry>,
     active: Option<ActiveStroke>,
+    selection: Option<Selection>,
     stroke_meshes: HashMap<String, Mesh>,
     revision: u64,
 }
@@ -128,6 +139,7 @@ impl Notebook {
             redo: Vec::new(),
             group: None,
             active: None,
+            selection: None,
             stroke_meshes: HashMap::new(),
             revision: 1,
         }
@@ -243,6 +255,7 @@ impl Notebook {
 
     pub fn undo(&mut self) -> bool {
         self.end_group();
+        self.selection = None;
         let Some(e) = self.undo.pop() else { return false };
         self.commit(e.undo.clone());
         self.redo.push(e);
@@ -251,6 +264,7 @@ impl Notebook {
 
     pub fn redo(&mut self) -> bool {
         self.end_group();
+        self.selection = None;
         let Some(e) = self.redo.pop() else { return false };
         self.commit(e.redo.clone());
         self.undo.push(e);
@@ -418,7 +432,11 @@ impl Notebook {
     pub fn page_mesh(&mut self, page: &str) -> Mesh {
         let mut out = Mesh::new();
         let Some(p) = self.doc.page(page) else { return out };
-        let strokes: Vec<&Stroke> = self.doc.page_strokes(p).collect();
+        let hidden: &[String] = match &self.selection {
+            Some(sel) if sel.page == page => &sel.ids,
+            _ => &[],
+        };
+        let strokes: Vec<&Stroke> = self.doc.page_strokes(p).filter(|s| !hidden.contains(&s.id)).collect();
         for s in &strokes {
             if !self.stroke_meshes.contains_key(&s.id) {
                 self.stroke_meshes.insert(s.id.clone(), mesh::tessellate_stroke(&s.points, &s.style));
@@ -456,4 +474,246 @@ impl Notebook {
             revision: self.revision,
         }
     }
+
+    // MARK: - Selection (lasso)
+
+    /// Selects the strokes of a page that lie mostly inside the lasso polygon.
+    /// Returns the number selected (0 clears the selection).
+    pub fn select_lasso(&mut self, page: &str, polygon: &[V2]) -> usize {
+        self.selection = None;
+        let Some(p) = self.doc.page(page) else { return 0 };
+        let ids: Vec<String> = self
+            .doc
+            .page_strokes(p)
+            .filter(|s| {
+                let inside = s.points.iter().filter(|q| point_in_polygon((q.x, q.y), polygon)).count();
+                inside * 2 >= s.points.len().max(1)
+            })
+            .map(|s| s.id.clone())
+            .collect();
+        let n = ids.len();
+        if n > 0 {
+            self.selection = Some(Selection { page: page.into(), ids, transform: Affine::IDENTITY });
+        }
+        n
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+    }
+
+    pub fn selection_page(&self) -> Option<&str> {
+        self.selection.as_ref().map(|s| s.page.as_str())
+    }
+
+    pub fn selection_count(&self) -> usize {
+        self.selection.as_ref().map(|s| s.ids.len()).unwrap_or(0)
+    }
+
+    /// Live transform applied to the selection until committed.
+    pub fn set_selection_transform(&mut self, t: Affine) {
+        if let Some(s) = &mut self.selection {
+            s.transform = t;
+        }
+    }
+
+    fn selected_strokes(&self) -> Vec<&Stroke> {
+        let Some(sel) = &self.selection else { return Vec::new() };
+        sel.ids.iter().filter_map(|id| self.doc.strokes.get(id)).map(|e| &e.stroke).collect()
+    }
+
+    /// Bounds of the selected strokes before the live transform.
+    pub fn selection_bounds(&self) -> Option<Rect> {
+        let mut r = Rect::empty();
+        for s in self.selected_strokes() {
+            let b = s.bounds();
+            r.include(b.min_x, b.min_y);
+            r.include(b.max_x, b.max_y);
+        }
+        (!r.is_empty()).then_some(r)
+    }
+
+    /// Selected strokes with the live transform, drawn above the page.
+    pub fn selection_mesh(&mut self) -> Mesh {
+        let mut out = Mesh::new();
+        let Some(sel) = &self.selection else { return out };
+        let t = sel.transform;
+        let ids = sel.ids.clone();
+        for id in &ids {
+            let Some(e) = self.doc.strokes.get(id) else { continue };
+            let m = self
+                .stroke_meshes
+                .entry(id.clone())
+                .or_insert_with(|| mesh::tessellate_stroke(&e.stroke.points, &e.stroke.style));
+            let base = out.vertices.len() as u32;
+            let z = mesh::layer_depth(if e.stroke.style.tool.is_highlighter() { mesh::LAYER_ACTIVE_HIGHLIGHTER } else { mesh::LAYER_ACTIVE_PEN });
+            out.vertices.extend(m.vertices.iter().map(|v| {
+                let (x, y) = t.apply((v.x, v.y));
+                Vertex { x, y, z, ..*v }
+            }));
+            out.indices.extend(m.indices.iter().map(|i| i + base));
+        }
+        out
+    }
+
+    /// Dashed frame around the transformed selection with scale handles at the
+    /// corners and a rotation handle above the top edge. Sizes are in screen
+    /// points divided by `zoom` (page points per screen point inverse).
+    pub fn selection_outline_mesh(&self, zoom: f32) -> Mesh {
+        let mut m = Mesh::new();
+        let (Some(sel), Some(b)) = (&self.selection, self.selection_bounds()) else { return m };
+        let t = sel.transform;
+        let z = zoom.max(0.01);
+        let pad = SELECTION_PADDING / z;
+        let corners: Vec<V2> = [(b.min_x - pad, b.min_y - pad), (b.max_x + pad, b.min_y - pad), (b.max_x + pad, b.max_y + pad), (b.min_x - pad, b.max_y + pad)]
+            .iter()
+            .map(|&p| t.apply(p))
+            .collect();
+        let blue = Color(0x0A84FFFF).packed_le();
+        let mut frame = corners.clone();
+        frame.push(corners[0]);
+        m.dashed_polyline(&frame, 1.5 / z, 6.0 / z, 4.0 / z, blue);
+        // Rotation handle: above the middle of the top edge, away from the centre.
+        let top = ((corners[0].0 + corners[1].0) * 0.5, (corners[0].1 + corners[1].1) * 0.5);
+        let rot = t.rotation();
+        let up = (rot.sin(), -rot.cos());
+        let sign = if t.a * t.d - t.b * t.c < 0.0 { -1.0 } else { 1.0 };
+        let handle = (top.0 + up.0 * sign * ROTATE_HANDLE_OFFSET / z, top.1 + up.1 * sign * ROTATE_HANDLE_OFFSET / z);
+        m.dashed_polyline(&[top, handle], 1.5 / z, 0.0, 0.0, blue);
+        let white = Color(0xFFFFFFFF).packed_le();
+        for &c in corners.iter().chain(std::iter::once(&handle)) {
+            m.disc(c.0, c.1, HANDLE_RADIUS / z, blue);
+            m.disc(c.0, c.1, (HANDLE_RADIUS - 1.5) / z, white);
+        }
+        m.set_depth(0.0);
+        m
+    }
+
+    /// Applies the live transform for real (new strokes replace the selected
+    /// ones; one undo step). The selection follows the new strokes.
+    pub fn commit_selection_transform(&mut self) -> bool {
+        let Some(sel) = &self.selection else { return false };
+        if sel.transform.is_identity() {
+            return false;
+        }
+        let t = sel.transform;
+        let page = sel.page.clone();
+        let scale = t.scale();
+        let next = self.next_id();
+        let mut changes = Vec::new();
+        let mut new_ids = Vec::new();
+        for (n, s) in self.selected_strokes().into_iter().enumerate() {
+            changes.push(Change::SetStrokeVisible { stroke: s.id.clone(), visible: false });
+            let points = s
+                .points
+                .iter()
+                .map(|p| {
+                    let (x, y) = t.apply((p.x, p.y));
+                    InkPoint { x, y, azimuth: p.azimuth + t.rotation(), ..*p }.quantized()
+                })
+                .collect();
+            let mut style = s.style;
+            style.width = (style.width * scale).clamp(0.1, 200.0);
+            let id = next.entity(n);
+            new_ids.push(id.clone());
+            changes.push(Change::AddStroke { stroke: StrokeRecord::from(&Stroke { id, page: page.clone(), style, points }) });
+        }
+        self.perform(changes);
+        self.selection = Some(Selection { page, ids: new_ids, transform: Affine::IDENTITY });
+        true
+    }
+
+    pub fn delete_selection(&mut self) -> bool {
+        let Some(sel) = self.selection.take() else { return false };
+        let changes: Vec<Change> = sel.ids.into_iter().map(|id| Change::SetStrokeVisible { stroke: id, visible: false }).collect();
+        self.perform(changes);
+        true
+    }
+
+    /// Gives the selected strokes a new color (highlighters keep their alpha).
+    pub fn recolor_selection(&mut self, color: Color) -> bool {
+        self.commit_selection_transform();
+        let Some(sel) = &self.selection else { return false };
+        let page = sel.page.clone();
+        let next = self.next_id();
+        let mut changes = Vec::new();
+        let mut new_ids = Vec::new();
+        for (n, s) in self.selected_strokes().into_iter().enumerate() {
+            let mut style = s.style;
+            let alpha = if style.tool.is_highlighter() { style.color.0 & 0xFF } else { color.0 & 0xFF };
+            style.color = Color((color.0 & 0xFFFF_FF00) | alpha);
+            if style == s.style {
+                continue;
+            }
+            changes.push(Change::SetStrokeVisible { stroke: s.id.clone(), visible: false });
+            let id = next.entity(n);
+            new_ids.push(id.clone());
+            changes.push(Change::AddStroke { stroke: StrokeRecord::from(&Stroke { id, page: page.clone(), style, points: s.points.clone() }) });
+        }
+        if changes.is_empty() {
+            return false;
+        }
+        // Unchanged strokes stay selected under their old ids.
+        let kept: Vec<String> = self
+            .selected_strokes()
+            .iter()
+            .filter(|s| !changes.iter().any(|c| matches!(c, Change::SetStrokeVisible { stroke, .. } if *stroke == s.id)))
+            .map(|s| s.id.clone())
+            .collect();
+        self.perform(changes);
+        self.selection = Some(Selection { page, ids: kept.into_iter().chain(new_ids).collect(), transform: Affine::IDENTITY });
+        true
+    }
+
+    /// The selected strokes as JSON, positioned relative to their centre
+    /// (for copy and paste, also between notebooks).
+    pub fn selection_json(&mut self) -> Option<String> {
+        self.commit_selection_transform();
+        let b = self.selection_bounds()?;
+        let (cx, cy) = ((b.min_x + b.max_x) * 0.5, (b.min_y + b.max_y) * 0.5);
+        let records: Vec<StrokeRecord> = self
+            .selected_strokes()
+            .iter()
+            .map(|s| {
+                let moved = Stroke {
+                    id: String::new(),
+                    page: String::new(),
+                    style: s.style,
+                    points: s.points.iter().map(|p| InkPoint { x: p.x - cx, y: p.y - cy, ..*p }).collect(),
+                };
+                StrokeRecord::from(&moved)
+            })
+            .collect();
+        serde_json::to_string(&records).ok()
+    }
+
+    /// Pastes strokes from `selection_json` centred at `at`; selects them.
+    pub fn paste_json(&mut self, page: &str, json: &str, at: V2) -> usize {
+        let Ok(records) = serde_json::from_str::<Vec<StrokeRecord>>(json) else { return 0 };
+        if self.doc.page(page).is_none() || records.is_empty() {
+            return 0;
+        }
+        let next = self.next_id();
+        let mut ids = Vec::new();
+        let changes: Vec<Change> = records
+            .iter()
+            .enumerate()
+            .map(|(n, r)| {
+                let s = r.to_stroke();
+                let id = next.entity(n);
+                ids.push(id.clone());
+                let points = s.points.iter().map(|p| InkPoint { x: p.x + at.0, y: p.y + at.1, ..*p }.quantized()).collect();
+                Change::AddStroke { stroke: StrokeRecord::from(&Stroke { id, page: page.into(), style: s.style, points }) }
+            })
+            .collect();
+        self.perform(changes);
+        let n = ids.len();
+        self.selection = Some(Selection { page: page.into(), ids, transform: Affine::IDENTITY });
+        n
+    }
 }
+
+/// Selection frame geometry in screen points (the app hit-tests the same values).
+pub const SELECTION_PADDING: f32 = 8.0;
+pub const HANDLE_RADIUS: f32 = 7.0;
+pub const ROTATE_HANDLE_OFFSET: f32 = 28.0;
