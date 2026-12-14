@@ -59,14 +59,14 @@ fragment float4 mesh_fragment(VertexOut in [[stage_in]], texture2d<float> paper 
         float h = paper.sample(s, uv, level(0)).r;
         float e = abs(in.edge);
         // Graphite thins out steadily from the centre line, so the edges fade.
-        float coverage = c.a * (1.0 - 0.8 * smoothstep(0.0, 1.0, e));
+        float coverage = c.a * (1.0 - 0.92 * smoothstep(0.0, 1.0, e));
         float threshold = 1.0 - coverage;
         float w = max(fwidth(h) * 0.75, 0.04);
         float grain = smoothstep(threshold - w, threshold + w, h);
         // Zoomed out the tooth is smaller than a pixel: show its average instead.
         float texelsPerPixel = length(fwidth(uv)) * float(paper.get_width());
         float a = mix(grain, coverage, saturate((texelsPerPixel - 1.6) / 2.0));
-        a *= 1.0 - smoothstep(0.3, 1.0, e);
+        a *= 1.0 - smoothstep(0.15, 1.0, e);
         return float4(c.rgb, a * 0.92);
     }
     return c;

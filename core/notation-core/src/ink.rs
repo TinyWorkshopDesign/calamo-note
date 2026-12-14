@@ -47,7 +47,7 @@ fn base_width(style: &StrokeStyle, p: &InkPoint) -> f32 {
         Tool::Ballpoint => w * (0.75 + 0.35 * gain(p.pressure, 0.12)) * (1.0 + 0.15 * tilt(p.altitude)),
         Tool::Fountain => w * (0.7 + 0.5 * gain(p.pressure, 0.12)),
         Tool::Brush => w * (0.12 + 2.0 * gain(p.pressure, 0.18).powf(1.3)) * (1.0 + 1.0 * tilt(p.altitude)),
-        Tool::Pencil => w * (0.95 + 0.45 * gain(p.pressure, 0.12)),
+        Tool::Pencil => w * (1.05 + 0.5 * gain(p.pressure, 0.12)),
     }
 }
 
@@ -84,7 +84,7 @@ pub fn max_radius(style: &StrokeStyle) -> f32 {
         Tool::Ballpoint => w * 1.1 * 1.15,
         Tool::Fountain => w * 1.2 * 1.25,
         Tool::Brush => w * 2.12 * 2.0,
-        Tool::Pencil => w * 1.4 * (1.0 + PENCIL_MAJOR),
+        Tool::Pencil => w * 1.55 * (1.0 + PENCIL_MAJOR),
     }
 }
 
