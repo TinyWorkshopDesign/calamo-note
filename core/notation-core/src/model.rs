@@ -45,11 +45,39 @@ impl InkPoint {
     }
 }
 
+/// Ink tools. Each has its own width/opacity behaviour (see `ink`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tool {
+    /// Felt-tip pen: clear pressure taper (the original pen).
     Pen,
     Highlighter,
+    /// Nearly constant width, slight pressure response.
+    Ballpoint,
+    /// Italic nib: width depends on the stroke direction.
+    Fountain,
+    /// Strong pressure and tilt response, tapered ends.
+    Brush,
+    /// Graphite: translucent, grainy, darker with pressure, shades when tilted.
+    Pencil,
+}
+
+impl Tool {
+    /// Index used across the C ABI (`NT_TOOL_*`).
+    pub fn from_index(i: u32) -> Tool {
+        match i {
+            1 => Tool::Highlighter,
+            2 => Tool::Ballpoint,
+            3 => Tool::Fountain,
+            4 => Tool::Brush,
+            5 => Tool::Pencil,
+            _ => Tool::Pen,
+        }
+    }
+
+    pub fn is_highlighter(self) -> bool {
+        self == Tool::Highlighter
+    }
 }
 
 /// RGBA color, 0xRRGGBBAA.

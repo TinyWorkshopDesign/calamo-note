@@ -34,7 +34,7 @@ pub struct NtSample {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NtStyle {
-    /// 0 = pen, 1 = highlighter.
+    /// NT_TOOL_*: 0 pen, 1 highlighter, 2 ballpoint, 3 fountain, 4 brush, 5 pencil.
     pub tool: u32,
     /// 0xRRGGBBAA.
     pub color: u32,
@@ -91,7 +91,7 @@ fn out_mesh(mesh: Mesh) -> *mut NtMesh {
 
 fn style(s: NtStyle) -> StrokeStyle {
     StrokeStyle {
-        tool: if s.tool == 1 { Tool::Highlighter } else { Tool::Pen },
+        tool: Tool::from_index(s.tool),
         color: Color(s.color),
         width: s.width.clamp(0.1, 200.0),
     }
@@ -410,7 +410,7 @@ mod tests {
             assert!(nt_stroke_end(nb));
             let m = nt_notebook_page_mesh(nb, page.as_ptr());
             assert!((*m).index_count > 0);
-            assert_eq!(std::mem::size_of::<Vertex>(), 16);
+            assert_eq!(std::mem::size_of::<Vertex>(), 20);
             nt_mesh_free(m);
             assert_eq!(nt_notebook_flush(nb), 0);
             nt_notebook_free(nb);

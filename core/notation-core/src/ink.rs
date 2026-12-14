@@ -26,20 +26,101 @@ pub fn pen_width(nominal: f32, pressure: f32, altitude: f32) -> f32 {
     nominal * pressure_factor * (1.0 + TILT_WIDTH_GAIN * tilt)
 }
 
-/// Half width (radius) of the stroke at a point.
-pub fn radius(style: &StrokeStyle, p: &InkPoint) -> f32 {
+fn gain(pressure: f32, k: f32) -> f32 {
+    1.0 - (-pressure.clamp(0.0, 1.0) / k).exp()
+}
+
+fn tilt(altitude: f32) -> f32 {
+    1.0 - altitude.clamp(0.0, FRAC_PI_2) / FRAC_PI_2
+}
+
+/// Angle of the fountain pen's nib edge (radians from +x, y down): a stroke
+/// along this direction is thinnest, across it thickest.
+pub const NIB_ANGLE: f32 = -0.7;
+
+/// Width of a stroke at a point, without the direction-dependent part.
+fn base_width(style: &StrokeStyle, p: &InkPoint) -> f32 {
+    let w = style.width;
     match style.tool {
-        Tool::Pen => 0.5 * pen_width(style.width, p.pressure, p.altitude),
-        Tool::Highlighter => 0.5 * style.width,
+        Tool::Pen => pen_width(w, p.pressure, p.altitude),
+        Tool::Highlighter => w,
+        Tool::Ballpoint => w * (0.75 + 0.35 * gain(p.pressure, 0.12)) * (1.0 + 0.15 * tilt(p.altitude)),
+        Tool::Fountain => w * (0.7 + 0.5 * gain(p.pressure, 0.12)),
+        Tool::Brush => w * (0.12 + 2.0 * gain(p.pressure, 0.18).powf(1.3)) * (1.0 + 1.0 * tilt(p.altitude)),
+        Tool::Pencil => w * (0.7 + 0.4 * gain(p.pressure, 0.15)) * (1.0 + 2.0 * tilt(p.altitude).powi(2)),
     }
 }
 
-/// Upper bound of `radius` for any point of a stroke with this style.
+/// Half width at a point, independent of direction (hit testing, bounds).
+/// For the fountain pen this is the mean over directions.
+pub fn radius(style: &StrokeStyle, p: &InkPoint) -> f32 {
+    let w = base_width(style, p);
+    0.5 * if style.tool == Tool::Fountain { w * 0.85 } else { w }
+}
+
+/// Upper bound of the half width for any point of a stroke with this style.
 pub fn max_radius(style: &StrokeStyle) -> f32 {
-    match style.tool {
-        Tool::Pen => 0.5 * style.width * (MIN_WIDTH_FACTOR + PRESSURE_WIDTH_RANGE) * (1.0 + TILT_WIDTH_GAIN),
-        Tool::Highlighter => 0.5 * style.width,
+    let w = style.width;
+    0.5 * match style.tool {
+        Tool::Pen => w * (MIN_WIDTH_FACTOR + PRESSURE_WIDTH_RANGE) * (1.0 + TILT_WIDTH_GAIN),
+        Tool::Highlighter => w,
+        Tool::Ballpoint => w * 1.1 * 1.15,
+        Tool::Fountain => w * 1.2 * 1.25,
+        Tool::Brush => w * 2.12 * 2.0,
+        Tool::Pencil => w * 1.1 * 3.0,
     }
+}
+
+/// Opacity factor at a point (multiplies the color's alpha).
+pub fn opacity(style: &StrokeStyle, p: &InkPoint) -> f32 {
+    match style.tool {
+        Tool::Pencil => (0.5 + 0.5 * gain(p.pressure, 0.12)) * (1.0 - 0.45 * tilt(p.altitude)),
+        _ => 1.0,
+    }
+}
+
+/// Surface material for the shader: 0 = solid, 1 = graphite grain.
+pub fn material(style: &StrokeStyle) -> u32 {
+    if style.tool == Tool::Pencil { 1 } else { 0 }
+}
+
+/// Distance over which a brush stroke tapers in at its start and out at its end.
+const BRUSH_TAPER: f32 = 8.0;
+
+/// Per-point (x, y, half width, opacity) used for tessellation. Unlike
+/// `radius` this includes the direction (fountain nib) and end tapers (brush).
+pub fn profile(points: &[InkPoint], style: &StrokeStyle) -> Vec<(f32, f32, f32, f32)> {
+    let n = points.len();
+    let mut out: Vec<(f32, f32, f32, f32)> =
+        points.iter().map(|p| (p.x, p.y, 0.5 * base_width(style, p), opacity(style, p))).collect();
+    match style.tool {
+        Tool::Fountain if n > 1 => {
+            let (nx, ny) = (NIB_ANGLE.cos(), NIB_ANGLE.sin());
+            for i in 0..n {
+                // Direction over a few neighbours, so jitter does not flicker the width.
+                let a = &points[i.saturating_sub(2)];
+                let b = &points[(i + 2).min(n - 1)];
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let l = (dx * dx + dy * dy).sqrt();
+                let across = if l > 1e-4 { ((dx * ny - dy * nx) / l).abs() } else { 0.6 };
+                out[i].2 *= 0.25 + 1.0 * across;
+            }
+        }
+        Tool::Brush if n > 1 => {
+            let mut along = vec![0.0f32; n];
+            for i in 1..n {
+                along[i] = along[i - 1] + ((points[i].x - points[i - 1].x).powi(2) + (points[i].y - points[i - 1].y).powi(2)).sqrt();
+            }
+            let total = along[n - 1];
+            for i in 0..n {
+                let d = along[i].min(total - along[i]);
+                let t = (d / BRUSH_TAPER).clamp(0.0, 1.0);
+                out[i].2 *= 0.25 + 0.75 * t * t * (3.0 - 2.0 * t);
+            }
+        }
+        _ => {}
+    }
+    out
 }
 
 /// A raw input sample from the platform (absolute timestamp in seconds).
@@ -171,6 +252,62 @@ mod tests {
         // Tilt widens.
         assert!(pen_width(2.0, 0.12, 0.5) > normal);
         assert!(pen_width(2.0, 1.0, 0.0) <= 2.0 * max_radius(&StrokeStyle { tool: Tool::Pen, color: crate::model::Color(0), width: 2.0 }) + 1e-4);
+    }
+
+    fn style(tool: Tool) -> StrokeStyle {
+        StrokeStyle { tool, color: crate::model::Color(0x000000ff), width: 2.0 }
+    }
+
+    #[test]
+    fn tools_have_distinct_behaviour() {
+        let light = InkPoint::new(0.0, 0.0, 0.02);
+        let firm = InkPoint::new(0.0, 0.0, 0.25);
+        let ratio = |t: Tool| radius(&style(t), &firm) / radius(&style(t), &light);
+        // Ballpoint barely reacts to pressure, brush a lot.
+        assert!(ratio(Tool::Ballpoint) < 1.4);
+        assert!(ratio(Tool::Brush) > 4.0, "brush {}", ratio(Tool::Brush));
+        // Pencil: darker with pressure, lighter and wider when tilted.
+        let s = style(Tool::Pencil);
+        assert!(opacity(&s, &firm) > 1.4 * opacity(&s, &light));
+        let mut tilted = firm;
+        tilted.altitude = 0.3;
+        assert!(opacity(&s, &tilted) < opacity(&s, &firm));
+        assert!(radius(&s, &tilted) > 1.5 * radius(&s, &firm));
+        assert_eq!(material(&s), 1);
+        assert_eq!(material(&style(Tool::Pen)), 0);
+        // Every tool stays within its bound.
+        for t in [Tool::Pen, Tool::Highlighter, Tool::Ballpoint, Tool::Fountain, Tool::Brush, Tool::Pencil] {
+            let st = style(t);
+            for p in [0.0, 0.1, 1.0] {
+                for alt in [0.0, 0.8, FRAC_PI_2] {
+                    let mut q = InkPoint::new(0.0, 0.0, p);
+                    q.altitude = alt;
+                    for r in profile(&[q, InkPoint { x: 10.0, ..q }], &st) {
+                        assert!(r.2 <= max_radius(&st) + 1e-4, "{t:?} {p} {alt}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fountain_width_follows_direction() {
+        let s = style(Tool::Fountain);
+        let line = |dx: f32, dy: f32| -> f32 {
+            let pts: Vec<InkPoint> = (0..10).map(|i| InkPoint::new(i as f32 * dx, i as f32 * dy, 0.15)).collect();
+            profile(&pts, &s)[5].2
+        };
+        let along = line(NIB_ANGLE.cos(), NIB_ANGLE.sin());
+        let across = line(-NIB_ANGLE.sin(), NIB_ANGLE.cos());
+        assert!(across > 3.0 * along, "across {across} along {along}");
+    }
+
+    #[test]
+    fn brush_tapers_at_both_ends() {
+        let pts: Vec<InkPoint> = (0..=40).map(|i| InkPoint::new(i as f32, 0.0, 0.2)).collect();
+        let prof = profile(&pts, &style(Tool::Brush));
+        assert!(prof[0].2 < 0.5 * prof[20].2);
+        assert!(prof[40].2 < 0.5 * prof[20].2);
     }
 
     fn sample(x: f32, y: f32, t: f64) -> RawSample {

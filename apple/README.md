@@ -74,6 +74,17 @@ To enable it:
 | `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
+## Tools
+
+- Pen, with types: felt pen (clear pressure taper), ballpoint (even width),
+  fountain pen (italic nib: width follows the stroke direction), brush pen
+  (strong pressure and tilt response, tapered ends).
+- Pencil: translucent graphite with paper grain (fragment shader noise fixed to
+  the page), darker with pressure; tilting the Pencil shades wider and lighter.
+- Highlighter (under all ink), eraser (partial or whole stroke).
+
+All width and opacity curves are in `core/notation-core/src/ink.rs`.
+
 ## Input
 
 - Pencil draws or erases; fingers scroll and pinch-zoom (pan and pinch only accept

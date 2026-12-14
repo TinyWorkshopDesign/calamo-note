@@ -92,10 +92,10 @@ struct NotebookView: View {
             Button {
                 onClose()
             } label: {
-                Label("Notebooks", systemImage: "chevron.left")
-                    .labelStyle(.titleAndIcon)
-                    .fixedSize()
+                Image(systemName: "chevron.left")
+                    .frame(width: 28, height: 32)
             }
+            .accessibilityLabel("Notebooks")
             Button {
                 newTitle = session.info.title
                 renaming = true
@@ -177,11 +177,24 @@ struct ToolPalette: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            toolButton(.pen, symbol: "pencil.tip", label: "Pen")
+            toolButton(.pen, symbol: tools.penType.symbol, label: "Pen")
+            toolButton(.pencil, symbol: "pencil", label: "Pencil")
             toolButton(.highlighter, symbol: "highlighter", label: "Highlighter")
             toolButton(.eraser, symbol: "eraser", label: "Eraser")
 
             Divider().frame(height: 24)
+
+            if tools.kind == .pen {
+                Menu {
+                    Picker("Pen type", selection: $tools.penType) {
+                        ForEach(ToolState.penTypes) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                    }
+                } label: {
+                    Image(systemName: "chevron.down.circle")
+                        .font(.body)
+                }
+                .accessibilityLabel("Pen type: \(tools.penType.title)")
+            }
 
             if tools.kind == .eraser {
                 Picker("Eraser mode", selection: $tools.eraserPartial) {
