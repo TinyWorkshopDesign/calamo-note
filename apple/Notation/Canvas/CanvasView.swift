@@ -18,7 +18,9 @@ struct ToolSelection: Equatable {
 
 @MainActor protocol CanvasViewDelegate: AnyObject {
     func canvasView(_ canvas: CanvasView, didShowPage index: Int)
-    func canvasViewPencilDoubleTapped(_ canvas: CanvasView)
+    /// A Pencil double tap or squeeze; `location` is where the Pencil hovers
+    /// (canvas coordinates), if known.
+    func canvasView(_ canvas: CanvasView, didReceive gesture: PencilGesture, at location: CGPoint?)
 }
 
 private final class MetalLayerView: UIView {
@@ -424,11 +426,16 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         render()
     }
 
-    // MARK: - Pencil double tap
+    // MARK: - Pencil double tap and squeeze
 
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        guard UIPencilInteraction.preferredTapAction != .ignore else { return }
-        delegate?.canvasViewPencilDoubleTapped(self)
+        delegate?.canvasView(self, didReceive: .doubleTap, at: tap.hoverPose?.location)
+    }
+
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        // Act once, when the squeeze is released.
+        guard squeeze.phase == .ended else { return }
+        delegate?.canvasView(self, didReceive: .squeeze, at: squeeze.hoverPose?.location)
     }
 
     // MARK: - Self test

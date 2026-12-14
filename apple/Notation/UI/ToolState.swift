@@ -13,6 +13,7 @@ final class ToolState: ObservableObject {
 
     @Published private(set) var kind: ToolKind = .pen
     @Published private(set) var lastInkKind: ToolKind = .pen
+    @Published private(set) var previousKind: ToolKind = .pen
     @Published var penColor = 0
     @Published var penWidth = 1
     @Published var highlighterColor = 0
@@ -21,8 +22,15 @@ final class ToolState: ObservableObject {
     @Published var eraserSize = 1
 
     func select(_ k: ToolKind) {
+        guard k != kind else { return }
         if k != .eraser { lastInkKind = k }
+        previousKind = kind
         kind = k
+    }
+
+    /// Back to the tool used before the current one.
+    func switchToPrevious() {
+        select(previousKind)
     }
 
     /// Pencil double tap: eraser on, or back to the previous ink tool.
