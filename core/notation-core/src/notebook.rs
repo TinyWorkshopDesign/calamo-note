@@ -5,7 +5,7 @@ use crate::document::{redo_form, Document};
 use crate::erase::{self, Eraser};
 use crate::ink::{RawSample, StrokeBuilder};
 use crate::mesh::{self, Mesh, Vertex};
-use crate::model::{InkPoint, PageTemplate, Stroke, StrokeStyle};
+use crate::model::{InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
 use crate::geometry::{point_in_polygon, Affine, Rect, V2};
 use crate::model::Color;
 use crate::shapes;
@@ -46,6 +46,7 @@ pub struct PageInfo {
     pub template: PageTemplate,
     pub revision: u64,
     pub stroke_count: usize,
+    pub paper: Paper,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -110,7 +111,7 @@ impl Notebook {
         store::write_manifest(dir, &manifest)?;
         let mut nb = Notebook::empty(dir, device, manifest);
         let page = nb.next_id().entity(0);
-        nb.commit(vec![Change::SetTitle { title: title.into() }, Change::AddPage { page, template }]);
+        nb.commit(vec![Change::SetTitle { title: title.into() }, Change::AddPage { page, template, position: None, paper: None }]);
         nb.flush()?;
         Ok(nb)
     }
@@ -279,10 +280,91 @@ impl Notebook {
         }
     }
 
+    /// Appends a page with the paper of the last page.
     pub fn add_page(&mut self, template: PageTemplate) -> String {
+        let last = self.doc.visible_pages().last().map(|p| p.id.clone());
+        self.add_page_after(last.as_deref(), Some(template))
+    }
+
+    /// Visible pages in display order with their sort keys.
+    fn ordered_visible(&self) -> Vec<(String, f64)> {
+        self.doc.visible_pages().map(|p| (p.id.clone(), self.doc.effective_position(p))).collect()
+    }
+
+    /// Position between the visible pages at `index - 1` and `index`.
+    fn position_at(list: &[(String, f64)], index: usize) -> f64 {
+        match (index.checked_sub(1).and_then(|i| list.get(i)), list.get(index)) {
+            (Some(a), Some(b)) => (a.1 + b.1) * 0.5,
+            (Some(a), None) => a.1 + 1.0,
+            (None, Some(b)) => b.1 - 1.0,
+            (None, None) => 0.0,
+        }
+    }
+
+    /// Inserts a page after `after` (None: at the start) with that page's paper
+    /// and, unless given, its template. Returns the new page id.
+    pub fn add_page_after(&mut self, after: Option<&str>, template: Option<PageTemplate>) -> String {
+        let list = self.ordered_visible();
+        let index = after.and_then(|a| list.iter().position(|p| p.0 == a)).map(|i| i + 1).unwrap_or(0);
+        let position = Self::position_at(&list, index);
+        let source = after.and_then(|a| self.doc.page(a)).or_else(|| self.doc.visible_pages().next());
+        let paper = source.map(|p| p.paper.value);
+        let template = template.or(source.map(|p| p.template.value)).unwrap_or_default();
         let page = self.next_id().entity(0);
-        self.perform(vec![Change::AddPage { page: page.clone(), template }]);
+        self.perform(vec![Change::AddPage { page: page.clone(), template, position: Some(position), paper }]);
         page
+    }
+
+    /// Moves a page to `index` among the visible pages.
+    pub fn move_page(&mut self, page: &str, index: usize) -> bool {
+        let mut list = self.ordered_visible();
+        let Some(from) = list.iter().position(|p| p.0 == page) else { return false };
+        list.remove(from);
+        let index = index.min(list.len());
+        if index == from {
+            return false;
+        }
+        let position = Self::position_at(&list, index);
+        self.perform(vec![Change::SetPagePosition { page: page.into(), position }]);
+        true
+    }
+
+    /// Copies a page with its strokes right after it. Returns the new page id.
+    pub fn duplicate_page(&mut self, page: &str) -> Option<String> {
+        let p = self.doc.page(page)?;
+        let (template, paper) = (p.template.value, p.paper.value);
+        let strokes: Vec<Stroke> = self.doc.page_strokes(p).cloned().collect();
+        let list = self.ordered_visible();
+        let index = list.iter().position(|q| q.0 == page)? + 1;
+        let position = Self::position_at(&list, index);
+        let next = self.next_id();
+        let new_page = next.entity(0);
+        let mut changes = vec![Change::AddPage { page: new_page.clone(), template, position: Some(position), paper: Some(paper) }];
+        for (n, s) in strokes.into_iter().enumerate() {
+            let copy = Stroke { id: next.entity(n + 1), page: new_page.clone(), ..s };
+            changes.push(Change::AddStroke { stroke: StrokeRecord::from(&copy) });
+        }
+        self.perform(changes);
+        Some(new_page)
+    }
+
+    /// Sets the paper of one page, or of every page when `page` is None (one undo step).
+    pub fn set_paper(&mut self, page: Option<&str>, paper: Paper) -> bool {
+        let paper = paper.clamped();
+        let targets: Vec<String> = match page {
+            Some(p) => vec![p.to_string()],
+            None => self.doc.visible_pages().map(|p| p.id.clone()).collect(),
+        };
+        let changes: Vec<Change> = targets
+            .into_iter()
+            .filter(|id| self.doc.page(id).is_some_and(|p| p.paper.value != paper))
+            .map(|id| Change::SetPagePaper { page: id, paper })
+            .collect();
+        if changes.is_empty() {
+            return false;
+        }
+        self.perform(changes);
+        true
     }
 
     pub fn set_page_template(&mut self, page: &str, template: PageTemplate) -> bool {
@@ -465,6 +547,7 @@ impl Notebook {
                 .map(|p| PageInfo {
                     id: p.id.clone(),
                     template: p.template.value,
+                    paper: p.paper.value,
                     revision: p.revision,
                     stroke_count: self.doc.page_strokes(p).count(),
                 })

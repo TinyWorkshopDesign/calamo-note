@@ -4,7 +4,7 @@
 //! the operation that set it, so applying the same set of operations always gives
 //! the same state, whatever order the device logs were read in.
 
-use crate::model::{PageTemplate, Stroke};
+use crate::model::{PageTemplate, Paper, Stroke};
 use crate::ops::{Change, Op, OpId};
 use std::collections::HashMap;
 
@@ -35,6 +35,9 @@ pub struct Page {
     pub created: OpId,
     pub template: Register<PageTemplate>,
     pub visible: Register<bool>,
+    /// Explicit sort key; None = creation rank.
+    pub position: Register<Option<f64>>,
+    pub paper: Register<Paper>,
     /// Stroke ids in creation order.
     pub strokes: Vec<String>,
     /// Bumped whenever something on the page changes (for render caches).
@@ -95,8 +98,26 @@ impl Document {
         self.page_index.get(id).map(|&i| &self.pages[i])
     }
 
+    /// Sort key of a page: its explicit position, or its creation rank.
+    pub fn effective_position(&self, page: &Page) -> f64 {
+        page.position.value.unwrap_or_else(|| self.page_index.get(&page.id).copied().unwrap_or(0) as f64)
+    }
+
+    /// All pages (including deleted ones) in display order.
+    pub fn ordered_pages(&self) -> Vec<&Page> {
+        let mut v: Vec<&Page> = self.pages.iter().collect();
+        v.sort_by(|a, b| {
+            self.effective_position(a)
+                .partial_cmp(&self.effective_position(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.created.cmp(&b.created))
+        });
+        v
+    }
+
+    /// Visible pages in display order.
     pub fn visible_pages(&self) -> impl Iterator<Item = &Page> {
-        self.pages.iter().filter(|p| p.visible.value)
+        self.ordered_pages().into_iter().filter(|p| p.visible.value)
     }
 
     pub fn is_stroke_visible(&self, id: &str) -> bool {
@@ -123,7 +144,7 @@ impl Document {
             Change::SetTitle { title } => {
                 self.title.set(title.clone(), id);
             }
-            Change::AddPage { page, template } => {
+            Change::AddPage { page, template, position, paper } => {
                 if self.page_index.contains_key(page) {
                     return;
                 }
@@ -132,6 +153,8 @@ impl Document {
                     created: id.clone(),
                     template: Register::new(*template, id.clone()),
                     visible: Register::new(true, id.clone()),
+                    position: Register::new(*position, id.clone()),
+                    paper: Register::new(paper.map(Paper::clamped).unwrap_or_default(), id.clone()),
                     strokes: Vec::new(),
                     revision: 0,
                 };
@@ -144,6 +167,20 @@ impl Document {
             Change::SetPageTemplate { page, template } => {
                 if let Some(&i) = self.page_index.get(page) {
                     if self.pages[i].template.set(*template, id) {
+                        self.touch_page(page);
+                    }
+                }
+            }
+            Change::SetPagePosition { page, position } => {
+                if let Some(&i) = self.page_index.get(page) {
+                    if self.pages[i].position.set(Some(*position), id) {
+                        self.touch_page(page);
+                    }
+                }
+            }
+            Change::SetPagePaper { page, paper } => {
+                if let Some(&i) = self.page_index.get(page) {
+                    if self.pages[i].paper.set(paper.clamped(), id) {
                         self.touch_page(page);
                     }
                 }
@@ -202,6 +239,12 @@ impl Document {
                 Change::SetPageVisible { page, .. } => self
                     .page(page)
                     .map(|p| Change::SetPageVisible { page: page.clone(), visible: p.visible.value }),
+                Change::SetPagePosition { page, .. } => self
+                    .page(page)
+                    .map(|p| Change::SetPagePosition { page: page.clone(), position: self.effective_position(p) }),
+                Change::SetPagePaper { page, .. } => self
+                    .page(page)
+                    .map(|p| Change::SetPagePaper { page: page.clone(), paper: p.paper.value }),
                 Change::AddStroke { stroke } => {
                     Some(Change::SetStrokeVisible { stroke: stroke.id.clone(), visible: false })
                 }

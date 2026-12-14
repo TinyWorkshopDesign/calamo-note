@@ -356,44 +356,54 @@ pub const LINE_SPACING: f32 = 26.0;
 pub const GRID_SPACING: f32 = 20.0;
 pub const DOT_SPACING: f32 = 20.0;
 
-/// Page background: a thin edge, the white page and the template pattern, in
-/// drawing order (draw without depth test).
+/// Page background on white paper with the default spacing.
 pub fn template_mesh(template: PageTemplate, width: f32, height: f32) -> Mesh {
+    paper_mesh(template, &crate::model::Paper { width, height, ..Default::default() })
+}
+
+/// Page background: a thin edge, the paper and the template pattern, in
+/// drawing order (draw without depth test).
+pub fn paper_mesh(template: PageTemplate, paper: &crate::model::Paper) -> Mesh {
+    let (width, height) = (paper.width, paper.height);
+    let spacing = |default: f32| if paper.spacing > 0.0 { paper.spacing } else { default };
+    let line_spacing = spacing(LINE_SPACING);
+    let grid_spacing = spacing(GRID_SPACING);
+    let dot_spacing = spacing(DOT_SPACING);
     let mut m = Mesh::new();
     let edge = PAGE_EDGE_COLOR.packed_le();
     m.rect(-1.0, -1.0, width + 1.0, height + 1.0, edge);
     m.rect(-0.5, -0.5, width + 0.5, height + 0.5, edge);
-    m.rect(0.0, 0.0, width, height, PAGE_COLOR.packed_le());
+    m.rect(0.0, 0.0, width, height, Color(paper.color.0 | 0xFF).packed_le());
     let lw = 0.6;
     match template {
         PageTemplate::Blank => {}
         PageTemplate::Lined => {
             let c = TEMPLATE_LINE_COLOR.packed_le();
-            let mut y = 3.0 * LINE_SPACING;
-            while y < height - LINE_SPACING {
+            let mut y = 3.0 * line_spacing;
+            while y < height - line_spacing {
                 m.rect(0.0, y - lw / 2.0, width, y + lw / 2.0, c);
-                y += LINE_SPACING;
+                y += line_spacing;
             }
         }
         PageTemplate::Grid => {
             let c = TEMPLATE_GRID_COLOR.packed_le();
-            let ox = (width % GRID_SPACING) / 2.0;
-            let oy = (height % GRID_SPACING) / 2.0;
+            let ox = (width % grid_spacing) / 2.0;
+            let oy = (height % grid_spacing) / 2.0;
             let mut x = ox;
             while x <= width {
                 m.rect(x - lw / 2.0, 0.0, x + lw / 2.0, height, c);
-                x += GRID_SPACING;
+                x += grid_spacing;
             }
             let mut y = oy;
             while y <= height {
                 m.rect(0.0, y - lw / 2.0, width, y + lw / 2.0, c);
-                y += GRID_SPACING;
+                y += grid_spacing;
             }
         }
         PageTemplate::Dotted => {
             let c = TEMPLATE_DOT_COLOR.packed_le();
-            let ox = (width % DOT_SPACING) / 2.0 + DOT_SPACING / 2.0;
-            let oy = (height % DOT_SPACING) / 2.0 + DOT_SPACING / 2.0;
+            let ox = (width % dot_spacing) / 2.0 + dot_spacing / 2.0;
+            let oy = (height % dot_spacing) / 2.0 + dot_spacing / 2.0;
             let mut y = oy;
             while y < height {
                 let mut x = ox;
@@ -407,9 +417,9 @@ pub fn template_mesh(template: PageTemplate, width: f32, height: f32) -> Mesh {
                     for k in 1..7 {
                         m.tri(first, first + k, first + k + 1);
                     }
-                    x += DOT_SPACING;
+                    x += dot_spacing;
                 }
-                y += DOT_SPACING;
+                y += dot_spacing;
             }
         }
     }

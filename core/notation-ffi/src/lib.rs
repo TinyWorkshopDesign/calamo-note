@@ -11,7 +11,7 @@
 
 use notation_core::geometry::Affine;
 use notation_core::mesh::{self, Mesh, Vertex};
-use notation_core::{Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
+use notation_core::{Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
@@ -270,6 +270,49 @@ pub unsafe extern "C" fn nt_notebook_set_title(nb: *mut NtNotebook, title: *cons
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_add_page(nb: *mut NtNotebook, template: u32) -> *mut c_char {
     out_string((*nb).nb.add_page(PageTemplate::from_index(template)))
+}
+
+/// Inserts a page after `after` (NULL: at the start). `template` < 0 copies
+/// the template of the page before. Returns the new page id.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_add_page_after(nb: *mut NtNotebook, after: *const c_char, template: i32) -> *mut c_char {
+    let t = (template >= 0).then(|| PageTemplate::from_index(template as u32));
+    out_string((*nb).nb.add_page_after(str_arg(after), t))
+}
+
+/// Moves a page to `index` among the visible pages.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_move_page(nb: *mut NtNotebook, page: *const c_char, index: usize) -> bool {
+    str_arg(page).is_some_and(|p| (*nb).nb.move_page(p, index))
+}
+
+/// Copies a page and its strokes right after it. Returns the new page id or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_duplicate_page(nb: *mut NtNotebook, page: *const c_char) -> *mut c_char {
+    match str_arg(page).and_then(|p| (*nb).nb.duplicate_page(p)) {
+        Some(id) => out_string(id),
+        None => ptr::null_mut(),
+    }
+}
+
+/// Sets the paper of a page (NULL: every page). Color 0xRRGGBBAA, spacing 0 = default.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_set_paper(
+    nb: *mut NtNotebook,
+    page: *const c_char,
+    width: f32,
+    height: f32,
+    color: u32,
+    spacing: f32,
+) -> bool {
+    (*nb).nb.set_paper(str_arg(page), Paper { width, height, color: Color(color), spacing })
+}
+
+/// Page background for a paper.
+#[no_mangle]
+pub extern "C" fn nt_paper_mesh(template: u32, width: f32, height: f32, color: u32, spacing: f32) -> *mut NtMesh {
+    let paper = Paper { width, height, color: Color(color), spacing }.clamped();
+    out_mesh(mesh::paper_mesh(PageTemplate::from_index(template), &paper))
 }
 
 #[no_mangle]
