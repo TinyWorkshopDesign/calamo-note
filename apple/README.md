@@ -72,6 +72,7 @@ To enable it:
 | `-openFirst YES` | open the most recent notebook at launch (creates "Sample" if none) |
 | `-selftest YES` | draw synthetic strokes (pressure 0.01-0.23, tilt, highlighter, partial erase) through the core |
 | `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
+| `-selftestLasso YES` | with `-selftest`: lasso and rotate the green shapes |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
 ## Tools
@@ -86,6 +87,14 @@ To enable it:
   direction (azimuth), so shading is wide across the lean, narrower along it,
   and lighter.
 - Highlighter (under all ink), eraser (partial or whole stroke).
+- Lasso: circle strokes to select them (those mostly inside). Drag inside the
+  frame to move, a corner to scale, the top handle to rotate (snaps to 15°).
+  The menu above cuts, copies, duplicates, deletes or recolors; a lasso tap on
+  empty paper offers Paste (the clipboard works across notebooks). Every
+  change is one undo step.
+- Hold the Pencil still at the end of a stroke to snap it to a line, circle,
+  ellipse, triangle, rectangle or polygon (Apple Pencil menu > Shape Recognition).
+- Two-finger tap: undo. Three-finger tap: redo.
 
 Size presets are sizes on screen: a stroke started at 3x zoom is a third as
 wide on the page, for precise corrections (the eraser works the same way).

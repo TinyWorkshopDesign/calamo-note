@@ -180,3 +180,51 @@ fn highlighters_render_under_pens() {
     let text = std::fs::read_to_string(store::log_path(&dir, "dev")).unwrap_or_default();
     assert!(text.contains("\"tool\":\"pen\""));
 }
+
+#[test]
+fn lasso_move_recolor_copy_paste_delete() {
+    use notation_core::geometry::Affine;
+    let dir = temp_dir("lasso");
+    let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    let a = draw(&mut nb, &page, 100.0); // x 50...227
+    let b = draw(&mut nb, &page, 300.0);
+    // Lasso around the first stroke only.
+    let lasso = [(40.0, 80.0), (240.0, 80.0), (240.0, 120.0), (40.0, 120.0)];
+    assert_eq!(nb.select_lasso(&page, &lasso), 1);
+    let before = nb.selection_bounds().unwrap();
+    // Live transform hides the stroke from the page mesh and shows it in the selection mesh.
+    nb.set_selection_transform(Affine::translation(0.0, 50.0));
+    assert!(!nb.selection_mesh().is_empty());
+    assert!(!nb.selection_outline_mesh(1.0).is_empty());
+    assert!(nb.commit_selection_transform());
+    assert!(!nb.document().is_stroke_visible(&a));
+    let after = nb.selection_bounds().unwrap();
+    assert!((after.min_y - before.min_y - 50.0).abs() < 0.05);
+    // Scale by 2 doubles the width.
+    nb.set_selection_transform(Affine { a: 2.0, d: 2.0, ..Affine::IDENTITY });
+    nb.commit_selection_transform();
+    assert_eq!(visible_strokes(&nb).len(), 2);
+    // Recolor.
+    assert!(nb.recolor_selection(Color(0xD2281EFF)));
+    // Copy and paste.
+    let json = nb.selection_json().unwrap();
+    assert_eq!(nb.paste_json(&page, &json, (300.0, 600.0)), 1);
+    assert_eq!(visible_strokes(&nb).len(), 3);
+    let pasted = nb.selection_bounds().unwrap();
+    assert!(((pasted.min_x + pasted.max_x) * 0.5 - 300.0).abs() < 0.1);
+    // Delete the pasted copy, then undo everything back to the start.
+    assert!(nb.delete_selection());
+    assert_eq!(visible_strokes(&nb).len(), 2);
+    while nb.can_undo() {
+        nb.undo();
+    }
+    assert!(visible_strokes(&nb).is_empty());
+    while nb.can_redo() {
+        nb.redo();
+    }
+    assert_eq!(visible_strokes(&nb).len(), 2);
+    assert!(nb.document().is_stroke_visible(&b));
+    nb.flush().unwrap();
+    assert_eq!(visible_strokes(&Notebook::open(&dir, "dev").unwrap()), visible_strokes(&nb));
+}

@@ -95,7 +95,7 @@ final class ToolState: ObservableObject {
         case .pen: return Self.penColors
         case .pencil: return Self.pencilColors
         case .highlighter: return Self.highlighterColors
-        case .eraser: return []
+        case .eraser, .lasso: return []
         }
     }
 
@@ -124,6 +124,7 @@ final class ToolState: ObservableObject {
             case .pencil: return pencilWidth
             case .highlighter: return highlighterWidth
             case .eraser: return eraserSize
+            case .lasso: return 0
             }
         }
         set {
@@ -132,6 +133,7 @@ final class ToolState: ObservableObject {
             case .pencil: pencilWidth = newValue
             case .highlighter: highlighterWidth = newValue
             case .eraser: eraserSize = newValue
+            case .lasso: break
             }
         }
     }

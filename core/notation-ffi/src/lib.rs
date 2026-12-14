@@ -9,6 +9,7 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+use notation_core::geometry::Affine;
 use notation_core::mesh::{self, Mesh, Vertex};
 use notation_core::{Color, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
@@ -383,6 +384,111 @@ pub extern "C" fn nt_ring_mesh(cx: f32, cy: f32, radius: f32, width: f32, color:
     let mut m = Mesh::new();
     m.ring(cx, cy, radius, width, Color(color).packed_le());
     m.set_depth(0.0);
+    out_mesh(m)
+}
+
+// MARK: - Selection
+
+unsafe fn points_arg(xy: *const f32, count: usize) -> Vec<(f32, f32)> {
+    if xy.is_null() || count == 0 {
+        return Vec::new();
+    }
+    std::slice::from_raw_parts(xy, count * 2).chunks_exact(2).map(|c| (c[0], c[1])).collect()
+}
+
+/// Selects strokes mostly inside the lasso polygon (`count` x,y pairs). Returns how many.
+#[no_mangle]
+pub unsafe extern "C" fn nt_select_lasso(nb: *mut NtNotebook, page: *const c_char, xy: *const f32, count: usize) -> usize {
+    let Some(page) = str_arg(page) else { return 0 };
+    (*nb).nb.select_lasso(page, &points_arg(xy, count))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_clear(nb: *mut NtNotebook) {
+    (*nb).nb.clear_selection();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_count(nb: *const NtNotebook) -> usize {
+    (*nb).nb.selection_count()
+}
+
+/// Page id of the selection, or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_page(nb: *const NtNotebook) -> *mut c_char {
+    match (*nb).nb.selection_page() {
+        Some(p) => out_string(p.to_owned()),
+        None => ptr::null_mut(),
+    }
+}
+
+/// Bounds before the live transform: out[0..4] = min x, min y, max x, max y.
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_bounds(nb: *const NtNotebook, out: *mut f32) -> bool {
+    match (*nb).nb.selection_bounds() {
+        Some(r) if !out.is_null() => {
+            let o = std::slice::from_raw_parts_mut(out, 4);
+            o.copy_from_slice(&[r.min_x, r.min_y, r.max_x, r.max_y]);
+            true
+        }
+        _ => false,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_set_transform(nb: *mut NtNotebook, a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32) {
+    (*nb).nb.set_selection_transform(Affine { a, b, c, d, tx, ty });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_mesh(nb: *mut NtNotebook) -> *mut NtMesh {
+    out_mesh((*nb).nb.selection_mesh())
+}
+
+/// Frame and handles; `zoom` = screen points per page point.
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_outline_mesh(nb: *const NtNotebook, zoom: f32) -> *mut NtMesh {
+    out_mesh((*nb).nb.selection_outline_mesh(zoom))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_commit(nb: *mut NtNotebook) -> bool {
+    (*nb).nb.commit_selection_transform()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_delete(nb: *mut NtNotebook) -> bool {
+    (*nb).nb.delete_selection()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_recolor(nb: *mut NtNotebook, color: u32) -> bool {
+    (*nb).nb.recolor_selection(Color(color))
+}
+
+/// Selected strokes as JSON for the clipboard, or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_copy(nb: *mut NtNotebook) -> *mut c_char {
+    match (*nb).nb.selection_json() {
+        Some(j) => out_string(j),
+        None => ptr::null_mut(),
+    }
+}
+
+/// Pastes clipboard JSON centred at (x, y) on a page and selects it. Returns how many strokes.
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_paste(nb: *mut NtNotebook, page: *const c_char, json: *const c_char, x: f32, y: f32) -> usize {
+    match (str_arg(page), str_arg(json)) {
+        (Some(p), Some(j)) => (*nb).nb.paste_json(p, j, (x, y)),
+        _ => 0,
+    }
+}
+
+/// Constant-width polyline (dash 0 = solid), e.g. the lasso path.
+#[no_mangle]
+pub unsafe extern "C" fn nt_polyline_mesh(xy: *const f32, count: usize, width: f32, dash: f32, gap: f32, color: u32) -> *mut NtMesh {
+    let mut m = Mesh::new();
+    m.dashed_polyline(&points_arg(xy, count), width, dash, gap, Color(color).packed_le());
     out_mesh(m)
 }
 

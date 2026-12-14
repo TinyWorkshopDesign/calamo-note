@@ -131,6 +131,17 @@ enum Core {
         CoreMesh(nt_template_mesh(template.index, nt_page_width(), nt_page_height()))
     }
 
+    static func polylineMesh(_ points: [CGPoint], width: CGFloat, dash: CGFloat, gap: CGFloat, color: UInt32) -> CoreMesh {
+        let xy = points.flatMap { [Float($0.x), Float($0.y)] }
+        return xy.withUnsafeBufferPointer {
+            CoreMesh(nt_polyline_mesh($0.baseAddress, points.count, Float(width), Float(dash), Float(gap), color))
+        }
+    }
+
+    static let selectionPadding = CGFloat(NT_SELECTION_PADDING)
+    static let handleRadius = CGFloat(NT_HANDLE_RADIUS)
+    static let rotateHandleOffset = CGFloat(NT_ROTATE_HANDLE_OFFSET)
+
     static func ringMesh(x: Float, y: Float, radius: Float, width: Float, color: UInt32) -> CoreMesh {
         CoreMesh(nt_ring_mesh(x, y, radius, width, color))
     }
@@ -240,4 +251,43 @@ final class CoreNotebook {
     func activeMesh() -> CoreMesh { CoreMesh(nt_stroke_active_mesh(raw)) }
 
     func pageMesh(_ page: String) -> CoreMesh { CoreMesh(nt_notebook_page_mesh(raw, page)) }
+
+    // MARK: Selection
+
+    private static func flat(_ points: [CGPoint]) -> [Float] {
+        points.flatMap { [Float($0.x), Float($0.y)] }
+    }
+
+    /// Selects the strokes mostly inside the lasso (page coordinates).
+    func selectLasso(page: String, points: [CGPoint]) -> Int {
+        let xy = Self.flat(points)
+        return xy.withUnsafeBufferPointer { nt_select_lasso(raw, page, $0.baseAddress, points.count) }
+    }
+
+    func clearSelection() { nt_selection_clear(raw) }
+    var selectionCount: Int { nt_selection_count(raw) }
+    var selectionPage: String? { Core.takeString(nt_selection_page(raw)) }
+
+    /// Bounds of the selection before the live transform (page coordinates).
+    var selectionBounds: CGRect? {
+        var b = [Float](repeating: 0, count: 4)
+        guard nt_selection_bounds(raw, &b) else { return nil }
+        return CGRect(x: CGFloat(b[0]), y: CGFloat(b[1]), width: CGFloat(b[2] - b[0]), height: CGFloat(b[3] - b[1]))
+    }
+
+    func setSelectionTransform(_ t: CGAffineTransform) {
+        nt_selection_set_transform(raw, Float(t.a), Float(t.b), Float(t.c), Float(t.d), Float(t.tx), Float(t.ty))
+    }
+
+    func selectionMesh() -> CoreMesh { CoreMesh(nt_selection_mesh(raw)) }
+    func selectionOutlineMesh(zoom: CGFloat) -> CoreMesh { CoreMesh(nt_selection_outline_mesh(raw, Float(zoom))) }
+    @discardableResult func commitSelection() -> Bool { nt_selection_commit(raw) }
+    @discardableResult func deleteSelection() -> Bool { nt_selection_delete(raw) }
+    @discardableResult func recolorSelection(_ rgba: UInt32) -> Bool { nt_selection_recolor(raw, rgba) }
+    func copySelection() -> String? { Core.takeString(nt_selection_copy(raw)) }
+
+    @discardableResult
+    func paste(json: String, page: String, at p: CGPoint) -> Int {
+        nt_selection_paste(raw, page, json, Float(p.x), Float(p.y))
+    }
 }

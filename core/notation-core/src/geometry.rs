@@ -75,6 +75,61 @@ pub fn segment_segment_distance(a: V2, b: V2, c: V2, d: V2) -> f32 {
         .min(point_segment_distance(d, a, b))
 }
 
+/// Even-odd point-in-polygon test.
+pub fn point_in_polygon(p: V2, poly: &[V2]) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// 2D affine transform (same layout as CGAffineTransform):
+/// x' = a·x + c·y + tx, y' = b·x + d·y + ty.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Affine {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+    pub d: f32,
+    pub tx: f32,
+    pub ty: f32,
+}
+
+impl Affine {
+    pub const IDENTITY: Affine = Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
+
+    pub fn translation(x: f32, y: f32) -> Affine {
+        Affine { tx: x, ty: y, ..Affine::IDENTITY }
+    }
+
+    pub fn apply(&self, p: V2) -> V2 {
+        (self.a * p.0 + self.c * p.1 + self.tx, self.b * p.0 + self.d * p.1 + self.ty)
+    }
+
+    /// Mean linear scale (for stroke widths).
+    pub fn scale(&self) -> f32 {
+        (self.a * self.d - self.b * self.c).abs().sqrt()
+    }
+
+    pub fn rotation(&self) -> f32 {
+        self.b.atan2(self.a)
+    }
+
+    pub fn is_identity(&self) -> bool {
+        *self == Affine::IDENTITY
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +140,15 @@ mod tests {
         assert!((point_segment_distance((3.0, 0.0), (-1.0, 0.0), (1.0, 0.0)) - 2.0).abs() < 1e-6);
         assert_eq!(segment_segment_distance((0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)), 0.0);
         assert!((segment_segment_distance((0.0, 0.0), (1.0, 0.0), (0.0, 2.0), (1.0, 2.0)) - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn polygon_and_affine() {
+        let sq = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        assert!(point_in_polygon((5.0, 5.0), &sq));
+        assert!(!point_in_polygon((15.0, 5.0), &sq));
+        let r = Affine { a: 0.0, b: 2.0, c: -2.0, d: 0.0, tx: 1.0, ty: 0.0 }; // rotate 90°, scale 2
+        assert_eq!(r.apply((1.0, 0.0)), (1.0, 2.0));
+        assert!((r.scale() - 2.0).abs() < 1e-6);
     }
 }
