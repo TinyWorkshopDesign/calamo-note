@@ -5,7 +5,8 @@ use crate::document::{redo_form, Document};
 use crate::erase::{self, Eraser};
 use crate::ink::{RawSample, StrokeBuilder};
 use crate::mesh::{self, Mesh};
-use crate::model::{PageTemplate, Stroke, StrokeStyle};
+use crate::model::{InkPoint, PageTemplate, Stroke, StrokeStyle};
+use crate::shapes;
 use crate::ops::{Change, Op, OpId, StrokeRecord};
 use crate::store::{self, Manifest};
 use serde::Serialize;
@@ -24,6 +25,8 @@ struct ActiveStroke {
     style: StrokeStyle,
     builder: StrokeBuilder,
     predicted: Vec<RawSample>,
+    /// Clean shape replacing the hand-drawn points (after a hold).
+    snapped: Option<Vec<InkPoint>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -305,12 +308,16 @@ impl Notebook {
             style,
             builder: StrokeBuilder::new(),
             predicted: Vec::new(),
+            snapped: None,
         });
         true
     }
 
     pub fn add_samples(&mut self, samples: &[RawSample]) {
         if let Some(a) = &mut self.active {
+            if a.snapped.is_some() {
+                return; // the shape stays as recognized until the Pencil lifts
+            }
             for s in samples {
                 a.builder.add(s);
             }
@@ -330,7 +337,10 @@ impl Notebook {
     /// Mesh of the stroke being drawn (with its prediction), drawn above the page.
     pub fn active_mesh(&self) -> Mesh {
         let Some(a) = &self.active else { return Mesh::new() };
-        let pts = a.builder.preview(&a.predicted);
+        let pts = match &a.snapped {
+            Some(p) => p.clone(),
+            None => a.builder.preview(&a.predicted),
+        };
         let mut m = mesh::tessellate_stroke(&pts, &a.style);
         let layer = if a.style.tool.is_highlighter() { mesh::LAYER_ACTIVE_HIGHLIGHTER } else { mesh::LAYER_ACTIVE_PEN };
         m.set_depth(mesh::layer_depth(layer));
@@ -340,7 +350,10 @@ impl Notebook {
     /// Commits the stroke being drawn. Returns its id.
     pub fn end_stroke(&mut self) -> Option<String> {
         let a = self.active.take()?;
-        let points = a.builder.finish();
+        let points = match a.snapped {
+            Some(p) => p,
+            None => a.builder.finish(),
+        };
         if points.is_empty() {
             return None;
         }
@@ -348,6 +361,23 @@ impl Notebook {
         let stroke = Stroke { id: id.clone(), page: a.page, style: a.style, points };
         self.perform(vec![Change::AddStroke { stroke: StrokeRecord::from(&stroke) }]);
         Some(id)
+    }
+
+    /// Replaces the stroke being drawn with the clean shape it resembles
+    /// (line, ellipse, polygon). Returns false if it is not a shape.
+    pub fn snap_active_stroke(&mut self) -> bool {
+        let Some(a) = &mut self.active else { return false };
+        if a.snapped.is_some() {
+            return false;
+        }
+        let drawn = a.builder.preview(&[]);
+        match shapes::recognize(&drawn) {
+            Some(shape) => {
+                a.snapped = Some(shapes::shape_points(&shape, &drawn));
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn cancel_stroke(&mut self) {

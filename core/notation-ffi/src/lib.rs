@@ -345,6 +345,12 @@ pub unsafe extern "C" fn nt_stroke_end(nb: *mut NtNotebook) -> bool {
     (*nb).nb.end_stroke().is_some()
 }
 
+/// Snaps the live stroke to the shape it resembles. False if it is not a shape.
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_snap(nb: *mut NtNotebook) -> bool {
+    (*nb).nb.snap_active_stroke()
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_cancel(nb: *mut NtNotebook) {
     (*nb).nb.cancel_stroke();

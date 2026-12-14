@@ -234,6 +234,9 @@ final class CoreNotebook {
 
     func cancelStroke() { nt_stroke_cancel(raw) }
 
+    /// Snaps the live stroke to a clean shape; false if it is not one.
+    func snapStroke() -> Bool { nt_stroke_snap(raw) }
+
     func activeMesh() -> CoreMesh { CoreMesh(nt_stroke_active_mesh(raw)) }
 
     func pageMesh(_ page: String) -> CoreMesh { CoreMesh(nt_notebook_page_mesh(raw, page)) }
