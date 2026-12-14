@@ -32,11 +32,44 @@ enum PageTemplate: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct PaperInfo: Decodable, Equatable, Hashable {
+    var width: CGFloat
+    var height: CGFloat
+    /// 0xRRGGBBAA.
+    var color: UInt32
+    /// Ruling spacing in points, 0 = template default.
+    var spacing: CGFloat
+
+    static let a4 = PaperInfo(width: 595, height: 842, color: 0xFFFFFFFF, spacing: 0)
+
+    var size: CGSize { CGSize(width: width, height: height) }
+    var isLandscape: Bool { width > height }
+
+    init(width: CGFloat, height: CGFloat, color: UInt32, spacing: CGFloat) {
+        self.width = width
+        self.height = height
+        self.color = color
+        self.spacing = spacing
+    }
+
+    private enum Keys: String, CodingKey { case width, height, color, spacing }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        width = try c.decode(CGFloat.self, forKey: .width)
+        height = try c.decode(CGFloat.self, forKey: .height)
+        spacing = try c.decodeIfPresent(CGFloat.self, forKey: .spacing) ?? 0
+        let hex = try c.decode(String.self, forKey: .color).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        color = UInt32(hex, radix: 16) ?? 0xFFFFFFFF
+    }
+}
+
 struct PageInfo: Decodable, Identifiable, Equatable {
     var id: String
     var template: PageTemplate
     var revision: UInt64
     var strokeCount: Int
+    var paper: PaperInfo
 }
 
 struct NotebookInfo: Decodable, Equatable {
@@ -156,6 +189,11 @@ enum Core {
         CoreMesh(nt_template_mesh(template.index, nt_page_width(), nt_page_height()))
     }
 
+    /// Page background (edge, paper, ruling) for a page.
+    static func paperMesh(_ template: PageTemplate, _ paper: PaperInfo) -> CoreMesh {
+        CoreMesh(nt_paper_mesh(template.index, Float(paper.width), Float(paper.height), paper.color, Float(paper.spacing)))
+    }
+
     static func polylineMesh(_ points: [CGPoint], width: CGFloat, dash: CGFloat, gap: CGFloat, color: UInt32) -> CoreMesh {
         let xy = points.flatMap { [Float($0.x), Float($0.y)] }
         return xy.withUnsafeBufferPointer {
@@ -235,6 +273,24 @@ final class CoreNotebook {
 
     @discardableResult
     func addPage(_ template: PageTemplate) -> String? { Core.takeString(nt_notebook_add_page(raw, template.index)) }
+
+    /// Inserts a page after `after` (nil: first); nil template copies the previous page's.
+    @discardableResult
+    func addPage(after: String?, template: PageTemplate?) -> String? {
+        Core.takeString(nt_notebook_add_page_after(raw, after, template.map { Int32($0.index) } ?? -1))
+    }
+
+    @discardableResult
+    func movePage(_ page: String, to index: Int) -> Bool { nt_notebook_move_page(raw, page, index) }
+
+    @discardableResult
+    func duplicatePage(_ page: String) -> String? { Core.takeString(nt_notebook_duplicate_page(raw, page)) }
+
+    /// Paper of a page, or of all pages when `page` is nil.
+    @discardableResult
+    func setPaper(_ paper: PaperInfo, page: String?) -> Bool {
+        nt_notebook_set_paper(raw, page, Float(paper.width), Float(paper.height), paper.color, Float(paper.spacing))
+    }
 
     @discardableResult
     func setTemplate(_ template: PageTemplate, page: String) -> Bool { nt_notebook_set_page_template(raw, page, template.index) }

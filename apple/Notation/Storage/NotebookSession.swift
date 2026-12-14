@@ -80,6 +80,32 @@ final class NotebookSession: NSObject, ObservableObject {
         onExternalChange?()
     }
 
+    /// Inserts a page after `after` with its paper and template; returns its index.
+    @discardableResult
+    func insertPage(after: String?) -> Int? {
+        guard let id = core.addPage(after: after, template: nil) else { return nil }
+        didEdit()
+        onExternalChange?()
+        return info.pages.firstIndex { $0.id == id }
+    }
+
+    @discardableResult
+    func duplicatePage(_ page: String) -> Int? {
+        guard let id = core.duplicatePage(page) else { return nil }
+        didEdit()
+        onExternalChange?()
+        return info.pages.firstIndex { $0.id == id }
+    }
+
+    func movePage(_ page: String, to index: Int) {
+        if core.movePage(page, to: index) { didEdit(); onExternalChange?() }
+    }
+
+    /// Paper of one page, or of all pages when `page` is nil.
+    func setPaper(_ paper: PaperInfo, page: String?) {
+        if core.setPaper(paper, page: page) { didEdit(); onExternalChange?() }
+    }
+
     func setTemplate(_ template: PageTemplate, page: String) {
         if core.setTemplate(template, page: page) { didEdit(); onExternalChange?() }
     }

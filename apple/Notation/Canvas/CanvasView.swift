@@ -102,7 +102,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     private(set) var session: NotebookSession?
     private var pages: [PageInfo] = []
-    private var templateMeshes: [PageTemplate: GPUMesh] = [:]
+    /// Page backgrounds by template and paper.
+    private var templateMeshes: [String: GPUMesh] = [:]
+    /// Page rectangles in document points (pages can differ in size).
+    private var pageFrames: [CGRect] = []
     private var pageMeshes: [String: (revision: UInt64, mesh: GPUMesh?)] = [:]
     private var activeMesh: GPUMesh?
     private var activePage: Int?
@@ -212,9 +215,13 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     /// Re-reads pages from the session (after undo, sync, page changes...).
     func documentChanged() {
         guard let session else { return }
-        let old = pages.count
         pages = session.info.pages
-        if pages.count != old { updateContentSize() }
+        let frames = Self.layoutPages(pages)
+        if frames != pageFrames {
+            pageFrames = frames
+            updateContentSize()
+            setNeedsLayout()
+        }
         let live = Set(pages.map(\.id))
         pageMeshes = pageMeshes.filter { live.contains($0.key) }
         refreshSelection()
@@ -222,21 +229,33 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         reportShownPage()
     }
 
+    /// Pages stacked vertically, centered horizontally on the widest one.
+    private static func layoutPages(_ pages: [PageInfo]) -> [CGRect] {
+        let maxWidth = pages.map(\.paper.width).max() ?? Core.pageWidth
+        var y = pageGap
+        return pages.map { p in
+            let r = CGRect(x: sideMargin + (maxWidth - p.paper.width) / 2, y: y, width: p.paper.width, height: p.paper.height)
+            y += p.paper.height + pageGap
+            return r
+        }
+    }
+
     private var documentSize: CGSize {
-        CGSize(width: Core.pageWidth + 2 * Self.sideMargin,
-               height: Self.pageGap + CGFloat(max(pages.count, 1)) * (Core.pageHeight + Self.pageGap))
+        let maxWidth = pageFrames.map(\.width).max() ?? Core.pageWidth
+        return CGSize(width: maxWidth + 2 * Self.sideMargin,
+                      height: (pageFrames.last?.maxY ?? Core.pageHeight + Self.pageGap) + Self.pageGap)
     }
 
     private func pageOrigin(_ i: Int) -> CGPoint {
-        CGPoint(x: Self.sideMargin, y: Self.pageGap + CGFloat(i) * (Core.pageHeight + Self.pageGap))
+        pageFrames.indices.contains(i) ? pageFrames[i].origin : CGPoint(x: Self.sideMargin, y: Self.pageGap)
+    }
+
+    private func pageSize(_ i: Int) -> CGSize {
+        pageFrames.indices.contains(i) ? pageFrames[i].size : CGSize(width: Core.pageWidth, height: Core.pageHeight)
     }
 
     private func pageIndex(at p: CGPoint) -> Int? {
-        let i = Int(floor((p.y - Self.pageGap) / (Core.pageHeight + Self.pageGap)))
-        guard i >= 0, i < pages.count else { return nil }
-        let o = pageOrigin(i)
-        guard p.x >= o.x, p.x <= o.x + Core.pageWidth, p.y >= o.y, p.y <= o.y + Core.pageHeight else { return nil }
-        return i
+        pageFrames.firstIndex { $0.contains(p) }
     }
 
     /// Scrolls so page `index` starts at the top.
@@ -311,7 +330,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private func reportShownPage() {
         let z = scrollView.zoomScale
         let centerY = (scrollView.contentOffset.y + scrollView.bounds.height / 2) / z
-        let i = max(0, min(pages.count - 1, Int(floor((centerY - Self.pageGap / 2) / (Core.pageHeight + Self.pageGap)))))
+        let i = pageFrames.firstIndex { $0.maxY + Self.pageGap / 2 >= centerY } ?? max(0, pages.count - 1)
         if i != shownPage {
             shownPage = i
             delegate?.canvasView(self, didShowPage: i)
@@ -361,8 +380,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let origin = viewOrigin
         let visible = CGRect(x: -origin.x / z, y: -origin.y / z, width: bounds.width / z, height: bounds.height / z)
         let visiblePages = pages.indices.filter { i in
-            let o = pageOrigin(i)
-            return CGRect(x: o.x, y: o.y, width: Core.pageWidth, height: Core.pageHeight).insetBy(dx: -2, dy: -2).intersects(visible)
+            return pageFrames.indices.contains(i) && pageFrames[i].insetBy(dx: -2, dy: -2).intersects(visible)
         }
         let scale = Float(z * s)
         func offset(_ i: Int) -> SIMD2<Float> {
@@ -371,11 +389,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         }
 
         for i in visiblePages {
-            let template = pages[i].template
-            if templateMeshes[template] == nil {
-                templateMeshes[template] = GPUMesh(Core.templateMesh(template), device: renderer.device)
-            }
-            if let mesh = templateMeshes[template] {
+            if let mesh = backgroundMesh(pages[i]) {
                 frame.draw(mesh, scale: scale, offset: offset(i), ink: false)
             }
         }
@@ -383,7 +397,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             let page = pages[i]
             let off = offset(i)
             frame.setScissor(x: Double(off.x), y: Double(off.y),
-                             width: Double(Core.pageWidth * z * s), height: Double(Core.pageHeight * z * s))
+                             width: Double(pageSize(i).width * z * s), height: Double(pageSize(i).height * z * s))
             if pageMeshes[page.id]?.revision != page.revision {
                 pageMeshes[page.id] = (page.revision, GPUMesh(session.core.pageMesh(page.id), device: renderer.device))
             }
@@ -420,6 +434,16 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             frame.draw(ring, scale: scale, offset: offset(cursor.page), ink: false)
         }
         frame.commit()
+    }
+
+    /// Background (paper and ruling) of a page, cached per template and paper.
+    private func backgroundMesh(_ page: PageInfo) -> GPUMesh? {
+        let p = page.paper
+        let key = "\(page.template.rawValue)-\(p.width)x\(p.height)-\(p.color)-\(p.spacing)"
+        if let m = templateMeshes[key] { return m }
+        let m = GPUMesh(Core.paperMesh(page.template, p), device: renderer.device)
+        templateMeshes[key] = m
+        return m
     }
 
     /// Pencil held still at the end of a stroke: try to snap it to a shape.

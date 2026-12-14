@@ -91,7 +91,9 @@ Pages and strokes are named after the operation that created them:
 | `type` | Fields | Effect |
 | --- | --- | --- |
 | `setTitle` | `title` | sets the notebook title (register) |
-| `addPage` | `page`, `template` | creates a page, visible, with a template |
+| `addPage` | `page`, `template`, optional `position`, `paper` | creates a page, visible, with a template |
+| `setPagePosition` | `page`, `position` | moves a page (register) |
+| `setPagePaper` | `page`, `paper` | sets size, color and ruling spacing (register) |
 | `setPageTemplate` | `page`, `template` | sets the page template (register) |
 | `setPageVisible` | `page`, `visible` | hides (deletes) or restores a page (register) |
 | `addStroke` | `stroke` | creates a stroke, visible |
@@ -99,7 +101,15 @@ Pages and strokes are named after the operation that created them:
 
 `template` is one of `blank`, `lined`, `grid`, `dotted`.
 
-Pages are ordered by the id of the operation that created them; strokes on a
+`paper` is `{"width": 595, "height": 842, "color": "#ffffffff", "spacing": 0}`:
+page size in points, paper color, and the spacing of the ruling in points
+(0 = the template's default: 26 lined, 20 grid and dotted). Absent: A4
+portrait, white.
+
+Pages are ordered by their position (a number; a page without one uses its
+creation rank among all pages, which is how files from before page reordering
+read), ties broken by the id of the creating operation. Moving or inserting a
+page gives it a position between its new neighbours. Strokes on a
 page are drawn in the order of the operations that created them, with all
 highlighter strokes under all pen strokes.
 
