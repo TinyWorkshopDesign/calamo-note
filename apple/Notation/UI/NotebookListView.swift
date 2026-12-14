@@ -103,7 +103,13 @@ private struct NotebookCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TemplatePreview(template: notebook.info.pages.first?.template ?? .blank)
+            Group {
+                if let image = notebook.thumbnail {
+                    Image(uiImage: image).resizable()
+                } else {
+                    TemplatePreview(template: notebook.info.pages.first?.template ?? .blank)
+                }
+            }
                 .aspectRatio(595.0 / 842.0, contentMode: .fit)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
