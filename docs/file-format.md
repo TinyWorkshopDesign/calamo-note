@@ -123,7 +123,7 @@ operation. Undo and redo are ordinary operations that set registers back
 
 | Field | Meaning |
 | --- | --- |
-| `tool` | `pen` or `highlighter` |
+| `tool` | `pen` (felt-tip), `ballpoint`, `fountain`, `brush`, `pencil` or `highlighter`; readers that do not know a tool skip the operation |
 | `color` | `#rrggbbaa` (highlighters use alpha < ff) |
 | `width` | nominal width in points; for the pen the width at normal writing pressure |
 | `points` | flat integer list, 6 integers per point (below) |
@@ -144,7 +144,9 @@ Point fields, in order:
 
 The stored points are the smoothed points (smoothing happens once, while
 drawing), so rendering is a pure function of the stored data: the width at each
-point comes from the tool, `width`, `pressure` and `altitude`, and partial
+point comes from the tool, `width`, `pressure` and `altitude` (and, for
+`fountain`, the stroke direction; for `brush`, the distance from the ends;
+`pencil` opacity also follows pressure and tilt), and partial
 erasing never changes the shape of what remains.
 
 ## Writing

@@ -5,7 +5,7 @@ use crate::document::{redo_form, Document};
 use crate::erase::{self, Eraser};
 use crate::ink::{RawSample, StrokeBuilder};
 use crate::mesh::{self, Mesh};
-use crate::model::{PageTemplate, Stroke, StrokeStyle, Tool};
+use crate::model::{PageTemplate, Stroke, StrokeStyle};
 use crate::ops::{Change, Op, OpId, StrokeRecord};
 use crate::store::{self, Manifest};
 use serde::Serialize;
@@ -332,10 +332,7 @@ impl Notebook {
         let Some(a) = &self.active else { return Mesh::new() };
         let pts = a.builder.preview(&a.predicted);
         let mut m = mesh::tessellate_stroke(&pts, &a.style);
-        let layer = match a.style.tool {
-            Tool::Pen => mesh::LAYER_ACTIVE_PEN,
-            Tool::Highlighter => mesh::LAYER_ACTIVE_HIGHLIGHTER,
-        };
+        let layer = if a.style.tool.is_highlighter() { mesh::LAYER_ACTIVE_HIGHLIGHTER } else { mesh::LAYER_ACTIVE_PEN };
         m.set_depth(mesh::layer_depth(layer));
         m
     }
@@ -398,9 +395,9 @@ impl Notebook {
             }
         }
         let (mut hl, mut pen) = (mesh::LAYER_HIGHLIGHTER, mesh::LAYER_PEN);
-        for tool in [Tool::Highlighter, Tool::Pen] {
-            for s in strokes.iter().filter(|s| s.style.tool == tool) {
-                let ordinal = if tool == Tool::Pen { &mut pen } else { &mut hl };
+        for highlighters in [true, false] {
+            for s in strokes.iter().filter(|s| s.style.tool.is_highlighter() == highlighters) {
+                let ordinal = if highlighters { &mut hl } else { &mut pen };
                 out.append(&self.stroke_meshes[&s.id], mesh::layer_depth(*ordinal));
                 *ordinal += 1;
             }

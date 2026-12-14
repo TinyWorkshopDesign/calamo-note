@@ -16,6 +16,8 @@ pub struct Vertex {
     pub z: f32,
     /// RGBA8, r in the lowest byte (little-endian memory order r, g, b, a).
     pub color: u32,
+    /// Surface for the fragment shader: 0 = solid, 1 = graphite grain.
+    pub material: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -45,7 +47,7 @@ impl Mesh {
     }
 
     fn push(&mut self, x: f32, y: f32, color: u32) -> u32 {
-        self.vertices.push(Vertex { x, y, z: 0.0, color });
+        self.vertices.push(Vertex { x, y, z: 0.0, color, material: 0 });
         (self.vertices.len() - 1) as u32
     }
 
@@ -58,6 +60,12 @@ impl Mesh {
         let base = self.vertices.len() as u32;
         self.vertices.extend(other.vertices.iter().map(|v| Vertex { z, ..*v }));
         self.indices.extend(other.indices.iter().map(|i| i + base));
+    }
+
+    pub fn set_material(&mut self, material: u32) {
+        for v in &mut self.vertices {
+            v.material = material;
+        }
     }
 
     pub fn set_depth(&mut self, z: f32) {
@@ -120,19 +128,27 @@ const SHARP_TURN_COS: f32 = 0.5;
 /// Tessellates a stroke as a variable-width ribbon with round caps and round
 /// joins at sharp turns. Vertices have depth 0 (set when assembling a page).
 pub fn tessellate_stroke(points: &[InkPoint], style: &StrokeStyle) -> Mesh {
-    let color = style.color.packed_le();
-    let pts: Vec<(f32, f32, f32)> = points.iter().map(|p| (p.x, p.y, ink::radius(style, p))).collect();
-    tessellate_ribbon(&pts, color)
+    let [r, g, b, a] = style.color.rgba();
+    let pts: Vec<(f32, f32, f32, u32)> = ink::profile(points, style)
+        .into_iter()
+        .map(|(x, y, rad, opacity)| {
+            let alpha = (a as f32 * opacity.clamp(0.0, 1.0)).round() as u8;
+            (x, y, rad, u32::from_le_bytes([r, g, b, alpha]))
+        })
+        .collect();
+    let mut mesh = tessellate_ribbon(&pts);
+    mesh.set_material(ink::material(style));
+    mesh
 }
 
-/// Ribbon through (x, y, radius) points.
-pub fn tessellate_ribbon(input: &[(f32, f32, f32)], color: u32) -> Mesh {
+/// Ribbon through (x, y, radius, packed color) points.
+pub fn tessellate_ribbon(input: &[(f32, f32, f32, u32)]) -> Mesh {
     let mut mesh = Mesh::new();
     if input.is_empty() {
         return mesh;
     }
     // Decimate: keep points at least MIN_SPACING apart, always keep the last one.
-    let mut q: Vec<(f32, f32, f32)> = Vec::with_capacity(input.len());
+    let mut q: Vec<(f32, f32, f32, u32)> = Vec::with_capacity(input.len());
     for (i, &p) in input.iter().enumerate() {
         match q.last_mut() {
             None => q.push(p),
@@ -153,7 +169,7 @@ pub fn tessellate_ribbon(input: &[(f32, f32, f32)], color: u32) -> Mesh {
         }
     }
     if q.len() == 1 {
-        let (x, y, r) = q[0];
+        let (x, y, r, color) = q[0];
         mesh.disc(x, y, r.max(0.05), color);
         return mesh;
     }
@@ -176,7 +192,7 @@ pub fn tessellate_ribbon(input: &[(f32, f32, f32)], color: u32) -> Mesh {
     };
 
     for i in 0..n {
-        let (x, y, r) = q[i];
+        let (x, y, r, color) = q[i];
         if i == 0 || i == n - 1 {
             let d = if i == 0 { dir(0) } else { dir(n - 2) };
             let nm = normal(d);

@@ -3,13 +3,14 @@ import QuartzCore
 import UIKit
 
 enum ToolKind: String, CaseIterable {
-    case pen, highlighter, eraser
+    case pen, pencil, highlighter, eraser
 }
 
 /// What the Pencil does right now.
 struct ToolSelection: Equatable {
     var kind: ToolKind
     var penStyle: InkStyle
+    var pencilStyle: InkStyle
     var highlighterStyle: InkStyle
     var eraserPartial: Bool
     /// Eraser radius in screen points (independent of zoom).
@@ -54,6 +55,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     weak var delegate: CanvasViewDelegate?
     var currentTool: () -> ToolSelection = {
         ToolSelection(kind: .pen, penStyle: InkStyle(tool: .pen, color: 0x1C1C1EFF, width: 2),
+                      pencilStyle: InkStyle(tool: .pencil, color: 0x38383CFF, width: 2.4),
                       highlighterStyle: InkStyle(tool: .highlighter, color: 0xFFD60A66, width: 14),
                       eraserPartial: true, eraserRadius: 10)
     }
@@ -352,8 +354,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let tool = currentTool()
         let core = session.core
         switch tool.kind {
-        case .pen, .highlighter:
-            let style = tool.kind == .pen ? tool.penStyle : tool.highlighterStyle
+        case .pen, .pencil, .highlighter:
+            let style = tool.kind == .pen ? tool.penStyle : tool.kind == .pencil ? tool.pencilStyle : tool.highlighterStyle
             guard core.beginStroke(page: pages[page].id, style: style) else { return }
             gesture = .ink(page: page)
             activePage = page
@@ -485,6 +487,24 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         // Highlighter over the first line; ink must stay on top.
         stroke(InkStyle(tool: .highlighter, color: 0xFFD60A66, width: 14), 200) { u in (50 + u * 300, 104, 0.5, 1.2) }
         stroke(InkStyle(tool: .highlighter, color: 0x34C75966, width: 20), 200) { u in (250 + u * 250, 158 + 6 * sin(u * 9), 0.5, 1.2) }
+        // One line per pen type and the pencil (light, firm, then tilted shading).
+        let types: [(InkTool, UInt32, Float)] = [(.ballpoint, 0x1E4FD8FF, 2), (.fountain, 0x1C1C1EFF, 2.4),
+                                                 (.brush, 0x1C1C1EFF, 2), (.pencil, 0x38383CFF, 2.4)]
+        for (row, (tool, color, width)) in types.enumerated() {
+            let y0 = 655.0 + Double(row) * 42
+            stroke(InkStyle(tool: tool, color: color, width: width), 360) { u in
+                let x = 60 + u * 300 + 10 * sin(u * 50)
+                let y = y0 - 12 * abs(sin(u * 25)) + 4 * cos(u * 50)
+                let p = 0.01 + 0.22 * pow(sin(Double.pi * u), 0.6) * (0.75 + 0.25 * sin(u * 23))
+                return (x, y, p, 1.05)
+            }
+        }
+        stroke(InkStyle(tool: .pencil, color: 0x38383CFF, width: 2.4), 400) { u in
+            // Zig-zag shading with the pencil tilted flat.
+            let x = 400 + u * 130
+            let y = 660 + 120 * abs(sin(u * 20 * .pi / 2))
+            return (x, y, 0.12, 0.35)
+        }
         // Partial erase through the middle of the second and third line.
         core.beginGroup()
         _ = core.erase(page: page, from: CGPoint(x: 420, y: 140), to: CGPoint(x: 440, y: 270), radius: 8, partial: true)

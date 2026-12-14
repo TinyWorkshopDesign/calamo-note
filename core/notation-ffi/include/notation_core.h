@@ -22,7 +22,16 @@ typedef struct NtNotebook NtNotebook;
 // Page templates.
 enum { NT_TEMPLATE_BLANK = 0, NT_TEMPLATE_LINED = 1, NT_TEMPLATE_GRID = 2, NT_TEMPLATE_DOTTED = 3 };
 // Tools.
-enum { NT_TOOL_PEN = 0, NT_TOOL_HIGHLIGHTER = 1 };
+enum {
+    NT_TOOL_PEN = 0,          // felt-tip pen
+    NT_TOOL_HIGHLIGHTER = 1,
+    NT_TOOL_BALLPOINT = 2,
+    NT_TOOL_FOUNTAIN = 3,
+    NT_TOOL_BRUSH = 4,
+    NT_TOOL_PENCIL = 5,
+};
+// Vertex materials.
+enum { NT_MATERIAL_SOLID = 0, NT_MATERIAL_GRAPHITE = 1 };
 
 // One input sample in page coordinates (points). Pressure is normalized
 // force 0...1, altitude and azimuth in radians, timestamp in seconds.
@@ -41,13 +50,14 @@ typedef struct {
     float width;     // nominal width in points
 } NtStyle;
 
-// 16 bytes: position in page points, depth (draw with depth test "less"),
-// color as RGBA8 (bytes r, g, b, a in memory order).
+// 20 bytes: position in page points, depth (draw with depth test "less"),
+// color as RGBA8 (bytes r, g, b, a in memory order), material (NT_MATERIAL_*).
 typedef struct {
     float x;
     float y;
     float z;
     uint32_t color;
+    uint32_t material;
 } NtVertex;
 
 typedef struct {

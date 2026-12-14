@@ -12,6 +12,7 @@ struct VertexIn {
     float2 position [[attribute(0)]];
     float depth [[attribute(1)]];
     float4 color [[attribute(2)]];
+    uint material [[attribute(3)]];
 };
 
 struct Uniforms {
@@ -23,6 +24,8 @@ struct Uniforms {
 struct VertexOut {
     float4 position [[position]];
     float4 color;
+    float2 page;            // position in page points, for paper-fixed textures
+    uint material [[flat]];
 };
 
 vertex VertexOut mesh_vertex(VertexIn in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
@@ -30,11 +33,31 @@ vertex VertexOut mesh_vertex(VertexIn in [[stage_in]], constant Uniforms &u [[bu
     VertexOut o;
     o.position = float4(px.x / u.viewport.x * 2.0 - 1.0, 1.0 - px.y / u.viewport.y * 2.0, in.depth, 1.0);
     o.color = in.color;
+    o.page = in.position;
+    o.material = in.material;
     return o;
 }
 
+static float grain_hash(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+static float value_noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(grain_hash(i), grain_hash(i + float2(1, 0)), u.x),
+               mix(grain_hash(i + float2(0, 1)), grain_hash(i + float2(1, 1)), u.x), u.y);
+}
+
 fragment float4 mesh_fragment(VertexOut in [[stage_in]]) {
-    return in.color;
+    float4 c = in.color;
+    if (in.material == 1) {
+        // Graphite: the paper's tooth (fixed to the page) breaks up the stroke.
+        float n = 0.65 * value_noise(in.page * 2.6) + 0.35 * value_noise(in.page * 7.0);
+        c.a *= mix(0.25, 1.0, smoothstep(0.2, 0.6, n));
+    }
+    return c;
 }
 """
 
@@ -94,7 +117,9 @@ final class Renderer {
         vd.attributes[1].offset = 8
         vd.attributes[2].format = .uchar4Normalized
         vd.attributes[2].offset = 12
-        for i in 0..<3 { vd.attributes[i].bufferIndex = 0 }
+        vd.attributes[3].format = .uint
+        vd.attributes[3].offset = 16
+        for i in 0..<4 { vd.attributes[i].bufferIndex = 0 }
         vd.layouts[0].stride = CoreMesh.vertexStride
 
         func pipeline() -> MTLRenderPipelineState? {

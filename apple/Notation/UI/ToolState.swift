@@ -7,6 +7,10 @@ final class ToolState: ObservableObject {
     static let penColors: [UInt32] = [0x1C1C1EFF, 0x1E4FD8FF, 0xD2281EFF, 0x1E8C3AFF]
     static let highlighterColors: [UInt32] = [0xFFD60A66, 0x34C75966, 0xFF6FAE66, 0x5AC8FA66]
     static let penWidths: [Float] = [1.2, 2.0, 3.5]
+    static let pencilColors: [UInt32] = [0x38383CFF, 0x111114FF, 0x1E4FD8FF, 0xD2281EFF]
+    static let pencilWidths: [Float] = [1.4, 2.4, 4.0]
+    /// Pen types offered under the pen tool.
+    static let penTypes: [InkTool] = [.pen, .ballpoint, .fountain, .brush]
     static let highlighterWidths: [Float] = [8, 14, 22]
     /// Eraser radius in screen points.
     static let eraserRadii: [CGFloat] = [6, 12, 24]
@@ -16,6 +20,9 @@ final class ToolState: ObservableObject {
     @Published private(set) var previousKind: ToolKind = .pen
     @Published var penColor = 0
     @Published var penWidth = 1
+    @Published var penType: InkTool = .pen
+    @Published var pencilColor = 0
+    @Published var pencilWidth = 1
     @Published var highlighterColor = 0
     @Published var highlighterWidth = 1
     @Published var eraserPartial = true
@@ -58,7 +65,8 @@ final class ToolState: ObservableObject {
     var selection: ToolSelection {
         ToolSelection(
             kind: kind,
-            penStyle: InkStyle(tool: .pen, color: Self.penColors[penColor], width: Self.penWidths[penWidth]),
+            penStyle: InkStyle(tool: penType, color: Self.penColors[penColor], width: Self.penWidths[penWidth]),
+            pencilStyle: InkStyle(tool: .pencil, color: Self.pencilColors[pencilColor], width: Self.pencilWidths[pencilWidth]),
             highlighterStyle: InkStyle(tool: .highlighter, color: Self.highlighterColors[highlighterColor],
                                        width: Self.highlighterWidths[highlighterWidth]),
             eraserPartial: eraserPartial,
@@ -69,14 +77,27 @@ final class ToolState: ObservableObject {
     var colors: [UInt32] {
         switch kind {
         case .pen: return Self.penColors
+        case .pencil: return Self.pencilColors
         case .highlighter: return Self.highlighterColors
         case .eraser: return []
         }
     }
 
     var colorIndex: Int {
-        get { kind == .highlighter ? highlighterColor : penColor }
-        set { if kind == .highlighter { highlighterColor = newValue } else { penColor = newValue } }
+        get {
+            switch kind {
+            case .highlighter: return highlighterColor
+            case .pencil: return pencilColor
+            default: return penColor
+            }
+        }
+        set {
+            switch kind {
+            case .highlighter: highlighterColor = newValue
+            case .pencil: pencilColor = newValue
+            default: penColor = newValue
+            }
+        }
     }
 
     /// Number of width presets and the selected one for the current tool.
@@ -84,6 +105,7 @@ final class ToolState: ObservableObject {
         get {
             switch kind {
             case .pen: return penWidth
+            case .pencil: return pencilWidth
             case .highlighter: return highlighterWidth
             case .eraser: return eraserSize
             }
@@ -91,6 +113,7 @@ final class ToolState: ObservableObject {
         set {
             switch kind {
             case .pen: penWidth = newValue
+            case .pencil: pencilWidth = newValue
             case .highlighter: highlighterWidth = newValue
             case .eraser: eraserSize = newValue
             }

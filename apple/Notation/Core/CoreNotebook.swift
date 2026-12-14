@@ -61,9 +61,38 @@ struct CoreError: LocalizedError {
     }
 }
 
-enum InkTool: UInt32 {
+/// Must match NT_TOOL_* in notation_core.h.
+enum InkTool: UInt32, CaseIterable, Identifiable {
     case pen = 0
     case highlighter = 1
+    case ballpoint = 2
+    case fountain = 3
+    case brush = 4
+    case pencil = 5
+
+    var id: UInt32 { rawValue }
+
+    var title: String {
+        switch self {
+        case .pen: return "Felt Pen"
+        case .highlighter: return "Highlighter"
+        case .ballpoint: return "Ballpoint"
+        case .fountain: return "Fountain Pen"
+        case .brush: return "Brush Pen"
+        case .pencil: return "Pencil"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .pen: return "pencil.tip"
+        case .highlighter: return "highlighter"
+        case .ballpoint: return "pencil.line"
+        case .fountain: return "signature"
+        case .brush: return "paintbrush.pointed"
+        case .pencil: return "pencil"
+        }
+    }
 }
 
 /// RGBA color as 0xRRGGBBAA.
