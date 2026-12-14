@@ -45,6 +45,12 @@ struct NotebookView: View {
         }
     }
 
+    /// Long titles are cut so the tools keep their room.
+    private static func shortTitle(_ title: String) -> String {
+        if title.isEmpty { return "Untitled" }
+        return title.count > 22 ? String(title.prefix(21)) + "…" : title
+    }
+
     private var pages: [PageInfo] { session.info.pages }
 
     /// Runs the action configured for a Pencil double tap or squeeze.
@@ -133,19 +139,21 @@ struct NotebookView: View {
                 newTitle = session.info.title
                 renaming = true
             } label: {
-                Text(session.info.title.isEmpty ? "Untitled" : session.info.title)
+                Text(Self.shortTitle(session.info.title))
                     .font(.headline)
                     .lineLimit(1)
                     .foregroundStyle(.primary)
             }
-            .frame(minWidth: 60, maxWidth: 220, alignment: .leading)
             .layoutPriority(1)
 
-            Spacer(minLength: 8)
-
-            ToolPalette(tools: tools)
-
-            Spacer(minLength: 8)
+            // Scrolls sideways when the window is too narrow for every tool.
+            ScrollView(.horizontal, showsIndicators: false) {
+                ToolPalette(tools: tools)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 6)
+            }
+            .frame(maxWidth: .infinity)
+            .layoutPriority(-1)
 
             Button { session.undo() } label: { Image(systemName: "arrow.uturn.backward") }
                 .disabled(!session.info.canUndo)
@@ -207,6 +215,7 @@ struct ToolPalette: View {
     @ObservedObject var tools: ToolState
     /// Called after a choice (the floating palette closes).
     var onPick: () -> Void = {}
+    @State private var editingColor: SwatchEdit?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -249,6 +258,14 @@ struct ToolPalette: View {
                             .overlay(Circle().stroke(Color.accentColor, lineWidth: tools.colorIndex == i ? 2.5 : 0).padding(-4))
                     }
                     .accessibilityLabel("Color \(i + 1)")
+                    // Long press: pick any color for this swatch.
+                    .contextMenu {
+                        Button {
+                            editingColor = SwatchEdit(index: i, rgba: rgba)
+                        } label: {
+                            Label("Edit Color", systemImage: "eyedropper")
+                        }
+                    }
                 }
             }
             ForEach(tools.kind == .lasso ? 0..<0 : 0..<3, id: \.self) { i in
@@ -265,6 +282,10 @@ struct ToolPalette: View {
                 .accessibilityLabel("Size \(i + 1)")
             }
 
+        }
+        .popover(item: $editingColor) { edit in
+            SwatchColorPicker(initial: edit.rgba) { tools.setColor($0, at: edit.index) }
+                .frame(width: 340, height: 520)
         }
     }
 
@@ -399,7 +420,7 @@ struct SelectionMenu: View {
             action("Duplicate", "plus.square.on.square") { controller.canvas?.duplicateSelection() }
             action("Delete", "trash") { controller.canvas?.deleteSelection() }
             Divider().frame(height: 20)
-            ForEach(ToolState.penColors, id: \.self) { rgba in
+            ForEach(ToolState.defaultPenColors, id: \.self) { rgba in
                 Button {
                     controller.canvas?.recolorSelection(rgba)
                 } label: {
@@ -419,5 +440,41 @@ struct SelectionMenu: View {
     private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) { Image(systemName: symbol) }
             .accessibilityLabel(title)
+    }
+}
+
+struct SwatchEdit: Identifiable {
+    var index: Int
+    var rgba: UInt32
+    var id: Int { index }
+}
+
+/// The system color picker (wheel, grid, sliders, hex, eyedropper, saved colors).
+struct SwatchColorPicker: UIViewControllerRepresentable {
+    var initial: UInt32
+    var onChange: (UInt32) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
+
+    func makeUIViewController(context: Context) -> UIColorPickerViewController {
+        let vc = UIColorPickerViewController()
+        vc.supportsAlpha = false
+        vc.selectedColor = UIColor(Color(rgba: initial | 0xFF))
+        vc.delegate = context.coordinator
+        return vc
+    }
+
+    func updateUIViewController(_ vc: UIColorPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIColorPickerViewControllerDelegate {
+        let onChange: (UInt32) -> Void
+        init(onChange: @escaping (UInt32) -> Void) { self.onChange = onChange }
+
+        func colorPickerViewController(_ vc: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            let c = { (v: CGFloat) in UInt32(max(0, min(255, (v * 255).rounded()))) }
+            onChange(c(r) << 24 | c(g) << 16 | c(b) << 8 | 0xFF)
+        }
     }
 }

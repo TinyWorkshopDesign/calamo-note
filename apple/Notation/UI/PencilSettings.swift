@@ -70,6 +70,8 @@ enum PencilSettings {
     static let autoDeselectEraserKey = "eraser.autoDeselect"
     /// Hold the Pencil still at the end of a stroke to snap it to a shape (default on).
     static let shapesKey = "ink.shapes"
+    /// Show the tool tip while the Pencil hovers (default on).
+    static let hoverKey = "pencil.hover"
     /// A squeeze released sooner than this is a quick squeeze.
     static let quickSqueeze: TimeInterval = 0.35
 
@@ -95,6 +97,7 @@ struct PencilSettingsMenu: View {
     @AppStorage(PencilSettings.squeezeKey) private var squeeze: PencilAction = .system
     @AppStorage(PencilSettings.autoDeselectEraserKey) private var autoDeselectEraser = false
     @AppStorage(PencilSettings.shapesKey) private var shapes = true
+    @AppStorage(PencilSettings.hoverKey) private var hover = true
 
     var body: some View {
         Menu {
@@ -116,6 +119,10 @@ struct PencilSettingsMenu: View {
             Toggle(isOn: $shapes) {
                 Label("Shape Recognition", systemImage: "triangle")
                 Text("Hold the Pencil still to straighten lines and shapes")
+            }
+            Toggle(isOn: $hover) {
+                Label("Hover Preview", systemImage: "circle.dashed")
+                Text("Show the tool tip before the Pencil touches")
             }
             Toggle(isOn: $autoDeselectEraser) {
                 Label("Auto-Deselect Eraser", systemImage: "eraser.line.dashed")

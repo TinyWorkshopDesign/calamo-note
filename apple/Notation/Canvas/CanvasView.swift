@@ -121,6 +121,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private var selectionDirty = true
     private var selectionDragging = false
     private var lassoPath: (page: Int, points: [CGPoint])?
+    /// Hovering Pencil: page and page point.
+    private var hoverPoint: (page: Int, point: CGPoint)?
     private weak var activeTouch: UITouch?
     private var gesture: Gesture?
 
@@ -167,6 +169,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let pencil = UIPencilInteraction()
         pencil.delegate = self
         addInteraction(pencil)
+
+        // Pencil hover (and pointer hover): preview where and what the tool will draw.
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
+        scrollView.addGestureRecognizer(hover)
 
         // Two-finger tap undoes, three-finger tap redoes.
         for (count, action) in [(2, #selector(undoTap)), (3, #selector(redoTap))] {
@@ -391,6 +397,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
                                                 color: 0x5A5A5ECC), device: renderer.device) {
             frame.draw(path, scale: scale, offset: offset(lasso.page), ink: false)
         }
+        if let h = hoverPoint, gesture == nil, h.page < pages.count, let preview = hoverPreview(at: h.point) {
+            frame.draw(preview, scale: scale, offset: offset(h.page), ink: false)
+        }
         if let cursor = eraserCursor, cursor.page < pages.count,
            let ring = GPUMesh(Core.ringMesh(x: Float(cursor.point.x), y: Float(cursor.point.y), radius: Float(cursor.radius),
                                             width: Float(1.5 / z), color: 0x5A5A5EFF), device: renderer.device) {
@@ -575,6 +584,47 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             selectionDirty = true
         }
         render()
+    }
+
+    // MARK: - Hover
+
+    @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+        let enabled = UserDefaults.standard.object(forKey: PencilSettings.hoverKey) as? Bool ?? true
+        switch g.state {
+        case .began, .changed:
+            let doc = g.location(in: contentView)
+            if enabled, let page = pageIndex(at: doc) {
+                let o = pageOrigin(page)
+                hoverPoint = (page, CGPoint(x: doc.x - o.x, y: doc.y - o.y))
+            } else {
+                hoverPoint = nil
+            }
+        default:
+            hoverPoint = nil
+        }
+        setNeedsRender()
+    }
+
+    /// Eraser: its outline. Ink tools: a dot the size and color of the tip.
+    private func hoverPreview(at p: CGPoint) -> GPUMesh? {
+        let tool = currentTool()
+        let z = scrollView.zoomScale
+        let mesh: CoreMesh
+        switch tool.kind {
+        case .eraser:
+            mesh = Core.ringMesh(x: Float(p.x), y: Float(p.y), radius: Float(tool.eraserRadius / z),
+                                 width: Float(1.5 / z), color: 0x5A5A5EFF)
+        case .lasso:
+            return nil
+        case .pen, .pencil, .highlighter:
+            let style = tool.kind == .pen ? tool.penStyle : tool.kind == .pencil ? tool.pencilStyle : tool.highlighterStyle
+            let width = CGFloat(style.width) / (z / fitZoom)
+            let r = Float(max(width * 0.5, 1 / z))
+            // A ring as wide as its radius is a filled disc.
+            mesh = Core.ringMesh(x: Float(p.x), y: Float(p.y), radius: r * 0.5, width: r,
+                                 color: (style.color & 0xFFFFFF00) | 0x99)
+        }
+        return GPUMesh(mesh, device: renderer.device)
     }
 
     // MARK: - Selection
