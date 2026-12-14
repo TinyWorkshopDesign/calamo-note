@@ -26,17 +26,27 @@ struct NotebookView: View {
                                 onPencilGesture: handlePencil, onFinishedErasing: finishedErasing)
                 .ignoresSafeArea(edges: .bottom)
                 .overlay { SelectionMenu(controller: canvas) }
-                .overlay(alignment: .top) {
-                    if tools.adjustingSize {
-                        SizePreview(tools: tools, scale: canvas.canvas?.fitScale ?? 1.3)
-                            .padding(.top, 12)
-                            .transition(.opacity)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .animation(.easeOut(duration: 0.15), value: tools.adjustingSize)
                 .overlay { floatingPalette }
         }
+        // Size preview next to the slider, on the side the writing hand leaves free.
+        .overlayPreferenceValue(SizeSliderAnchor.self) { anchor in
+            GeometryReader { geo in
+                if tools.adjustingSize, let anchor {
+                    let slider = geo[anchor]
+                    SizePreview(tools: tools, scale: canvas.canvas?.fitScale ?? 1.3)
+                        .fixedSize()
+                        .alignmentGuide(.leading) { d in
+                            let x = WritingHand.current == .right ? slider.minX - d.width - 8 : slider.maxX + 8
+                            return -min(max(x, 8), geo.size.width - d.width - 8)
+                        }
+                        .alignmentGuide(.top) { _ in -(slider.maxY + 26) }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: tools.adjustingSize)
         .background(Color(uiColor: .systemBackground))
         .onAppear {
             // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze).
@@ -558,6 +568,7 @@ struct SizeSlider: View {
             Slider(value: Binding(get: { tools.widthSlider }, set: { tools.widthSlider = $0 }), in: 0...1) { editing in
                 tools.adjustingSize = editing
             }
+            .anchorPreference(key: SizeSliderAnchor.self, value: .bounds) { $0 }
                 .frame(width: 104)
                 .accessibilityLabel("Size")
                 .accessibilityValue(String(format: "%.1f points", width))
@@ -608,5 +619,13 @@ private struct Wave: Shape {
                    control1: CGPoint(x: r.minX + r.width * 0.35, y: r.minY),
                    control2: CGPoint(x: r.minX + r.width * 0.65, y: r.maxY))
         return p
+    }
+}
+
+/// Where the size slider is, for placing its preview.
+struct SizeSliderAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>?
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
     }
 }
