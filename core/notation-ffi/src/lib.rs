@@ -1,0 +1,424 @@
+//! C ABI over notation-core. The matching header is `include/notation_core.h`;
+//! keep both in sync.
+//!
+//! Conventions: all functions must be called from one thread at a time per
+//! notebook. Strings in are NUL-terminated UTF-8. Strings out are owned by the
+//! caller and released with `nt_string_free`; meshes with `nt_mesh_free`.
+//! Functions that can fail return NULL / false / -1 and set a message readable
+//! with `nt_last_error` (valid until the next failing call on the same thread).
+
+#![allow(clippy::missing_safety_doc)]
+
+use notation_core::mesh::{self, Mesh, Vertex};
+use notation_core::{Color, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
+use std::cell::RefCell;
+use std::ffi::{c_char, CStr, CString};
+use std::path::Path;
+use std::ptr;
+
+pub struct NtNotebook {
+    nb: Notebook,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NtSample {
+    pub x: f32,
+    pub y: f32,
+    pub pressure: f32,
+    pub altitude: f32,
+    pub azimuth: f32,
+    pub timestamp: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NtStyle {
+    /// 0 = pen, 1 = highlighter.
+    pub tool: u32,
+    /// 0xRRGGBBAA.
+    pub color: u32,
+    pub width: f32,
+}
+
+#[repr(C)]
+pub struct NtMesh {
+    pub vertices: *const Vertex,
+    pub vertex_count: usize,
+    pub indices: *const u32,
+    pub index_count: usize,
+}
+
+#[repr(C)]
+struct MeshBox {
+    header: NtMesh,
+    mesh: Mesh,
+}
+
+thread_local! {
+    static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
+}
+
+fn set_error(msg: impl ToString) {
+    let s = CString::new(msg.to_string().replace('\0', " ")).unwrap_or_default();
+    LAST_ERROR.with(|e| *e.borrow_mut() = s);
+}
+
+unsafe fn str_arg<'a>(p: *const c_char) -> Option<&'a str> {
+    if p.is_null() {
+        return None;
+    }
+    CStr::from_ptr(p).to_str().ok()
+}
+
+fn out_string(s: String) -> *mut c_char {
+    CString::new(s.replace('\0', " ")).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+fn out_mesh(mesh: Mesh) -> *mut NtMesh {
+    let mut b = Box::new(MeshBox {
+        header: NtMesh { vertices: ptr::null(), vertex_count: 0, indices: ptr::null(), index_count: 0 },
+        mesh,
+    });
+    b.header = NtMesh {
+        vertices: b.mesh.vertices.as_ptr(),
+        vertex_count: b.mesh.vertices.len(),
+        indices: b.mesh.indices.as_ptr(),
+        index_count: b.mesh.indices.len(),
+    };
+    Box::into_raw(b) as *mut NtMesh
+}
+
+fn style(s: NtStyle) -> StrokeStyle {
+    StrokeStyle {
+        tool: if s.tool == 1 { Tool::Highlighter } else { Tool::Pen },
+        color: Color(s.color),
+        width: s.width.clamp(0.1, 200.0),
+    }
+}
+
+unsafe fn samples(p: *const NtSample, n: usize) -> Vec<RawSample> {
+    if p.is_null() || n == 0 {
+        return Vec::new();
+    }
+    std::slice::from_raw_parts(p, n)
+        .iter()
+        .map(|s| RawSample {
+            x: s.x,
+            y: s.y,
+            pressure: s.pressure,
+            altitude: s.altitude,
+            azimuth: s.azimuth,
+            timestamp: s.timestamp,
+        })
+        .collect()
+}
+
+#[no_mangle]
+pub extern "C" fn nt_last_error() -> *const c_char {
+    LAST_ERROR.with(|e| e.borrow().as_ptr())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_string_free(s: *mut c_char) {
+    if !s.is_null() {
+        drop(CString::from_raw(s));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_mesh_free(m: *mut NtMesh) {
+    if !m.is_null() {
+        drop(Box::from_raw(m as *mut MeshBox));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn nt_page_width() -> f32 {
+    notation_core::PAGE_WIDTH
+}
+
+#[no_mangle]
+pub extern "C" fn nt_page_height() -> f32 {
+    notation_core::PAGE_HEIGHT
+}
+
+#[no_mangle]
+pub extern "C" fn nt_package_extension() -> *const c_char {
+    c"notation".as_ptr()
+}
+
+// MARK: - Notebook lifecycle
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_create(
+    path: *const c_char,
+    device: *const c_char,
+    id: *const c_char,
+    title: *const c_char,
+    template: u32,
+) -> *mut NtNotebook {
+    let (Some(path), Some(device), Some(id), Some(title)) = (str_arg(path), str_arg(device), str_arg(id), str_arg(title))
+    else {
+        set_error("invalid argument");
+        return ptr::null_mut();
+    };
+    match Notebook::create(Path::new(path), device, id, title, PageTemplate::from_index(template)) {
+        Ok(nb) => Box::into_raw(Box::new(NtNotebook { nb })),
+        Err(e) => {
+            set_error(e);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_open(path: *const c_char, device: *const c_char) -> *mut NtNotebook {
+    let (Some(path), Some(device)) = (str_arg(path), str_arg(device)) else {
+        set_error("invalid argument");
+        return ptr::null_mut();
+    };
+    match Notebook::open(Path::new(path), device) {
+        Ok(nb) => Box::into_raw(Box::new(NtNotebook { nb })),
+        Err(e) => {
+            set_error(e);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_free(nb: *mut NtNotebook) {
+    if !nb.is_null() {
+        drop(Box::from_raw(nb));
+    }
+}
+
+/// Summary of a notebook package for lists (JSON, same shape as `nt_notebook_info_json`).
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_summary_json(path: *const c_char) -> *mut c_char {
+    let Some(path) = str_arg(path) else {
+        set_error("invalid argument");
+        return ptr::null_mut();
+    };
+    match Notebook::open(Path::new(path), "reader") {
+        Ok(nb) => out_string(serde_json::to_string(&nb.info()).unwrap_or_default()),
+        Err(e) => {
+            set_error(e);
+            ptr::null_mut()
+        }
+    }
+}
+
+/// Re-reads the other devices' logs. 1 = changed, 0 = unchanged, -1 = error.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_reload(nb: *mut NtNotebook) -> i32 {
+    match (*nb).nb.reload() {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(e) => {
+            set_error(e);
+            -1
+        }
+    }
+}
+
+/// Appends pending local operations to this device's log. 0 = ok, -1 = error.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_flush(nb: *mut NtNotebook) -> i32 {
+    match (*nb).nb.flush() {
+        Ok(()) => 0,
+        Err(e) => {
+            set_error(e);
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_has_pending(nb: *const NtNotebook) -> bool {
+    (*nb).nb.has_pending()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_revision(nb: *const NtNotebook) -> u64 {
+    (*nb).nb.revision()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_info_json(nb: *const NtNotebook) -> *mut c_char {
+    out_string(serde_json::to_string(&(*nb).nb.info()).unwrap_or_default())
+}
+
+// MARK: - Edits
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_set_title(nb: *mut NtNotebook, title: *const c_char) {
+    if let Some(t) = str_arg(title) {
+        (*nb).nb.set_title(t);
+    }
+}
+
+/// Appends a page; returns its id.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_add_page(nb: *mut NtNotebook, template: u32) -> *mut c_char {
+    out_string((*nb).nb.add_page(PageTemplate::from_index(template)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_set_page_template(nb: *mut NtNotebook, page: *const c_char, template: u32) -> bool {
+    str_arg(page).is_some_and(|p| (*nb).nb.set_page_template(p, PageTemplate::from_index(template)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_delete_page(nb: *mut NtNotebook, page: *const c_char) -> bool {
+    str_arg(page).is_some_and(|p| (*nb).nb.delete_page(p))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_undo(nb: *mut NtNotebook) -> bool {
+    (*nb).nb.undo()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_redo(nb: *mut NtNotebook) -> bool {
+    (*nb).nb.redo()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_can_undo(nb: *const NtNotebook) -> bool {
+    (*nb).nb.can_undo()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_can_redo(nb: *const NtNotebook) -> bool {
+    (*nb).nb.can_redo()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_begin_group(nb: *mut NtNotebook) {
+    (*nb).nb.begin_group();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_end_group(nb: *mut NtNotebook) {
+    (*nb).nb.end_group();
+}
+
+/// Erases along the capsule (ax, ay)-(bx, by) with `radius`, in page coordinates.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_erase(
+    nb: *mut NtNotebook,
+    page: *const c_char,
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by: f32,
+    radius: f32,
+    partial: bool,
+) -> bool {
+    let Some(page) = str_arg(page) else { return false };
+    (*nb).nb.erase(page, Eraser { a: (ax, ay), b: (bx, by), radius }, partial)
+}
+
+// MARK: - Live stroke
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_begin(nb: *mut NtNotebook, page: *const c_char, s: NtStyle) -> bool {
+    str_arg(page).is_some_and(|p| (*nb).nb.begin_stroke(p, style(s)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_add(nb: *mut NtNotebook, s: *const NtSample, count: usize) {
+    (*nb).nb.add_samples(&samples(s, count));
+}
+
+/// Replaces the predicted samples drawn after the real ones (not stored).
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_predict(nb: *mut NtNotebook, s: *const NtSample, count: usize) {
+    (*nb).nb.set_predicted(&samples(s, count));
+}
+
+/// Commits the live stroke. Returns false if there was nothing to commit.
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_end(nb: *mut NtNotebook) -> bool {
+    (*nb).nb.end_stroke().is_some()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_cancel(nb: *mut NtNotebook) {
+    (*nb).nb.cancel_stroke();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_active_mesh(nb: *const NtNotebook) -> *mut NtMesh {
+    out_mesh((*nb).nb.active_mesh())
+}
+
+// MARK: - Meshes
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_page_mesh(nb: *mut NtNotebook, page: *const c_char) -> *mut NtMesh {
+    match str_arg(page) {
+        Some(p) => out_mesh((*nb).nb.page_mesh(p)),
+        None => out_mesh(Mesh::new()),
+    }
+}
+
+/// Page background (edge, paper, template pattern) for a page of the given size.
+#[no_mangle]
+pub extern "C" fn nt_template_mesh(template: u32, width: f32, height: f32) -> *mut NtMesh {
+    out_mesh(mesh::template_mesh(PageTemplate::from_index(template), width, height))
+}
+
+/// A ring (e.g. the eraser outline), color 0xRRGGBBAA.
+#[no_mangle]
+pub extern "C" fn nt_ring_mesh(cx: f32, cy: f32, radius: f32, width: f32, color: u32) -> *mut NtMesh {
+    let mut m = Mesh::new();
+    m.ring(cx, cy, radius, width, Color(color).packed_le());
+    m.set_depth(0.0);
+    out_mesh(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_round_trip() {
+        let dir = std::env::temp_dir().join(format!("notation-ffi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = CString::new(dir.join("A.notation").to_str().unwrap()).unwrap();
+        unsafe {
+            let nb = nt_notebook_create(path.as_ptr(), c"dev1".as_ptr(), c"id".as_ptr(), c"Title".as_ptr(), 1);
+            assert!(!nb.is_null());
+            let info = nt_notebook_info_json(nb);
+            let json: serde_json::Value = serde_json::from_str(CStr::from_ptr(info).to_str().unwrap()).unwrap();
+            nt_string_free(info);
+            assert_eq!(json["title"], "Title");
+            assert_eq!(json["pages"][0]["template"], "lined");
+            let page = CString::new(json["pages"][0]["id"].as_str().unwrap()).unwrap();
+            assert!(nt_stroke_begin(nb, page.as_ptr(), NtStyle { tool: 0, color: 0x000000ff, width: 2.0 }));
+            let s = [
+                NtSample { x: 10.0, y: 10.0, pressure: 0.2, altitude: 1.5, azimuth: 0.0, timestamp: 1.0 },
+                NtSample { x: 50.0, y: 20.0, pressure: 0.2, altitude: 1.5, azimuth: 0.0, timestamp: 1.1 },
+            ];
+            nt_stroke_add(nb, s.as_ptr(), s.len());
+            let m = nt_stroke_active_mesh(nb);
+            assert!((*m).index_count > 0 && (*m).vertex_count > 0);
+            nt_mesh_free(m);
+            assert!(nt_stroke_end(nb));
+            let m = nt_notebook_page_mesh(nb, page.as_ptr());
+            assert!((*m).index_count > 0);
+            assert_eq!(std::mem::size_of::<Vertex>(), 16);
+            nt_mesh_free(m);
+            assert_eq!(nt_notebook_flush(nb), 0);
+            nt_notebook_free(nb);
+            let summary = nt_notebook_summary_json(path.as_ptr());
+            assert!(!summary.is_null());
+            nt_string_free(summary);
+            assert!(nt_notebook_open(c"/nonexistent/x".as_ptr(), c"d".as_ptr()).is_null());
+            assert!(!CStr::from_ptr(nt_last_error()).to_bytes().is_empty());
+        }
+    }
+}

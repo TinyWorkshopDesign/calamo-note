@@ -1,0 +1,162 @@
+# Notebook file format (version 1)
+
+A notebook is a folder (a package) with the extension `.notation`. It is designed
+for file-sync services (iCloud Drive today, anything that syncs files later):
+
+- every file has exactly one writer, so sync never has to merge a file;
+- the only file that ever changes is append-only;
+- loading merges everything deterministically, so all devices converge on the
+  same notebook once they have the same files, whatever order they arrived in.
+
+The implementation is `core/notation-core/src/{store,ops,document}.rs`.
+
+```
+Physics.notation/                 any folder name; the app uses <uuid>.notation
+├── manifest.json                 written once at creation, never modified
+└── ops/
+    ├── 3f9c1a2b7d4e8f01.jsonl    append-only log of device 3f9c1a2b7d4e8f01
+    └── a07b55e1c2d39f6e.jsonl    append-only log of another device
+```
+
+## manifest.json
+
+```json
+{
+  "format": "notation-notebook",
+  "version": 1,
+  "id": "6F1C9D2E-...",
+  "created": 1765716000000
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `format` | always `notation-notebook` |
+| `version` | format version; readers refuse a version newer than they know |
+| `id` | notebook id chosen by the creating app (a UUID) |
+| `created` | creation time, milliseconds since 1970 (informational) |
+
+The manifest holds nothing that can change, so it never conflicts. The title is
+an operation in the logs.
+
+## Device logs: `ops/<device>.jsonl`
+
+`<device>` is a random id generated once per app installation
+(`[A-Za-z0-9_-]{1,64}`, the app uses 16 hex digits). A device only ever appends
+to its own log. A log is UTF-8 JSON Lines: one operation per line, each line
+ends with `\n`.
+
+```json
+{"lamport":12,"device":"3f9c1a2b7d4e8f01","time":1765716012345,"changes":[{"type":"addStroke","stroke":{...}}]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `lamport` | Lamport clock: 1 + the highest `lamport` this device had seen (in any log) when it wrote the operation |
+| `device` | must equal the log's file name; operations that do not match are ignored |
+| `time` | wall clock, milliseconds since 1970; informational only (e.g. "modified" in lists), never used for ordering |
+| `changes` | list of changes applied together, atomically |
+
+### Operation order and merging
+
+The operation id is `(lamport, device)`. Loading reads every log, sorts all
+operations by `lamport`, then by `device` (byte order), and applies them in that
+order to an empty document. Because the Lamport clock is advanced past every
+operation a device has seen, an operation always sorts after everything its
+author saw when it was made (causality), and concurrent operations get an
+arbitrary but identical order on every device.
+
+Every mutable property is a last-writer-wins register stamped with the id of the
+operation that set it, so concurrent edits resolve the same way everywhere.
+
+### Robustness
+
+- A last line without a terminating `\n` (torn write, partially synced file) is
+  ignored. Before appending, a writer that finds its log not ending in `\n`
+  writes one first.
+- A line that does not parse (for example a change type from a newer version) is
+  skipped as a whole.
+- Entity ids are never reused; adding an entity that already exists is ignored.
+
+### Entity ids
+
+Pages and strokes are named after the operation that created them:
+`<device>-<lamport>-<n>`, where `n` counts entities created by that operation
+(0, 1, 2…). They are unique without coordination.
+
+## Changes
+
+`type` selects the change:
+
+| `type` | Fields | Effect |
+| --- | --- | --- |
+| `setTitle` | `title` | sets the notebook title (register) |
+| `addPage` | `page`, `template` | creates a page, visible, with a template |
+| `setPageTemplate` | `page`, `template` | sets the page template (register) |
+| `setPageVisible` | `page`, `visible` | hides (deletes) or restores a page (register) |
+| `addStroke` | `stroke` | creates a stroke, visible |
+| `setStrokeVisible` | `stroke`, `visible` | hides (erases) or restores a stroke (register) |
+
+`template` is one of `blank`, `lined`, `grid`, `dotted`.
+
+Pages are ordered by the id of the operation that created them; strokes on a
+page are drawn in the order of the operations that created them, with all
+highlighter strokes under all pen strokes.
+
+Nothing is ever deleted from a log. Erasing hides a stroke. Erasing part of a
+stroke hides it and adds the remaining pieces as new strokes in the same
+operation. Undo and redo are ordinary operations that set registers back
+(for example `setStrokeVisible` true/false), so they sync like any other edit.
+
+### Stroke
+
+```json
+{
+  "id": "3f9c1a2b7d4e8f01-12-0",
+  "page": "3f9c1a2b7d4e8f01-1-0",
+  "tool": "pen",
+  "color": "#1c1c1eff",
+  "width": 2.0,
+  "points": [5012, 10233, 148, 1203, 785, 0,  5030, 10240, 152, 1201, 790, 4]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `tool` | `pen` or `highlighter` |
+| `color` | `#rrggbbaa` (highlighters use alpha < ff) |
+| `width` | nominal width in points; for the pen the width at normal writing pressure |
+| `points` | flat integer list, 6 integers per point (below) |
+
+Coordinates are page points (1/72 inch), origin at the top-left corner of the
+page. Pages are 595 × 842 points (A4 portrait).
+
+Point fields, in order:
+
+| # | Field | Unit |
+| --- | --- | --- |
+| 0 | x | 1/100 point |
+| 1 | y | 1/100 point |
+| 2 | pressure | 1/1000 of the normalized force (0…1000) |
+| 3 | altitude | milliradians (1571 = pencil perpendicular to the screen) |
+| 4 | azimuth | milliradians |
+| 5 | time | milliseconds since the first point of the stroke |
+
+The stored points are the smoothed points (smoothing happens once, while
+drawing), so rendering is a pure function of the stored data: the width at each
+point comes from the tool, `width`, `pressure` and `altitude`, and partial
+erasing never changes the shape of what remains.
+
+## Writing
+
+The app appends its pending operations after each stroke or eraser gesture
+(debounced), inside a coordinated write on its own log. Other devices' logs are
+re-read when the file system reports a change in the package (file presenter),
+and also when a notebook is opened.
+
+## Compatibility rules
+
+- New change types may be added in a later minor revision; older readers skip
+  operations they cannot parse.
+- A change in the meaning of existing fields requires a new `version` in the
+  manifest.
