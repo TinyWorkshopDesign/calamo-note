@@ -13,13 +13,14 @@ struct NotebookView: View {
     @State private var newTitle = ""
     /// Where the floating tool palette is shown (canvas coordinates), if it is.
     @State private var paletteAt: CGPoint?
+    @State private var squeezeStart: Date?
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar
             Divider()
             CanvasRepresentable(session: session, tools: tools, shownPage: $shownPage, scrollRequest: $scrollRequest,
-                                onPencilGesture: handlePencil)
+                                onPencilGesture: handlePencil, onFinishedErasing: finishedErasing)
                 .ignoresSafeArea(edges: .bottom)
                 .overlay { floatingPalette }
         }
@@ -43,23 +44,51 @@ struct NotebookView: View {
     private var pages: [PageInfo] { session.info.pages }
 
     /// Runs the action configured for a Pencil double tap or squeeze.
-    private func handlePencil(_ gesture: PencilGesture, at location: CGPoint?) {
+    /// Returns true if something changed.
+    private func handlePencil(_ gesture: PencilGesture, at location: CGPoint?) -> Bool {
         let action = PencilSettings.action(for: gesture)
         if action == .holdEraser {
-            // Eraser for as long as the squeeze is held.
-            if gesture == .squeezeBegan { tools.beginHeldEraser() } else { tools.endHeldEraser() }
-            return
+            // Hold: eraser while squeezing. Quick squeeze: eraser on / off.
+            switch gesture {
+            case .squeezeBegan:
+                squeezeStart = Date()
+                if tools.kind == .eraser { return false }
+                tools.beginHeldEraser()
+                return true
+            case .squeeze:
+                let quick = Date().timeIntervalSince(squeezeStart ?? .distantPast) < PencilSettings.quickSqueeze
+                if tools.isHoldingEraser {
+                    if quick { tools.keepHeldEraser() } else { tools.endHeldEraser() }
+                    return !quick
+                }
+                if quick && tools.kind == .eraser {
+                    tools.returnToInk()
+                    return true
+                }
+                return false
+            default:
+                tools.endHeldEraser()
+                return true
+            }
         }
         // Other actions run once: on double tap, or when the squeeze is released.
-        guard gesture == .doubleTap || gesture == .squeeze else { return }
+        guard gesture == .doubleTap || gesture == .squeeze else { return false }
         switch action {
         case .toggleEraser: tools.toggleEraser()
         case .previousTool: tools.switchToPrevious()
         case .undo: session.undo()
         case .showPalette:
             paletteAt = paletteAt == nil ? (location ?? CGPoint(x: -1, y: -1)) : nil
-        case .system, .nothing, .holdEraser: break
+        case .system, .nothing, .holdEraser: return false
         }
+        return true
+    }
+
+    /// After erasing, optionally go back to the last ink tool.
+    private func finishedErasing() {
+        guard UserDefaults.standard.bool(forKey: PencilSettings.autoDeselectEraserKey),
+              tools.kind == .eraser, !tools.isHoldingEraser else { return }
+        tools.returnToInk()
     }
 
     @ViewBuilder
@@ -259,7 +288,8 @@ struct CanvasRepresentable: UIViewRepresentable {
     let tools: ToolState
     @Binding var shownPage: Int
     @Binding var scrollRequest: ScrollRequest?
-    var onPencilGesture: (PencilGesture, CGPoint?) -> Void
+    var onPencilGesture: (PencilGesture, CGPoint?) -> Bool
+    var onFinishedErasing: () -> Void
 
     @MainActor final class Coordinator: NSObject, CanvasViewDelegate {
         var parent: CanvasRepresentable
@@ -270,8 +300,12 @@ struct CanvasRepresentable: UIViewRepresentable {
             DispatchQueue.main.async { self.parent.shownPage = index }
         }
 
-        func canvasView(_ canvas: CanvasView, didReceive gesture: PencilGesture, at location: CGPoint?) {
+        func canvasView(_ canvas: CanvasView, didReceive gesture: PencilGesture, at location: CGPoint?) -> Bool {
             parent.onPencilGesture(gesture, location)
+        }
+
+        func canvasViewDidFinishErasing(_ canvas: CanvasView) {
+            parent.onFinishedErasing()
         }
     }
 

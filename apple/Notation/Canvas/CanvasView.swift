@@ -21,7 +21,10 @@ struct ToolSelection: Equatable {
     func canvasView(_ canvas: CanvasView, didShowPage index: Int)
     /// A Pencil double tap or squeeze; `location` is where the Pencil hovers
     /// (canvas coordinates), if known.
-    func canvasView(_ canvas: CanvasView, didReceive gesture: PencilGesture, at location: CGPoint?)
+    /// Returns true if it did something (the Pencil Pro then gives haptic feedback).
+    func canvasView(_ canvas: CanvasView, didReceive gesture: PencilGesture, at location: CGPoint?) -> Bool
+    /// The Pencil lifted after erasing.
+    func canvasViewDidFinishErasing(_ canvas: CanvasView)
 }
 
 private final class MetalLayerView: UIView {
@@ -121,6 +124,14 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let pencil = UIPencilInteraction()
         pencil.delegate = self
         addInteraction(pencil)
+
+        // Two-finger tap undoes, three-finger tap redoes.
+        for (count, action) in [(2, #selector(undoTap)), (3, #selector(redoTap))] {
+            let tap = UITapGestureRecognizer(target: self, action: action)
+            tap.numberOfTouchesRequired = count
+            tap.allowedTouchTypes = fingers
+            scrollView.addGestureRecognizer(tap)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -390,6 +401,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             activePage = nil
         case .erase:
             session.core.endGroup()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.delegate?.canvasViewDidFinishErasing(self)
+            }
             eraserCursor = nil
         case nil:
             break
@@ -433,8 +448,25 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     // MARK: - Pencil double tap and squeeze
 
+    @objc private func undoTap() { session?.undo() }
+    @objc private func redoTap() { session?.redo() }
+
+    /// Pencil Pro haptics (no effect on other Pencils).
+    private lazy var feedback = UICanvasFeedbackGenerator(view: self)
+
+    /// A tool or mode changed.
+    func playToolHaptic(at point: CGPoint?) {
+        feedback.pathCompleted(at: point ?? CGPoint(x: bounds.midX, y: bounds.midY))
+    }
+
+    /// Something snapped (shape, straight line).
+    func playSnapHaptic(at point: CGPoint) {
+        feedback.alignmentOccurred(at: point)
+    }
+
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        delegate?.canvasView(self, didReceive: .doubleTap, at: tap.hoverPose?.location)
+        let at = tap.hoverPose?.location
+        if delegate?.canvasView(self, didReceive: .doubleTap, at: at) == true { playToolHaptic(at: at) }
     }
 
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
@@ -445,7 +477,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         case .cancelled: gesture = .squeezeCancelled
         default: return
         }
-        delegate?.canvasView(self, didReceive: gesture, at: squeeze.hoverPose?.location)
+        let at = squeeze.hoverPose?.location
+        if delegate?.canvasView(self, didReceive: gesture, at: at) == true { playToolHaptic(at: at) }
     }
 
     // MARK: - Self test

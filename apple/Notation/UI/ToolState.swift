@@ -46,6 +46,22 @@ final class ToolState: ObservableObject {
         kind = .eraser
     }
 
+    var isHoldingEraser: Bool { heldFrom != nil }
+
+    /// A quick squeeze: keep the eraser after release (the return tool becomes
+    /// the previous tool).
+    func keepHeldEraser() {
+        guard let from = heldFrom else { return }
+        heldFrom = nil
+        previousKind = from
+        if from != .eraser { lastInkKind = from }
+    }
+
+    /// Back to the last ink tool (after erasing).
+    func returnToInk() {
+        select(lastInkKind)
+    }
+
     func endHeldEraser() {
         guard let from = heldFrom else { return }
         heldFrom = nil
