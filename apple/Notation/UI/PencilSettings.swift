@@ -33,7 +33,7 @@ enum PencilAction: String, CaseIterable, Identifiable {
         switch self {
         case .system: return "System Setting"
         case .toggleEraser: return "Eraser On/Off"
-        case .holdEraser: return "Eraser While Squeezing"
+        case .holdEraser: return "Eraser: Hold or Quick Squeeze"
         case .previousTool: return "Switch to Previous Tool"
         case .showPalette: return "Show Tool Palette"
         case .undo: return "Undo"
@@ -67,6 +67,9 @@ enum PencilAction: String, CaseIterable, Identifiable {
 enum PencilSettings {
     static let doubleTapKey = "pencil.doubleTap"
     static let squeezeKey = "pencil.squeeze"
+    static let autoDeselectEraserKey = "eraser.autoDeselect"
+    /// A squeeze released sooner than this is a quick squeeze.
+    static let quickSqueeze: TimeInterval = 0.35
 
     /// Action to run for a gesture, after resolving "System Setting".
     static func action(for gesture: PencilGesture) -> PencilAction {
@@ -88,6 +91,7 @@ enum PencilSettings {
 struct PencilSettingsMenu: View {
     @AppStorage(PencilSettings.doubleTapKey) private var doubleTap: PencilAction = .system
     @AppStorage(PencilSettings.squeezeKey) private var squeeze: PencilAction = .system
+    @AppStorage(PencilSettings.autoDeselectEraserKey) private var autoDeselectEraser = false
 
     var body: some View {
         Menu {
@@ -105,6 +109,12 @@ struct PencilSettingsMenu: View {
                 Text(squeeze.title)
             }
             .pickerStyle(.menu)
+            Divider()
+            Toggle(isOn: $autoDeselectEraser) {
+                Label("Auto-Deselect Eraser", systemImage: "eraser.line.dashed")
+                Text("Back to the last pen after erasing")
+            }
+            Text("Two-finger tap: undo · Three-finger tap: redo")
         } label: {
             Image(systemName: "applepencil")
         }
