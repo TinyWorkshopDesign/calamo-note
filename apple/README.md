@@ -76,6 +76,9 @@ To enable it:
 | `-sizePreview YES` | show the size preview bubble |
 | `-writingHand left` | preset the writing hand (skips the first-launch question) |
 | `-toolboxDemo YES` | add a blue copy of the pen to the toolbox |
+| `-selftestPages YES` | with `-selftest`: add an A5 landscape cream grid copy of page 1 |
+| `-showPages YES` | open the page manager |
+| `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
 ## Tools
@@ -119,6 +122,17 @@ wide on the page, for precise corrections (the eraser works the same way).
 Pencil grain scales with the stroke width.
 
 All width and opacity curves are in `core/notation-core/src/ink.rs`.
+
+## Pages and export
+
+- Page menu (page counter): All Pages… (thumbnails: tap to go, drag to
+  reorder, long press to insert after, duplicate, move, delete), Paper…
+  (template, ruling spacing, size A4/A5/Letter/Legal/Square, orientation,
+  paper color; Apply to All Pages), template shortcuts, Add Page After,
+  Duplicate Page, Delete Page. Pages of different sizes stack centered.
+- Export button: PDF of all pages (each page at its paper size, rendered at
+  250 dpi with the canvas renderer) or the current page as PNG, through the
+  share sheet (Files, AirDrop, Mail, print...).
 
 ## Input
 

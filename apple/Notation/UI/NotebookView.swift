@@ -16,6 +16,10 @@ struct NotebookView: View {
     /// Where the floating tool palette is shown (canvas coordinates), if it is.
     @State private var paletteAt: CGPoint?
     @State private var squeezeStart: Date?
+    @State private var showingPages = false
+    @State private var showingPaper = false
+    @State private var exporting = false
+    @State private var shareItem: ShareItem?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,8 +61,48 @@ struct NotebookView: View {
                 tools.duplicate(pen.id)
                 tools.colorIndex = 1
             }
+            // Debug: `-selftestPages YES` adds an A5 landscape cream grid copy of page 1;
+            // `-showPages YES` opens the page manager; `-exportTest YES` writes a PDF to Documents.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                let d = UserDefaults.standard
+                if d.bool(forKey: "selftestPages"), session.info.pages.count == 1, let first = session.info.pages.first {
+                    session.duplicatePage(first.id)
+                    if let copy = session.info.pages.last {
+                        session.setPaper(PaperInfo(width: 595, height: 420, color: 0xFBF6E9FF, spacing: 0), page: copy.id)
+                        session.setTemplate(.grid, page: copy.id)
+                    }
+                }
+                if d.bool(forKey: "showPages") { showingPages = true }
+                if d.bool(forKey: "exportTest"), let url = Exporter.export(session: session, kind: .pdf, page: 0) {
+                    let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    let dest = docs.appendingPathComponent("export-test.pdf")
+                    try? FileManager.default.removeItem(at: dest)
+                    try? FileManager.default.copyItem(at: url, to: dest)
+                }
+            }
             // Debug: `-sizePreview YES` shows the size preview.
             if UserDefaults.standard.bool(forKey: "sizePreview") { tools.adjustingSize = true }
+        }
+        .sheet(isPresented: $showingPages) {
+            PageManagerView(session: session, current: shownPage) { index in
+                showingPages = false
+                scrollRequest = ScrollRequest(page: index)
+            }
+        }
+        .sheet(isPresented: $showingPaper) {
+            if let page = currentPage {
+                PaperSettingsView(session: session, pageID: page.id)
+            }
+        }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
+        }
+        .overlay {
+            if exporting {
+                ProgressView("Exporting…")
+                    .padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
         }
         .alert("Rename Notebook", isPresented: $renaming) {
             TextField("Title", text: $newTitle)
@@ -190,6 +234,7 @@ struct NotebookView: View {
                 .accessibilityLabel("Redo")
 
             PencilSettingsMenu()
+            exportMenu
             pageMenu
         }
         .font(.title3)
@@ -198,8 +243,48 @@ struct NotebookView: View {
         .background(.bar)
     }
 
+    private var exportMenu: some View {
+        Menu {
+            Button {
+                export(.pdf)
+            } label: {
+                Label("Export PDF (All Pages)", systemImage: "doc.richtext")
+            }
+            Button {
+                export(.png)
+            } label: {
+                Label("Export Page \(shownPage + 1) as Image", systemImage: "photo")
+            }
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+        }
+        .accessibilityLabel("Export")
+    }
+
+    private func export(_ kind: Exporter.Kind) {
+        exporting = true
+        Task { @MainActor in
+            await Task.yield()
+            let url = Exporter.export(session: session, kind: kind, page: shownPage)
+            exporting = false
+            if let url { shareItem = ShareItem(url: url) } else { session.lastError = "Export failed" }
+        }
+    }
+
     private var pageMenu: some View {
         Menu {
+            Section {
+                Button {
+                    showingPages = true
+                } label: {
+                    Label("All Pages…", systemImage: "square.grid.2x2")
+                }
+                Button {
+                    showingPaper = true
+                } label: {
+                    Label("Paper…", systemImage: "doc.badge.gearshape")
+                }
+            }
             if let page = currentPage {
                 Section("Page \(shownPage + 1) template") {
                     ForEach(PageTemplate.allCases) { t in
@@ -213,10 +298,16 @@ struct NotebookView: View {
             }
             Section {
                 Button {
-                    session.addPage(template: currentPage?.template ?? .lined)
-                    scrollRequest = ScrollRequest(page: session.info.pages.count - 1)
+                    if let i = session.insertPage(after: currentPage?.id) { scrollRequest = ScrollRequest(page: i) }
                 } label: {
-                    Label("Add Page", systemImage: "plus.rectangle.portrait")
+                    Label("Add Page After", systemImage: "plus.rectangle.portrait")
+                }
+                if let page = currentPage {
+                    Button {
+                        if let i = session.duplicatePage(page.id) { scrollRequest = ScrollRequest(page: i) }
+                    } label: {
+                        Label("Duplicate Page", systemImage: "plus.square.on.square")
+                    }
                 }
                 if let page = currentPage, pages.count > 1 {
                     Button(role: .destructive) {

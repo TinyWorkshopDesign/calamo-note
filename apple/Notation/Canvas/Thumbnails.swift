@@ -12,34 +12,46 @@ final class Thumbnails: @unchecked Sendable {
 
     private let lock = NSLock()
     private let renderer = Renderer()
-    private var templates: [PageTemplate: GPUMesh] = [:]
+    private var backgrounds: [String: GPUMesh] = [:]
 
     /// Changes whenever the first page can look different.
     static func key(_ info: NotebookInfo) -> String {
         guard let p = info.pages.first else { return "empty" }
-        return "\(p.id)|\(p.template.rawValue)|\(p.strokeCount)|\(info.modified)|\(info.pages.count)"
+        return "\(p.id)|\(p.template.rawValue)|\(p.strokeCount)|\(info.modified)|\(info.pages.count)|\(p.paper.width)x\(p.paper.height)|\(p.paper.color)"
     }
 
-    /// Thread safe; call off the main thread.
+    /// First page of a notebook, for the list. Thread safe; call off the main thread.
     func render(_ nb: CoreNotebook, info: NotebookInfo) -> UIImage? {
         guard let page = info.pages.first else { return nil }
+        return render(nb, page: page, pixelWidth: Self.pixelWidth, imageScale: 2)
+    }
+
+    /// A page drawn offscreen with the canvas renderer, `pixelWidth` wide.
+    /// `imageScale` sets the UIImage point size (pixels / scale). Thread safe.
+    func render(_ nb: CoreNotebook, page: PageInfo, pixelWidth w: Int, imageScale: CGFloat) -> UIImage? {
+        guard let cg = renderCGImage(nb, page: page, pixelWidth: w) else { return nil }
+        return UIImage(cgImage: cg, scale: imageScale, orientation: .up)
+    }
+
+    func renderCGImage(_ nb: CoreNotebook, page: PageInfo, pixelWidth w: Int) -> CGImage? {
         lock.lock()
         defer { lock.unlock() }
         guard let renderer else { return nil }
         let device = renderer.device
-        let w = Self.pixelWidth
-        let h = Int((CGFloat(w) * Core.pageHeight / Core.pageWidth).rounded())
+        let paper = page.paper
+        let h = max(1, Int((CGFloat(w) * paper.height / paper.width).rounded()))
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.colorFormat, width: w, height: h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
         guard let target = device.makeTexture(descriptor: d),
               let frame = renderer.beginFrame(target: target, drawable: nil, clear: MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1))
         else { return nil }
-        let scale = Float(CGFloat(w) / Core.pageWidth)
-        if templates[page.template] == nil {
-            templates[page.template] = GPUMesh(Core.templateMesh(page.template), device: device)
+        let scale = Float(CGFloat(w) / paper.width)
+        let key = "\(page.template.rawValue)-\(paper.width)x\(paper.height)-\(paper.color)-\(paper.spacing)"
+        if backgrounds[key] == nil {
+            backgrounds[key] = GPUMesh(Core.paperMesh(page.template, paper), device: device)
         }
-        if let t = templates[page.template] {
+        if let t = backgrounds[key] {
             frame.draw(t, scale: scale, offset: .zero, ink: false)
         }
         if let ink = GPUMesh(nb.pageMesh(page.id), device: device) {
@@ -50,11 +62,9 @@ final class Thumbnails: @unchecked Sendable {
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         target.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
         let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
-              let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
-                               space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: info),
-                               provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-        else { return nil }
-        return UIImage(cgImage: cg, scale: 2, orientation: .up)
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: info),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }

@@ -110,7 +110,7 @@ private struct NotebookCard: View {
                     TemplatePreview(template: notebook.info.pages.first?.template ?? .blank)
                 }
             }
-                .aspectRatio(595.0 / 842.0, contentMode: .fit)
+                .aspectRatio((notebook.info.pages.first?.paper.width ?? 595) / (notebook.info.pages.first?.paper.height ?? 842), contentMode: .fit)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
