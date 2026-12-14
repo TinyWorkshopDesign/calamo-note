@@ -1,0 +1,108 @@
+// C interface of the Notation core (Rust crate notation-ffi).
+// Keep in sync with core/notation-ffi/src/lib.rs.
+//
+// All functions on one notebook must be called from one thread at a time.
+// Strings in: NUL-terminated UTF-8. Strings out: free with nt_string_free.
+// Meshes out: free with nt_mesh_free. On failure functions return NULL,
+// false or -1 and nt_last_error() describes the error.
+
+#ifndef NOTATION_CORE_H
+#define NOTATION_CORE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct NtNotebook NtNotebook;
+
+// Page templates.
+enum { NT_TEMPLATE_BLANK = 0, NT_TEMPLATE_LINED = 1, NT_TEMPLATE_GRID = 2, NT_TEMPLATE_DOTTED = 3 };
+// Tools.
+enum { NT_TOOL_PEN = 0, NT_TOOL_HIGHLIGHTER = 1 };
+
+// One input sample in page coordinates (points). Pressure is normalized
+// force 0...1, altitude and azimuth in radians, timestamp in seconds.
+typedef struct {
+    float x;
+    float y;
+    float pressure;
+    float altitude;
+    float azimuth;
+    double timestamp;
+} NtSample;
+
+typedef struct {
+    uint32_t tool;   // NT_TOOL_*
+    uint32_t color;  // 0xRRGGBBAA
+    float width;     // nominal width in points
+} NtStyle;
+
+// 16 bytes: position in page points, depth (draw with depth test "less"),
+// color as RGBA8 (bytes r, g, b, a in memory order).
+typedef struct {
+    float x;
+    float y;
+    float z;
+    uint32_t color;
+} NtVertex;
+
+typedef struct {
+    const NtVertex *vertices;
+    size_t vertex_count;
+    const uint32_t *indices;  // triangle list
+    size_t index_count;
+} NtMesh;
+
+const char *nt_last_error(void);
+void nt_string_free(char *s);
+void nt_mesh_free(NtMesh *mesh);
+float nt_page_width(void);
+float nt_page_height(void);
+const char *nt_package_extension(void);
+
+// Lifecycle. `device` is a stable id of this installation ([A-Za-z0-9_-], <= 64 chars).
+NtNotebook *nt_notebook_create(const char *path, const char *device, const char *id, const char *title, uint32_t tmpl);
+NtNotebook *nt_notebook_open(const char *path, const char *device);
+void nt_notebook_free(NtNotebook *nb);
+char *nt_notebook_summary_json(const char *path);
+int32_t nt_notebook_reload(NtNotebook *nb);   // 1 changed, 0 unchanged, -1 error
+int32_t nt_notebook_flush(NtNotebook *nb);    // 0 ok, -1 error
+bool nt_notebook_has_pending(const NtNotebook *nb);
+uint64_t nt_notebook_revision(const NtNotebook *nb);
+char *nt_notebook_info_json(const NtNotebook *nb);
+
+// Edits.
+void nt_notebook_set_title(NtNotebook *nb, const char *title);
+char *nt_notebook_add_page(NtNotebook *nb, uint32_t tmpl);
+bool nt_notebook_set_page_template(NtNotebook *nb, const char *page, uint32_t tmpl);
+bool nt_notebook_delete_page(NtNotebook *nb, const char *page);
+bool nt_notebook_undo(NtNotebook *nb);
+bool nt_notebook_redo(NtNotebook *nb);
+bool nt_notebook_can_undo(const NtNotebook *nb);
+bool nt_notebook_can_redo(const NtNotebook *nb);
+void nt_notebook_begin_group(NtNotebook *nb);
+void nt_notebook_end_group(NtNotebook *nb);
+bool nt_notebook_erase(NtNotebook *nb, const char *page, float ax, float ay, float bx, float by, float radius, bool partial);
+
+// Live stroke.
+bool nt_stroke_begin(NtNotebook *nb, const char *page, NtStyle style);
+void nt_stroke_add(NtNotebook *nb, const NtSample *samples, size_t count);
+void nt_stroke_predict(NtNotebook *nb, const NtSample *samples, size_t count);
+bool nt_stroke_end(NtNotebook *nb);
+void nt_stroke_cancel(NtNotebook *nb);
+NtMesh *nt_stroke_active_mesh(const NtNotebook *nb);
+
+// Meshes.
+NtMesh *nt_notebook_page_mesh(NtNotebook *nb, const char *page);
+NtMesh *nt_template_mesh(uint32_t tmpl, float width, float height);
+NtMesh *nt_ring_mesh(float cx, float cy, float radius, float width, uint32_t color);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

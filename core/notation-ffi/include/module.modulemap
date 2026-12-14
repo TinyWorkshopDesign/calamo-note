@@ -1,0 +1,5 @@
+module NotationCoreFFI {
+    header "notation_core.h"
+    link "notation_ffi"
+    export *
+}

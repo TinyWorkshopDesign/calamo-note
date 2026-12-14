@@ -1,0 +1,146 @@
+//! Core data types: ink points, styles, strokes, pages.
+
+use serde::{Deserialize, Serialize};
+
+/// Page size in document points (A4 portrait, 1 pt = 1/72 inch).
+pub const PAGE_WIDTH: f32 = 595.0;
+pub const PAGE_HEIGHT: f32 = 842.0;
+
+/// One sample of a stroke, in page coordinates (points, origin top-left).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InkPoint {
+    pub x: f32,
+    pub y: f32,
+    /// Normalized force, 0...1.
+    pub pressure: f32,
+    /// Pencil altitude in radians, pi/2 = perpendicular to the screen.
+    pub altitude: f32,
+    /// Pencil azimuth in radians, 0 = pointing along +x.
+    pub azimuth: f32,
+    /// Seconds since the first sample of the stroke.
+    pub t: f32,
+}
+
+impl InkPoint {
+    pub fn new(x: f32, y: f32, pressure: f32) -> Self {
+        InkPoint { x, y, pressure, altitude: std::f32::consts::FRAC_PI_2, azimuth: 0.0, t: 0.0 }
+    }
+
+    /// Rounds every field to the precision of the file format, so a stroke looks
+    /// the same before saving, after loading and on every other device.
+    pub fn quantized(self) -> Self {
+        crate::ops::decode_point(&crate::ops::encode_point(&self))
+    }
+
+    pub fn lerp(a: &InkPoint, b: &InkPoint, t: f32) -> InkPoint {
+        let l = |u: f32, v: f32| u + (v - u) * t;
+        InkPoint {
+            x: l(a.x, b.x),
+            y: l(a.y, b.y),
+            pressure: l(a.pressure, b.pressure),
+            altitude: l(a.altitude, b.altitude),
+            azimuth: l(a.azimuth, b.azimuth),
+            t: l(a.t, b.t),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    Pen,
+    Highlighter,
+}
+
+/// RGBA color, 0xRRGGBBAA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Color(pub u32);
+
+impl Color {
+    pub fn rgba(self) -> [u8; 4] {
+        self.0.to_be_bytes()
+    }
+    /// Packed for GPU vertex attributes (bytes r, g, b, a in memory order).
+    pub fn packed_le(self) -> u32 {
+        u32::from_le_bytes(self.rgba())
+    }
+    pub fn to_hex(self) -> String {
+        format!("#{:08x}", self.0)
+    }
+    pub fn from_hex(s: &str) -> Option<Color> {
+        let h = s.strip_prefix('#')?;
+        match h.len() {
+            8 => u32::from_str_radix(h, 16).ok().map(Color),
+            6 => u32::from_str_radix(h, 16).ok().map(|v| Color((v << 8) | 0xff)),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for Color {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.to_hex())
+    }
+}
+
+impl<'de> Deserialize<'de> for Color {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Color::from_hex(&s).ok_or_else(|| serde::de::Error::custom("invalid color"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StrokeStyle {
+    pub tool: Tool,
+    pub color: Color,
+    /// Nominal width in points (pen: width at normal writing pressure).
+    pub width: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stroke {
+    pub id: String,
+    pub page: String,
+    pub style: StrokeStyle,
+    pub points: Vec<InkPoint>,
+}
+
+impl Stroke {
+    pub fn bounds(&self) -> crate::geometry::Rect {
+        let mut r = crate::geometry::Rect::empty();
+        for p in &self.points {
+            r.include(p.x, p.y);
+        }
+        r.outset(crate::ink::max_radius(&self.style))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PageTemplate {
+    #[default]
+    Blank,
+    Lined,
+    Grid,
+    Dotted,
+}
+
+impl PageTemplate {
+    pub fn from_index(i: u32) -> PageTemplate {
+        match i {
+            1 => PageTemplate::Lined,
+            2 => PageTemplate::Grid,
+            3 => PageTemplate::Dotted,
+            _ => PageTemplate::Blank,
+        }
+    }
+    pub fn index(self) -> u32 {
+        match self {
+            PageTemplate::Blank => 0,
+            PageTemplate::Lined => 1,
+            PageTemplate::Grid => 2,
+            PageTemplate::Dotted => 3,
+        }
+    }
+}

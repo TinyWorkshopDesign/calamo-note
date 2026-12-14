@@ -1,0 +1,182 @@
+use notation_core::store;
+use notation_core::*;
+use std::path::PathBuf;
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("notation-test-{}-{}", name, std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("Test.notation")
+}
+
+const PEN: StrokeStyle = StrokeStyle { tool: Tool::Pen, color: Color(0x1c1c1eff), width: 2.0 };
+
+fn draw(nb: &mut Notebook, page: &str, y: f32) -> String {
+    assert!(nb.begin_stroke(page, PEN));
+    let samples: Vec<RawSample> = (0..60)
+        .map(|i| RawSample { x: 50.0 + i as f32 * 3.0, y, pressure: 0.15, altitude: 1.2, azimuth: 0.3, timestamp: 10.0 + i as f64 / 240.0 })
+        .collect();
+    nb.add_samples(&samples[..30]);
+    nb.set_predicted(&samples[30..32]);
+    assert!(!nb.active_mesh().is_empty());
+    nb.add_samples(&samples[30..]);
+    nb.end_stroke().unwrap()
+}
+
+fn visible_strokes(nb: &Notebook) -> Vec<(String, Vec<i32>)> {
+    let d = nb.document();
+    let mut out = Vec::new();
+    for p in d.visible_pages() {
+        for s in d.page_strokes(p) {
+            out.push((s.id.clone(), s.points.iter().flat_map(notation_core::ops::encode_point).collect()));
+        }
+    }
+    out
+}
+
+#[test]
+fn create_draw_save_reopen() {
+    let dir = temp_dir("reopen");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb1", "Physics", PageTemplate::Lined).unwrap();
+    let page = nb.page_ids()[0].clone();
+    draw(&mut nb, &page, 100.0);
+    draw(&mut nb, &page, 140.0);
+    let p2 = nb.add_page(PageTemplate::Grid);
+    draw(&mut nb, &p2, 100.0);
+    assert!(!nb.page_mesh(&page).is_empty());
+    nb.flush().unwrap();
+
+    let again = Notebook::open(&dir, "deviceA").unwrap();
+    assert_eq!(again.info().title, "Physics");
+    assert_eq!(again.page_ids(), vec![page.clone(), p2.clone()]);
+    assert_eq!(again.info().pages[1].template, PageTemplate::Grid);
+    assert_eq!(visible_strokes(&again), visible_strokes(&nb));
+    // The page mesh after loading equals the mesh drawn before saving.
+    let mut nb2 = again;
+    assert_eq!(nb2.page_mesh(&page), nb.page_mesh(&page));
+}
+
+#[test]
+fn undo_redo_and_persistence() {
+    let dir = temp_dir("undo");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    let a = draw(&mut nb, &page, 100.0);
+    let b = draw(&mut nb, &page, 200.0);
+    assert!(nb.undo());
+    assert!(!nb.document().is_stroke_visible(&b));
+    assert!(nb.document().is_stroke_visible(&a));
+    assert!(nb.redo());
+    assert!(nb.document().is_stroke_visible(&b));
+    // Partial erase through the middle of both strokes is one undo step.
+    nb.begin_group();
+    assert!(nb.erase(&page, Eraser { a: (100.0, 50.0), b: (100.0, 120.0), radius: 4.0 }, true));
+    assert!(nb.erase(&page, Eraser { a: (100.0, 120.0), b: (100.0, 250.0), radius: 4.0 }, true));
+    nb.end_group();
+    assert_eq!(visible_strokes(&nb).len(), 4);
+    assert!(nb.undo());
+    let ids: Vec<String> = visible_strokes(&nb).into_iter().map(|s| s.0).collect();
+    assert_eq!(ids, vec![a.clone(), b.clone()]);
+    assert!(nb.redo());
+    assert_eq!(visible_strokes(&nb).len(), 4);
+    // Whole-stroke erase.
+    nb.begin_group();
+    assert!(nb.erase(&page, Eraser { a: (60.0, 100.0), b: (60.0, 100.0), radius: 3.0 }, false));
+    nb.end_group();
+    assert_eq!(visible_strokes(&nb).len(), 3);
+    // Template change and undo.
+    assert!(nb.set_page_template(&page, PageTemplate::Dotted));
+    assert!(nb.undo());
+    assert_eq!(nb.info().pages[0].template, PageTemplate::Blank);
+    nb.flush().unwrap();
+    let again = Notebook::open(&dir, "deviceA").unwrap();
+    assert_eq!(visible_strokes(&again), visible_strokes(&nb));
+    assert_eq!(again.info().pages[0].template, PageTemplate::Blank);
+}
+
+#[test]
+fn devices_merge_deterministically() {
+    let dir = temp_dir("merge");
+    let mut a = Notebook::create(&dir, "aaaa", "nb", "Shared", PageTemplate::Blank).unwrap();
+    let page = a.page_ids()[0].clone();
+    let s = draw(&mut a, &page, 100.0);
+    a.flush().unwrap();
+
+    // Device B opens the same package (as if synced) and edits concurrently with A.
+    let mut b = Notebook::open(&dir, "bbbb").unwrap();
+    assert_eq!(visible_strokes(&b), visible_strokes(&a));
+    draw(&mut b, &page, 300.0);
+    b.set_page_template(&page, PageTemplate::Grid);
+    b.set_title("From B");
+    // A erases half of the shared stroke and changes the template at the same time.
+    assert!(a.erase(&page, Eraser { a: (100.0, 100.0), b: (100.0, 100.0), radius: 5.0 }, true));
+    a.set_page_template(&page, PageTemplate::Dotted);
+    a.flush().unwrap();
+    b.flush().unwrap();
+    // Each device wrote only its own file.
+    assert!(store::log_path(&dir, "aaaa").exists());
+    assert!(store::log_path(&dir, "bbbb").exists());
+
+    assert!(a.reload().unwrap());
+    assert!(b.reload().unwrap());
+    let c = Notebook::open(&dir, "cccc").unwrap();
+    assert_eq!(visible_strokes(&a), visible_strokes(&b));
+    assert_eq!(visible_strokes(&a), visible_strokes(&c));
+    assert!(!visible_strokes(&a).iter().any(|x| x.0 == s));
+    assert_eq!(visible_strokes(&a).len(), 3);
+    assert_eq!(a.info().pages[0].template, b.info().pages[0].template);
+    assert_eq!(a.info().pages[0].template, c.info().pages[0].template);
+    assert_eq!(a.info().title, "From B");
+    assert_eq!(c.info().title, "From B");
+
+    // New local ops after a merge are ordered after everything seen.
+    let t = draw(&mut a, &page, 500.0);
+    a.flush().unwrap();
+    assert!(b.reload().unwrap());
+    assert!(b.document().is_stroke_visible(&t));
+    assert!(!b.reload().unwrap());
+}
+
+#[test]
+fn torn_log_line_is_ignored_and_repaired() {
+    let dir = temp_dir("torn");
+    let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    draw(&mut nb, &page, 100.0);
+    nb.flush().unwrap();
+    // Simulate a crash in the middle of writing a line.
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().append(true).open(store::log_path(&dir, "dev")).unwrap();
+    f.write_all(b"{\"lamport\":99,\"dev").unwrap();
+    drop(f);
+    let mut again = Notebook::open(&dir, "dev").unwrap();
+    assert_eq!(visible_strokes(&again).len(), 1);
+    draw(&mut again, &page, 200.0);
+    again.flush().unwrap();
+    let third = Notebook::open(&dir, "dev").unwrap();
+    assert_eq!(visible_strokes(&third).len(), 2);
+}
+
+#[test]
+fn highlighters_render_under_pens() {
+    let dir = temp_dir("layers");
+    let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    draw(&mut nb, &page, 100.0);
+    let hl = StrokeStyle { tool: Tool::Highlighter, color: Color(0xffd60a66), width: 14.0 };
+    nb.begin_stroke(&page, hl);
+    nb.add_samples(&[
+        RawSample { x: 40.0, y: 100.0, pressure: 0.5, altitude: 1.0, azimuth: 0.0, timestamp: 0.0 },
+        RawSample { x: 200.0, y: 100.0, pressure: 0.5, altitude: 1.0, azimuth: 0.0, timestamp: 0.1 },
+    ]);
+    nb.end_stroke().unwrap();
+    let m = nb.page_mesh(&page);
+    let hl_color = Color(0xffd60a66).packed_le();
+    let hl_z = m.vertices.iter().filter(|v| v.color == hl_color).map(|v| v.z).fold(f32::INFINITY, f32::min);
+    let pen_z = m.vertices.iter().filter(|v| v.color != hl_color).map(|v| v.z).fold(f32::NEG_INFINITY, f32::max);
+    assert!(pen_z < hl_z, "pen ink must be in front of the highlighter");
+    // The file names the tool.
+    nb.flush().unwrap();
+    let text = std::fs::read_to_string(store::log_path(&dir, "dev")).unwrap_or_default();
+    assert!(text.contains("\"tool\":\"pen\""));
+}

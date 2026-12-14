@@ -1,0 +1,338 @@
+//! Triangle meshes for strokes, page templates and overlays.
+//!
+//! Platform shells only upload and draw these. Coordinates are page points.
+//! `z` is a depth value: strokes are drawn with a depth test (less) so a stroke
+//! never blends over itself where its triangles overlap (translucent highlighter),
+//! while every later stroke still draws over earlier ones.
+
+use crate::ink;
+use crate::model::{Color, InkPoint, PageTemplate, StrokeStyle};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vertex {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// RGBA8, r in the lowest byte (little-endian memory order r, g, b, a).
+    pub color: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mesh {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+}
+
+/// Draw order layers. Highlighters sit under pen ink.
+pub const LAYER_HIGHLIGHTER: u32 = 0;
+pub const LAYER_ACTIVE_HIGHLIGHTER: u32 = (1 << 20) - 1;
+pub const LAYER_PEN: u32 = 1 << 20;
+pub const LAYER_ACTIVE_PEN: u32 = (1 << 22) - 2;
+
+/// Depth for a draw ordinal: later ordinals are nearer (smaller depth).
+pub fn layer_depth(ordinal: u32) -> f32 {
+    1.0 - (ordinal as f32 + 1.0) / (1u32 << 22) as f32
+}
+
+impl Mesh {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
+    fn push(&mut self, x: f32, y: f32, color: u32) -> u32 {
+        self.vertices.push(Vertex { x, y, z: 0.0, color });
+        (self.vertices.len() - 1) as u32
+    }
+
+    fn tri(&mut self, a: u32, b: u32, c: u32) {
+        self.indices.extend_from_slice(&[a, b, c]);
+    }
+
+    /// Appends `other` with every vertex set to depth `z`.
+    pub fn append(&mut self, other: &Mesh, z: f32) {
+        let base = self.vertices.len() as u32;
+        self.vertices.extend(other.vertices.iter().map(|v| Vertex { z, ..*v }));
+        self.indices.extend(other.indices.iter().map(|i| i + base));
+    }
+
+    pub fn set_depth(&mut self, z: f32) {
+        for v in &mut self.vertices {
+            v.z = z;
+        }
+    }
+
+    pub fn rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: u32) {
+        let a = self.push(x0, y0, color);
+        let b = self.push(x1, y0, color);
+        let c = self.push(x1, y1, color);
+        let d = self.push(x0, y1, color);
+        self.tri(a, b, c);
+        self.tri(a, c, d);
+    }
+
+    pub fn disc(&mut self, cx: f32, cy: f32, r: f32, color: u32) {
+        let n = circle_segments(r);
+        let c = self.push(cx, cy, color);
+        let first = self.vertices.len() as u32;
+        for i in 0..n {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            self.push(cx + r * a.cos(), cy + r * a.sin(), color);
+        }
+        for i in 0..n as u32 {
+            self.tri(c, first + i, first + (i + 1) % n as u32);
+        }
+    }
+
+    pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, color: u32) {
+        let n = circle_segments(r).max(24);
+        let first = self.vertices.len() as u32;
+        let (ri, ro) = ((r - width * 0.5).max(0.0), r + width * 0.5);
+        for i in 0..n {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            let (s, c) = a.sin_cos();
+            self.push(cx + ri * c, cy + ri * s, color);
+            self.push(cx + ro * c, cy + ro * s, color);
+        }
+        let n = n as u32;
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (a, b, c, d) = (first + 2 * i, first + 2 * i + 1, first + 2 * j, first + 2 * j + 1);
+            self.tri(a, b, d);
+            self.tri(a, d, c);
+        }
+    }
+}
+
+fn circle_segments(r: f32) -> usize {
+    ((8.0 + r * 3.0).ceil() as usize).clamp(8, 48)
+}
+
+/// Minimum distance between tessellated points; denser input is decimated.
+const MIN_SPACING: f32 = 0.35;
+/// Joins sharper than this (cosine of the turn angle) get a round join.
+const SHARP_TURN_COS: f32 = 0.5;
+
+/// Tessellates a stroke as a variable-width ribbon with round caps and round
+/// joins at sharp turns. Vertices have depth 0 (set when assembling a page).
+pub fn tessellate_stroke(points: &[InkPoint], style: &StrokeStyle) -> Mesh {
+    let color = style.color.packed_le();
+    let pts: Vec<(f32, f32, f32)> = points.iter().map(|p| (p.x, p.y, ink::radius(style, p))).collect();
+    tessellate_ribbon(&pts, color)
+}
+
+/// Ribbon through (x, y, radius) points.
+pub fn tessellate_ribbon(input: &[(f32, f32, f32)], color: u32) -> Mesh {
+    let mut mesh = Mesh::new();
+    if input.is_empty() {
+        return mesh;
+    }
+    // Decimate: keep points at least MIN_SPACING apart, always keep the last one.
+    let mut q: Vec<(f32, f32, f32)> = Vec::with_capacity(input.len());
+    for (i, &p) in input.iter().enumerate() {
+        match q.last_mut() {
+            None => q.push(p),
+            Some(last) => {
+                let d = ((p.0 - last.0).powi(2) + (p.1 - last.1).powi(2)).sqrt();
+                if d >= MIN_SPACING {
+                    q.push(p);
+                } else if i == input.len() - 1 {
+                    if q.len() > 1 && d > 1e-4 {
+                        q.push(p);
+                    } else if q.len() > 1 {
+                        *q.last_mut().unwrap() = p;
+                    } else if d > 1e-4 {
+                        q.push(p);
+                    }
+                }
+            }
+        }
+    }
+    if q.len() == 1 {
+        let (x, y, r) = q[0];
+        mesh.disc(x, y, r.max(0.05), color);
+        return mesh;
+    }
+
+    let n = q.len();
+    let dir = |i: usize| -> (f32, f32) {
+        let (dx, dy) = (q[i + 1].0 - q[i].0, q[i + 1].1 - q[i].1);
+        let l = (dx * dx + dy * dy).sqrt().max(1e-6);
+        (dx / l, dy / l)
+    };
+    let normal = |d: (f32, f32)| (-d.1, d.0);
+
+    let mut prev: Option<(u32, u32)> = None;
+    let connect = |mesh: &mut Mesh, prev: &mut Option<(u32, u32)>, l: u32, r: u32| {
+        if let Some((pl, pr)) = *prev {
+            mesh.tri(pl, pr, r);
+            mesh.tri(pl, r, l);
+        }
+        *prev = Some((l, r));
+    };
+
+    for i in 0..n {
+        let (x, y, r) = q[i];
+        if i == 0 || i == n - 1 {
+            let d = if i == 0 { dir(0) } else { dir(n - 2) };
+            let nm = normal(d);
+            let l = mesh.push(x + nm.0 * r, y + nm.1 * r, color);
+            let rr = mesh.push(x - nm.0 * r, y - nm.1 * r, color);
+            connect(&mut mesh, &mut prev, l, rr);
+            mesh.disc(x, y, r, color);
+            continue;
+        }
+        let d0 = dir(i - 1);
+        let d1 = dir(i);
+        let n0 = normal(d0);
+        let n1 = normal(d1);
+        let cos = d0.0 * d1.0 + d0.1 * d1.1;
+        if cos > SHARP_TURN_COS {
+            let (mx, my) = (n0.0 + n1.0, n0.1 + n1.1);
+            let ml = (mx * mx + my * my).sqrt().max(1e-6);
+            let m = (mx / ml, my / ml);
+            let s = r / (m.0 * n0.0 + m.1 * n0.1).max(0.5);
+            let l = mesh.push(x + m.0 * s, y + m.1 * s, color);
+            let rr = mesh.push(x - m.0 * s, y - m.1 * s, color);
+            connect(&mut mesh, &mut prev, l, rr);
+        } else {
+            // Sharp turn: end the incoming ribbon, round join, start the outgoing one.
+            let l = mesh.push(x + n0.0 * r, y + n0.1 * r, color);
+            let rr = mesh.push(x - n0.0 * r, y - n0.1 * r, color);
+            connect(&mut mesh, &mut prev, l, rr);
+            mesh.disc(x, y, r, color);
+            let l = mesh.push(x + n1.0 * r, y + n1.1 * r, color);
+            let rr = mesh.push(x - n1.0 * r, y - n1.1 * r, color);
+            prev = Some((l, rr));
+        }
+    }
+    mesh
+}
+
+pub const TEMPLATE_LINE_COLOR: Color = Color(0xc5d0dcff);
+pub const TEMPLATE_GRID_COLOR: Color = Color(0xd6dee6ff);
+pub const TEMPLATE_DOT_COLOR: Color = Color(0xa9b4c0ff);
+pub const PAGE_COLOR: Color = Color(0xffffffff);
+pub const PAGE_EDGE_COLOR: Color = Color(0x00000022);
+
+/// Spacing of ruled lines, grid squares and dots, in points.
+pub const LINE_SPACING: f32 = 26.0;
+pub const GRID_SPACING: f32 = 20.0;
+pub const DOT_SPACING: f32 = 20.0;
+
+/// Page background: a thin edge, the white page and the template pattern, in
+/// drawing order (draw without depth test).
+pub fn template_mesh(template: PageTemplate, width: f32, height: f32) -> Mesh {
+    let mut m = Mesh::new();
+    let edge = PAGE_EDGE_COLOR.packed_le();
+    m.rect(-1.0, -1.0, width + 1.0, height + 1.0, edge);
+    m.rect(-0.5, -0.5, width + 0.5, height + 0.5, edge);
+    m.rect(0.0, 0.0, width, height, PAGE_COLOR.packed_le());
+    let lw = 0.6;
+    match template {
+        PageTemplate::Blank => {}
+        PageTemplate::Lined => {
+            let c = TEMPLATE_LINE_COLOR.packed_le();
+            let mut y = 3.0 * LINE_SPACING;
+            while y < height - LINE_SPACING {
+                m.rect(0.0, y - lw / 2.0, width, y + lw / 2.0, c);
+                y += LINE_SPACING;
+            }
+        }
+        PageTemplate::Grid => {
+            let c = TEMPLATE_GRID_COLOR.packed_le();
+            let ox = (width % GRID_SPACING) / 2.0;
+            let oy = (height % GRID_SPACING) / 2.0;
+            let mut x = ox;
+            while x <= width {
+                m.rect(x - lw / 2.0, 0.0, x + lw / 2.0, height, c);
+                x += GRID_SPACING;
+            }
+            let mut y = oy;
+            while y <= height {
+                m.rect(0.0, y - lw / 2.0, width, y + lw / 2.0, c);
+                y += GRID_SPACING;
+            }
+        }
+        PageTemplate::Dotted => {
+            let c = TEMPLATE_DOT_COLOR.packed_le();
+            let ox = (width % DOT_SPACING) / 2.0 + DOT_SPACING / 2.0;
+            let oy = (height % DOT_SPACING) / 2.0 + DOT_SPACING / 2.0;
+            let mut y = oy;
+            while y < height {
+                let mut x = ox;
+                while x < width {
+                    // Small octagon: cheap and round enough at any zoom we allow.
+                    let first = m.vertices.len() as u32;
+                    for k in 0..8 {
+                        let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                        m.push(x + 0.9 * a.cos(), y + 0.9 * a.sin(), c);
+                    }
+                    for k in 1..7 {
+                        m.tri(first, first + k, first + k + 1);
+                    }
+                    x += DOT_SPACING;
+                }
+                y += DOT_SPACING;
+            }
+        }
+    }
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Color, Tool};
+
+    fn valid(m: &Mesh) -> bool {
+        m.indices.len() % 3 == 0 && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())
+    }
+
+    #[test]
+    fn dot_and_line() {
+        let style = StrokeStyle { tool: Tool::Pen, color: Color(0x000000ff), width: 2.0 };
+        let dot = tessellate_stroke(&[InkPoint::new(5.0, 5.0, 0.2)], &style);
+        assert!(valid(&dot) && !dot.is_empty());
+        let pts: Vec<InkPoint> = (0..100).map(|i| InkPoint::new(i as f32 * 0.1, 0.0, 0.2)).collect();
+        let line = tessellate_stroke(&pts, &style);
+        assert!(valid(&line));
+        // Decimation: 10 pt at 0.35 spacing is about 29 ribbon points, not 100.
+        assert!(line.vertices.len() < 2 * 40 + 2 * 40);
+        // Ribbon stays within the stroke radius around the line.
+        let rmax = ink::max_radius(&style) + 1e-3;
+        assert!(line.vertices.iter().all(|v| v.y.abs() <= rmax));
+    }
+
+    #[test]
+    fn sharp_turn_gets_round_join() {
+        let style = StrokeStyle { tool: Tool::Highlighter, color: Color(0xffff0080), width: 10.0 };
+        let pts = [InkPoint::new(0.0, 0.0, 0.5), InkPoint::new(10.0, 0.0, 0.5), InkPoint::new(0.0, 1.0, 0.5)];
+        let m = tessellate_stroke(&pts, &style);
+        assert!(valid(&m));
+        // Two caps plus one join.
+        let discs = m.vertices.iter().filter(|v| v.x == 10.0 && v.y == 0.0).count();
+        assert_eq!(discs, 1);
+    }
+
+    #[test]
+    fn templates() {
+        for t in [PageTemplate::Blank, PageTemplate::Lined, PageTemplate::Grid, PageTemplate::Dotted] {
+            let m = template_mesh(t, 595.0, 842.0);
+            assert!(valid(&m));
+        }
+        assert!(template_mesh(PageTemplate::Dotted, 595.0, 842.0).indices.len() > template_mesh(PageTemplate::Lined, 595.0, 842.0).indices.len());
+    }
+
+    #[test]
+    fn depth_order() {
+        assert!(layer_depth(LAYER_PEN) < layer_depth(LAYER_ACTIVE_HIGHLIGHTER));
+        assert!(layer_depth(LAYER_ACTIVE_PEN) < layer_depth(LAYER_PEN + 100_000));
+        assert!(layer_depth(LAYER_ACTIVE_PEN) > 0.0);
+        assert!(layer_depth(1) < layer_depth(0));
+    }
+}

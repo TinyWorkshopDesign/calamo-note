@@ -1,0 +1,21 @@
+//! Notation core: stroke model, smoothing, tessellation, eraser hit-testing,
+//! undo/redo, document model and the notebook file format.
+//!
+//! Platform independent; the Apple app uses it through `notation-ffi`, and a
+//! future Linux shell can draw the same meshes with wgpu.
+
+pub mod document;
+pub mod erase;
+pub mod geometry;
+pub mod ink;
+pub mod mesh;
+pub mod model;
+pub mod notebook;
+pub mod ops;
+pub mod store;
+
+pub use erase::Eraser;
+pub use ink::RawSample;
+pub use mesh::{Mesh, Vertex};
+pub use model::{Color, InkPoint, PageTemplate, Stroke, StrokeStyle, Tool, PAGE_HEIGHT, PAGE_WIDTH};
+pub use notebook::{Notebook, NotebookInfo};

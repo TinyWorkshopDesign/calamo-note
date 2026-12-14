@@ -1,0 +1,229 @@
+//! Document state: the result of applying operations in their total order.
+//!
+//! Every mutable property is a last-writer-wins register stamped with the id of
+//! the operation that set it, so applying the same set of operations always gives
+//! the same state, whatever order the device logs were read in.
+
+use crate::model::{PageTemplate, Stroke};
+use crate::ops::{Change, Op, OpId};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug)]
+pub struct Register<T> {
+    pub value: T,
+    pub stamp: OpId,
+}
+
+impl<T> Register<T> {
+    fn new(value: T, stamp: OpId) -> Self {
+        Register { value, stamp }
+    }
+    fn set(&mut self, value: T, stamp: &OpId) -> bool {
+        if *stamp > self.stamp {
+            self.value = value;
+            self.stamp = stamp.clone();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Page {
+    pub id: String,
+    pub created: OpId,
+    pub template: Register<PageTemplate>,
+    pub visible: Register<bool>,
+    /// Stroke ids in creation order.
+    pub strokes: Vec<String>,
+    /// Bumped whenever something on the page changes (for render caches).
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct StrokeEntry {
+    pub stroke: Stroke,
+    pub created: OpId,
+    pub visible: Register<bool>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Document {
+    pub title: Register<String>,
+    /// All pages (including deleted ones) in creation order.
+    pub pages: Vec<Page>,
+    page_index: HashMap<String, usize>,
+    pub strokes: HashMap<String, StrokeEntry>,
+    revision_counter: u64,
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        Document {
+            title: Register::new(String::new(), OpId::zero()),
+            pages: Vec::new(),
+            page_index: HashMap::new(),
+            strokes: HashMap::new(),
+            revision_counter: 0,
+        }
+    }
+}
+
+impl Document {
+    /// Builds the state from operations already sorted by `Op::cmp_order`.
+    pub fn from_sorted_ops(ops: &[Op], revision_start: u64) -> Document {
+        let mut d = Document { revision_counter: revision_start, ..Default::default() };
+        for op in ops {
+            d.apply(op);
+        }
+        d
+    }
+
+    pub fn revision_counter(&self) -> u64 {
+        self.revision_counter
+    }
+
+    fn touch_page(&mut self, page: &str) {
+        if let Some(&i) = self.page_index.get(page) {
+            self.revision_counter += 1;
+            self.pages[i].revision = self.revision_counter;
+        }
+    }
+
+    pub fn page(&self, id: &str) -> Option<&Page> {
+        self.page_index.get(id).map(|&i| &self.pages[i])
+    }
+
+    pub fn visible_pages(&self) -> impl Iterator<Item = &Page> {
+        self.pages.iter().filter(|p| p.visible.value)
+    }
+
+    pub fn is_stroke_visible(&self, id: &str) -> bool {
+        self.strokes.get(id).map(|e| e.visible.value).unwrap_or(false)
+    }
+
+    /// Visible strokes of a page in creation order.
+    pub fn page_strokes<'a>(&'a self, page: &'a Page) -> impl Iterator<Item = &'a Stroke> + 'a {
+        page.strokes.iter().filter_map(move |id| {
+            let e = self.strokes.get(id)?;
+            e.visible.value.then_some(&e.stroke)
+        })
+    }
+
+    pub fn apply(&mut self, op: &Op) {
+        let id = op.id();
+        for change in &op.changes {
+            self.apply_change(change, &id);
+        }
+    }
+
+    fn apply_change(&mut self, change: &Change, id: &OpId) {
+        match change {
+            Change::SetTitle { title } => {
+                self.title.set(title.clone(), id);
+            }
+            Change::AddPage { page, template } => {
+                if self.page_index.contains_key(page) {
+                    return;
+                }
+                let p = Page {
+                    id: page.clone(),
+                    created: id.clone(),
+                    template: Register::new(*template, id.clone()),
+                    visible: Register::new(true, id.clone()),
+                    strokes: Vec::new(),
+                    revision: 0,
+                };
+                // Pages are ordered by the id of the operation that created them.
+                let pos = self.pages.partition_point(|q| q.created < p.created);
+                self.pages.insert(pos, p);
+                self.reindex_pages();
+                self.touch_page(page);
+            }
+            Change::SetPageTemplate { page, template } => {
+                if let Some(&i) = self.page_index.get(page) {
+                    if self.pages[i].template.set(*template, id) {
+                        self.touch_page(page);
+                    }
+                }
+            }
+            Change::SetPageVisible { page, visible } => {
+                if let Some(&i) = self.page_index.get(page) {
+                    if self.pages[i].visible.set(*visible, id) {
+                        self.touch_page(page);
+                    }
+                }
+            }
+            Change::AddStroke { stroke } => {
+                if self.strokes.contains_key(&stroke.id) {
+                    return;
+                }
+                let s = stroke.to_stroke();
+                let page = s.page.clone();
+                let sid = s.id.clone();
+                self.strokes.insert(
+                    sid.clone(),
+                    StrokeEntry { stroke: s, created: id.clone(), visible: Register::new(true, id.clone()) },
+                );
+                if let Some(&i) = self.page_index.get(&page) {
+                    let strokes = &self.pages[i].strokes;
+                    let pos = strokes.partition_point(|other| {
+                        self.strokes.get(other).map(|e| e.created < *id).unwrap_or(true)
+                    });
+                    self.pages[i].strokes.insert(pos, sid);
+                    self.touch_page(&page);
+                }
+            }
+            Change::SetStrokeVisible { stroke, visible } => {
+                let Some(e) = self.strokes.get_mut(stroke) else { return };
+                if e.visible.set(*visible, id) {
+                    let page = e.stroke.page.clone();
+                    self.touch_page(&page);
+                }
+            }
+        }
+    }
+
+    fn reindex_pages(&mut self) {
+        self.page_index = self.pages.iter().enumerate().map(|(i, p)| (p.id.clone(), i)).collect();
+    }
+
+    /// Changes that undo `changes` if applied now (computed before applying them).
+    pub fn inverse(&self, changes: &[Change]) -> Vec<Change> {
+        let mut out: Vec<Change> = changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::SetTitle { .. } => Some(Change::SetTitle { title: self.title.value.clone() }),
+                Change::AddPage { page, .. } => Some(Change::SetPageVisible { page: page.clone(), visible: false }),
+                Change::SetPageTemplate { page, .. } => self
+                    .page(page)
+                    .map(|p| Change::SetPageTemplate { page: page.clone(), template: p.template.value }),
+                Change::SetPageVisible { page, .. } => self
+                    .page(page)
+                    .map(|p| Change::SetPageVisible { page: page.clone(), visible: p.visible.value }),
+                Change::AddStroke { stroke } => {
+                    Some(Change::SetStrokeVisible { stroke: stroke.id.clone(), visible: false })
+                }
+                Change::SetStrokeVisible { stroke, .. } => Some(Change::SetStrokeVisible {
+                    stroke: stroke.clone(),
+                    visible: self.is_stroke_visible(stroke),
+                }),
+            })
+            .collect();
+        out.reverse();
+        out
+    }
+}
+
+/// The form of `changes` used to redo them: creations become "make visible again".
+pub fn redo_form(changes: &[Change]) -> Vec<Change> {
+    changes
+        .iter()
+        .map(|c| match c {
+            Change::AddPage { page, .. } => Change::SetPageVisible { page: page.clone(), visible: true },
+            Change::AddStroke { stroke } => Change::SetStrokeVisible { stroke: stroke.id.clone(), visible: true },
+            other => other.clone(),
+        })
+        .collect()
+}
