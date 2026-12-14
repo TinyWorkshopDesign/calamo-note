@@ -100,8 +100,33 @@ struct InkStyle: Equatable {
     var tool: InkTool
     var color: UInt32
     var width: Float
+    var dash: LineDash = .solid
+    /// Highlighter: width follows pressure.
+    var pressure = false
 
-    var ffi: NtStyle { NtStyle(tool: tool.rawValue, color: color, width: width) }
+    var ffi: NtStyle {
+        NtStyle(tool: tool.rawValue, color: color, width: width, dash: dash.rawValue, flags: pressure ? 1 : 0)
+    }
+}
+
+/// Line pattern (NtStyle.dash).
+enum LineDash: UInt32, CaseIterable, Identifiable {
+    case solid = 0, dashed = 1, dotted = 2
+    var id: UInt32 { rawValue }
+    var title: String {
+        switch self {
+        case .solid: return "Solid"
+        case .dashed: return "Dashed"
+        case .dotted: return "Dotted"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .solid: return "line.diagonal"
+        case .dashed: return "line.3.horizontal.decrease"
+        case .dotted: return "ellipsis"
+        }
+    }
 }
 
 typealias InkSample = NtSample

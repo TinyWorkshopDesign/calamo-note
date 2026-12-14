@@ -131,7 +131,7 @@ mod tests {
         Stroke {
             id: "s".into(),
             page: "p".into(),
-            style: StrokeStyle { tool: Tool::Pen, color: Color(0xff), width: 1.0 },
+            style: StrokeStyle::new(Tool::Pen, Color(0xff), 1.0),
             points: (0..=n).map(|i| InkPoint::new(x0 + (x1 - x0) * i as f32 / n as f32, 0.0, 0.1)).collect(),
         }
     }

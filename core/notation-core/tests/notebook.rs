@@ -9,7 +9,7 @@ fn temp_dir(name: &str) -> PathBuf {
     dir.join("Test.notation")
 }
 
-const PEN: StrokeStyle = StrokeStyle { tool: Tool::Pen, color: Color(0x1c1c1eff), width: 2.0 };
+const PEN: StrokeStyle = StrokeStyle::new(Tool::Pen, Color(0x1c1c1eff), 2.0);
 
 fn draw(nb: &mut Notebook, page: &str, y: f32) -> String {
     assert!(nb.begin_stroke(page, PEN));
@@ -163,7 +163,7 @@ fn highlighters_render_under_pens() {
     let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Blank).unwrap();
     let page = nb.page_ids()[0].clone();
     draw(&mut nb, &page, 100.0);
-    let hl = StrokeStyle { tool: Tool::Highlighter, color: Color(0xffd60a66), width: 14.0 };
+    let hl = StrokeStyle::new(Tool::Highlighter, Color(0xffd60a66), 14.0);
     nb.begin_stroke(&page, hl);
     nb.add_samples(&[
         RawSample { x: 40.0, y: 100.0, pressure: 0.5, altitude: 1.0, azimuth: 0.0, timestamp: 0.0 },

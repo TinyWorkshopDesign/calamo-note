@@ -126,6 +126,8 @@ operation. Undo and redo are ordinary operations that set registers back
 | `tool` | `pen` (felt-tip), `ballpoint`, `fountain`, `brush`, `pencil` or `highlighter`; readers that do not know a tool skip the operation |
 | `color` | `#rrggbbaa` (highlighters use alpha < ff) |
 | `width` | nominal width in points; for the pen the width at normal writing pressure |
+| `dash` | optional: `dashed` or `dotted` (omitted when solid) |
+| `pressure` | optional, highlighter only: `true` if the width follows pressure (omitted when false) |
 | `points` | flat integer list, 6 integers per point (below) |
 
 Coordinates are page points (1/72 inch), origin at the top-left corner of the

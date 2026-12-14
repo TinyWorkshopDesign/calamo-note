@@ -143,7 +143,7 @@ mod tests {
         let stroke = Stroke {
             id: "d-1-0".into(),
             page: "d-0-0".into(),
-            style: StrokeStyle { tool: Tool::Pen, color: Color(0x1c1c1eff), width: 2.0 },
+            style: StrokeStyle::new(Tool::Pen, Color(0x1c1c1eff), 2.0),
             points: vec![InkPoint::new(1.0, 2.0, 0.5).quantized(), InkPoint::new(3.0, 4.0, 0.25).quantized()],
         };
         let op = Op {

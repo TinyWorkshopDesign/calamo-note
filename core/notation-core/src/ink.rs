@@ -43,6 +43,7 @@ fn base_width(style: &StrokeStyle, p: &InkPoint) -> f32 {
     let w = style.width;
     match style.tool {
         Tool::Pen => pen_width(w, p.pressure, p.altitude),
+        Tool::Highlighter if style.pressure => w * (0.35 + 0.9 * gain(p.pressure, 0.15)),
         Tool::Highlighter => w,
         Tool::Ballpoint => w * (0.75 + 0.35 * gain(p.pressure, 0.12)) * (1.0 + 0.15 * tilt(p.altitude)),
         Tool::Fountain => w * (0.7 + 0.5 * gain(p.pressure, 0.12)),
@@ -80,7 +81,7 @@ pub fn max_radius(style: &StrokeStyle) -> f32 {
     let w = style.width;
     0.5 * match style.tool {
         Tool::Pen => w * (MIN_WIDTH_FACTOR + PRESSURE_WIDTH_RANGE) * (1.0 + TILT_WIDTH_GAIN),
-        Tool::Highlighter => w,
+        Tool::Highlighter => w * if style.pressure { 1.25 } else { 1.0 },
         Tool::Ballpoint => w * 1.1 * 1.15,
         Tool::Fountain => w * 1.2 * 1.25,
         Tool::Brush => w * 2.12 * 2.0,
@@ -305,11 +306,11 @@ mod tests {
         assert!((normal / 2.0 - 0.9).abs() < 0.2, "normal factor {}", normal / 2.0);
         // Tilt widens.
         assert!(pen_width(2.0, 0.12, 0.5) > normal);
-        assert!(pen_width(2.0, 1.0, 0.0) <= 2.0 * max_radius(&StrokeStyle { tool: Tool::Pen, color: crate::model::Color(0), width: 2.0 }) + 1e-4);
+        assert!(pen_width(2.0, 1.0, 0.0) <= 2.0 * max_radius(&StrokeStyle::new(Tool::Pen, crate::model::Color(0), 2.0)) + 1e-4);
     }
 
     fn style(tool: Tool) -> StrokeStyle {
-        StrokeStyle { tool, color: crate::model::Color(0x000000ff), width: 2.0 }
+        StrokeStyle::new(tool, crate::model::Color(0x000000ff), 2.0)
     }
 
     #[test]
