@@ -1,7 +1,68 @@
 import Combine
 import SwiftUI
 
-/// Tool palette state: current tool and the preset color and width of each tool.
+/// One tool in the toolbox. Tools of the same kind can appear several times,
+/// each with its own type, color, size and line style.
+struct ToolSlot: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var kind: ToolKind
+    var penType: InkTool = .pen
+    var color: UInt32
+    /// Screen points (eraser: radius).
+    var width: Double
+    var dash: LineDash = .solid
+    /// Highlighter: width follows pressure.
+    var pressure = false
+    /// Eraser: partial (true) or whole strokes.
+    var eraserPartial = true
+
+    var symbol: String {
+        switch kind {
+        case .pen: return penType.symbol
+        case .pencil: return "pencil"
+        case .highlighter: return "highlighter"
+        case .eraser: return "eraser"
+        case .lasso: return "lasso"
+        }
+    }
+
+    var title: String {
+        switch kind {
+        case .pen: return penType.title
+        case .pencil: return "Pencil"
+        case .highlighter: return "Highlighter"
+        case .eraser: return eraserPartial ? "Eraser (Partial)" : "Eraser (Whole Strokes)"
+        case .lasso: return "Lasso"
+        }
+    }
+
+    var hasColor: Bool { kind == .pen || kind == .pencil || kind == .highlighter }
+
+    var inkStyle: InkStyle {
+        switch kind {
+        case .pencil: return InkStyle(tool: .pencil, color: color, width: Float(width))
+        case .highlighter: return InkStyle(tool: .highlighter, color: color, width: Float(width), dash: dash, pressure: pressure)
+        default: return InkStyle(tool: penType, color: color, width: Float(width), dash: dash)
+        }
+    }
+
+    static func make(_ kind: ToolKind) -> ToolSlot {
+        switch kind {
+        case .pen: return ToolSlot(kind: .pen, color: ToolState.defaultPenColors[0], width: 2)
+        case .pencil: return ToolSlot(kind: .pencil, color: ToolState.defaultPencilColors[0], width: 2.4)
+        case .highlighter: return ToolSlot(kind: .highlighter, color: ToolState.defaultHighlighterColors[0], width: 14)
+        case .eraser: return ToolSlot(kind: .eraser, color: 0, width: 12)
+        case .lasso: return ToolSlot(kind: .lasso, color: 0, width: 0)
+        }
+    }
+}
+
+extension ToolKind: Codable {}
+extension InkTool: Codable {}
+extension LineDash: Codable {}
+
+/// The toolbox (ordered tool slots, saved in UserDefaults), the selected slot,
+/// and the color swatches of each kind.
 @MainActor
 final class ToolState: ObservableObject {
     // Default swatches; the user can edit each one (saved in UserDefaults).
@@ -16,43 +77,81 @@ final class ToolState: ObservableObject {
     static let widthRanges: [ToolKind: ClosedRange<Double>] = [
         .pen: 0.5...10, .pencil: 0.8...12, .highlighter: 4...40, .eraser: 3...48,
     ]
-    static let defaultWidths: [ToolKind: Double] = [.pen: 2, .pencil: 2.4, .highlighter: 14, .eraser: 12]
-    /// Eraser radius in screen points.
+    static let defaultToolbox: [ToolKind] = [.pen, .pencil, .highlighter, .eraser, .lasso]
+    private static let toolboxKey = "toolbox"
 
+    @Published private(set) var slots: [ToolSlot] {
+        didSet { saveToolbox() }
+    }
+    @Published private(set) var selectedID: UUID
+    /// Kind of the selected tool (kept in sync for observers).
     @Published private(set) var kind: ToolKind = .pen
-    @Published private(set) var lastInkKind: ToolKind = .pen
-    @Published private(set) var previousKind: ToolKind = .pen
     @Published private(set) var penColors = ToolState.loadColors("colors.pen", ToolState.defaultPenColors)
     @Published private(set) var pencilColors = ToolState.loadColors("colors.pencil", ToolState.defaultPencilColors)
     @Published private(set) var highlighterColors = ToolState.loadColors("colors.highlighter", ToolState.defaultHighlighterColors)
-    @Published var penColor = 0
-    @Published var penType: InkTool = .pen
-    @Published var penDash: LineDash = .solid
-    @Published var highlighterDash: LineDash = .solid
-    @Published var highlighterPressure = false
-    @Published var pencilColor = 0
-    @Published var highlighterColor = 0
-    /// Current size per tool, saved in UserDefaults.
-    @Published private(set) var widths: [ToolKind: Double] = ToolState.loadWidths()
-    @Published var eraserPartial = true
     /// The size slider is being dragged: show the size preview.
     @Published var adjustingSize = false
 
-    func select(_ k: ToolKind) {
-        guard k != kind else { return }
-        if k != .eraser { lastInkKind = k }
-        previousKind = kind
-        kind = k
+    private var previousID: UUID?
+    private var lastInkID: UUID?
+    /// Tool to return to when a held squeeze ends; nil when not holding.
+    private var heldFrom: UUID?
+
+    init() {
+        let loaded = ToolState.loadToolbox()
+        slots = loaded
+        let first = loaded.first(where: { $0.kind == .pen }) ?? loaded[0]
+        selectedID = first.id
+        kind = first.kind
+        lastInkID = first.id
     }
 
-    /// Tool to return to when a held squeeze ends; nil when not holding.
-    private var heldFrom: ToolKind?
+    // MARK: Toolbox persistence
+
+    private static func loadToolbox() -> [ToolSlot] {
+        if let data = UserDefaults.standard.data(forKey: toolboxKey),
+           let saved = try? JSONDecoder().decode([ToolSlot].self, from: data), !saved.isEmpty {
+            return saved
+        }
+        return defaultToolbox.map(ToolSlot.make)
+    }
+
+    private func saveToolbox() {
+        if let data = try? JSONEncoder().encode(slots) {
+            UserDefaults.standard.set(data, forKey: Self.toolboxKey)
+        }
+    }
+
+    // MARK: Selection
+
+    var current: ToolSlot {
+        get { slots.first { $0.id == selectedID } ?? slots[0] }
+        set {
+            guard let i = slots.firstIndex(where: { $0.id == newValue.id }) else { return }
+            slots[i] = newValue
+        }
+    }
+
+    func select(id: UUID) {
+        guard id != selectedID, let slot = slots.first(where: { $0.id == id }) else { return }
+        previousID = selectedID
+        if slot.kind != .eraser && slot.kind != .lasso { lastInkID = id }
+        selectedID = id
+        kind = slot.kind
+    }
+
+    /// Selects the current tool if it is of this kind, else the first of the kind.
+    func select(_ k: ToolKind) {
+        if kind == k { return }
+        if let slot = slots.first(where: { $0.kind == k }) { select(id: slot.id) }
+    }
 
     /// Squeeze held: eraser until `endHeldEraser`, without touching the
     /// previous-tool history.
     func beginHeldEraser() {
-        guard heldFrom == nil, kind != .eraser else { return }
-        heldFrom = kind
+        guard heldFrom == nil, kind != .eraser, let eraser = slots.first(where: { $0.kind == .eraser }) else { return }
+        heldFrom = selectedID
+        selectedID = eraser.id
         kind = .eraser
     }
 
@@ -63,17 +162,150 @@ final class ToolState: ObservableObject {
     func keepHeldEraser() {
         guard let from = heldFrom else { return }
         heldFrom = nil
-        previousKind = from
-        if from != .eraser { lastInkKind = from }
+        previousID = from
     }
+
+    func endHeldEraser() {
+        guard let from = heldFrom else { return }
+        heldFrom = nil
+        if let slot = slots.first(where: { $0.id == from }) {
+            selectedID = from
+            kind = slot.kind
+        }
+    }
+
+    /// Back to the last ink tool (after erasing).
+    func returnToInk() {
+        if let id = lastInkID, slots.contains(where: { $0.id == id }) { select(id: id) } else { select(.pen) }
+    }
+
+    /// Back to the tool used before the current one.
+    func switchToPrevious() {
+        if let id = previousID, slots.contains(where: { $0.id == id }) { select(id: id) }
+    }
+
+    /// Pencil double tap: eraser on, or back to the previous ink tool.
+    func toggleEraser() {
+        if kind == .eraser { returnToInk() } else { select(.eraser) }
+    }
+
+    // MARK: Editing the toolbox
+
+    func duplicate(_ id: UUID) {
+        guard let i = slots.firstIndex(where: { $0.id == id }) else { return }
+        var copy = slots[i]
+        copy.id = UUID()
+        slots.insert(copy, at: i + 1)
+        select(id: copy.id)
+    }
+
+    /// Removes a tool (the toolbox keeps at least one).
+    func remove(_ id: UUID) {
+        guard slots.count > 1, let i = slots.firstIndex(where: { $0.id == id }) else { return }
+        slots.remove(at: i)
+        if selectedID == id {
+            let next = slots[min(i, slots.count - 1)]
+            selectedID = next.id
+            kind = next.kind
+        }
+    }
+
+    func move(_ id: UUID, by offset: Int) {
+        guard let i = slots.firstIndex(where: { $0.id == id }) else { return }
+        let j = min(max(i + offset, 0), slots.count - 1)
+        guard i != j else { return }
+        let slot = slots.remove(at: i)
+        slots.insert(slot, at: j)
+    }
+
+    func move(fromOffsets: IndexSet, toOffset: Int) {
+        slots.move(fromOffsets: fromOffsets, toOffset: toOffset)
+    }
+
+    func remove(atOffsets: IndexSet) {
+        for id in atOffsets.map({ slots[$0].id }) { remove(id) }
+    }
+
+    func add(_ kind: ToolKind) {
+        let slot = ToolSlot.make(kind)
+        slots.append(slot)
+        select(id: slot.id)
+    }
+
+    func resetToolbox() {
+        slots = Self.defaultToolbox.map(ToolSlot.make)
+        selectedID = slots[0].id
+        kind = slots[0].kind
+        lastInkID = selectedID
+        previousID = nil
+    }
+
+    // MARK: Properties of the selected tool
+
+    var penType: InkTool {
+        get { current.penType }
+        set { current.penType = newValue }
+    }
+    var penDash: LineDash {
+        get { current.dash }
+        set { current.dash = newValue }
+    }
+    var highlighterDash: LineDash {
+        get { current.dash }
+        set { current.dash = newValue }
+    }
+    var highlighterPressure: Bool {
+        get { current.pressure }
+        set { current.pressure = newValue }
+    }
+    var eraserPartial: Bool {
+        get { current.eraserPartial }
+        set { current.eraserPartial = newValue }
+    }
+
+    private func first(_ k: ToolKind) -> ToolSlot {
+        if current.kind == k { return current }
+        return slots.first { $0.kind == k } ?? ToolSlot.make(k)
+    }
+
+    var selection: ToolSelection {
+        ToolSelection(
+            kind: kind,
+            penStyle: first(.pen).inkStyle,
+            pencilStyle: first(.pencil).inkStyle,
+            highlighterStyle: first(.highlighter).inkStyle,
+            eraserPartial: first(.eraser).eraserPartial,
+            eraserRadius: CGFloat(first(.eraser).width))
+    }
+
+    // MARK: Colors
 
     private static func loadColors(_ key: String, _ defaults: [UInt32]) -> [UInt32] {
         guard let saved = UserDefaults.standard.array(forKey: key) as? [Int], saved.count == defaults.count else { return defaults }
         return saved.map { UInt32(truncatingIfNeeded: $0) }
     }
 
-    /// Replaces swatch `index` of the current tool with `rgb` (0xRRGGBB00 used,
-    /// alpha set per tool) and selects it.
+    /// Swatches offered for the current tool (none for the eraser and lasso).
+    var colors: [UInt32] {
+        switch kind {
+        case .pen: return penColors
+        case .pencil: return pencilColors
+        case .highlighter: return highlighterColors
+        case .eraser, .lasso: return []
+        }
+    }
+
+    /// Swatch matching the current tool's color, or -1.
+    var colorIndex: Int {
+        get { colors.firstIndex(of: current.color) ?? -1 }
+        set {
+            guard colors.indices.contains(newValue) else { return }
+            current.color = colors[newValue]
+        }
+    }
+
+    /// Replaces swatch `index` of the current kind with `rgba` (alpha set per
+    /// kind) and gives that color to the current tool.
     func setColor(_ rgba: UInt32, at index: Int) {
         func update(_ colors: inout [UInt32], key: String, alpha: UInt32) {
             guard colors.indices.contains(index) else { return }
@@ -89,77 +321,11 @@ final class ToolState: ObservableObject {
         colorIndex = index
     }
 
-    /// Back to the last ink tool (after erasing).
-    func returnToInk() {
-        select(lastInkKind)
-    }
+    // MARK: Size
 
-    func endHeldEraser() {
-        guard let from = heldFrom else { return }
-        heldFrom = nil
-        kind = from
-    }
-
-    /// Back to the tool used before the current one.
-    func switchToPrevious() {
-        select(previousKind)
-    }
-
-    /// Pencil double tap: eraser on, or back to the previous ink tool.
-    func toggleEraser() {
-        select(kind == .eraser ? lastInkKind : .eraser)
-    }
-
-    var selection: ToolSelection {
-        ToolSelection(
-            kind: kind,
-            penStyle: InkStyle(tool: penType, color: penColors[penColor], width: Float(width(.pen)), dash: penDash),
-            pencilStyle: InkStyle(tool: .pencil, color: pencilColors[pencilColor], width: Float(width(.pencil))),
-            highlighterStyle: InkStyle(tool: .highlighter, color: highlighterColors[highlighterColor],
-                                       width: Float(width(.highlighter)),
-                                       dash: highlighterDash, pressure: highlighterPressure),
-            eraserPartial: eraserPartial,
-            eraserRadius: CGFloat(width(.eraser)))
-    }
-
-    /// Colors offered for the current tool (none for the eraser).
-    var colors: [UInt32] {
-        switch kind {
-        case .pen: return penColors
-        case .pencil: return pencilColors
-        case .highlighter: return highlighterColors
-        case .eraser, .lasso: return []
-        }
-    }
-
-    var colorIndex: Int {
-        get {
-            switch kind {
-            case .highlighter: return highlighterColor
-            case .pencil: return pencilColor
-            default: return penColor
-            }
-        }
-        set {
-            switch kind {
-            case .highlighter: highlighterColor = newValue
-            case .pencil: pencilColor = newValue
-            default: penColor = newValue
-            }
-        }
-    }
-
+    /// Size of the current tool if it is of this kind, else of the first one.
     func width(_ tool: ToolKind) -> Double {
-        widths[tool] ?? Self.defaultWidths[tool] ?? 2
-    }
-
-    private static func loadWidths() -> [ToolKind: Double] {
-        var out = defaultWidths
-        for tool in out.keys {
-            let v = UserDefaults.standard.double(forKey: "width." + tool.rawValue)
-            if v > 0, let r = widthRanges[tool] { out[tool] = min(max(v, r.lowerBound), r.upperBound) }
-        }
-        return out
+        first(tool).width
     }
 
     /// Slider position 0...1 for the current tool's size (logarithmic, so the
@@ -167,14 +333,12 @@ final class ToolState: ObservableObject {
     var widthSlider: Double {
         get {
             guard let r = Self.widthRanges[kind] else { return 0 }
-            return log(width(kind) / r.lowerBound) / log(r.upperBound / r.lowerBound)
+            return log(max(current.width, r.lowerBound) / r.lowerBound) / log(r.upperBound / r.lowerBound)
         }
         set {
             guard let r = Self.widthRanges[kind] else { return }
             let v = r.lowerBound * pow(r.upperBound / r.lowerBound, min(max(newValue, 0), 1))
-            let rounded = (v * 10).rounded() / 10
-            widths[kind] = rounded
-            UserDefaults.standard.set(rounded, forKey: "width." + kind.rawValue)
+            current.width = (v * 10).rounded() / 10
         }
     }
 }
