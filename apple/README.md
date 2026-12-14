@@ -95,6 +95,10 @@ To enable it:
 - Hold the Pencil still at the end of a stroke to snap it to a line, circle,
   ellipse, triangle, rectangle or polygon (Apple Pencil menu > Shape Recognition).
 - Two-finger tap: undo. Three-finger tap: redo.
+- Five color swatches per tool; long-press a swatch > Edit Color opens the
+  system color picker (wheel, hex, eyedropper, saved colors). Saved per tool.
+- Hover (Pencil models that support it): a dot with the tool's size and color,
+  or the eraser outline, follows the Pencil before it touches (can be turned off).
 
 Size presets are sizes on screen: a stroke started at 3x zoom is a third as
 wide on the page, for precise corrections (the eraser works the same way).
