@@ -79,9 +79,11 @@ To enable it:
 - Pencil draws or erases; fingers scroll and pinch-zoom (pan and pinch only accept
   direct touches; both are disabled while the Pencil is down).
 - Pencil double tap and squeeze (Apple Pencil Pro) run an action chosen in the
-  tool bar's Apple Pencil menu: system setting (default), switch to eraser,
-  switch to previous tool, show tool palette (floating, above the Pencil tip),
-  undo, or off. "System setting" follows Settings > Apple Pencil.
+  tool bar's Apple Pencil menu: system setting (default), eraser on/off,
+  eraser while squeezing (squeeze only: eraser while held, previous tool on
+  release), switch to previous tool, show tool palette (floating, above the
+  Pencil tip), undo, or off. "System setting" follows Settings > Apple Pencil.
+  One-shot squeeze actions run when the squeeze is released.
 - Width: `width × (0.3 + 0.95·(1 − e^(−p/0.12))) × (1 + 0.6·tilt)` with `p` the
   normalized force, so the measured writing range 0.01-0.23 maps to about 0.38-1.1×
   the nominal width.
