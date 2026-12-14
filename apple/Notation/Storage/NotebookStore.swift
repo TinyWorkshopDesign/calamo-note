@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import UIKit
 
 /// Random id of this installation; names this device's log in every notebook.
 enum DeviceIdentity {
@@ -28,6 +29,8 @@ enum StorageLocation: Equatable {
 struct NotebookSummary: Identifiable, Equatable {
     var url: URL
     var info: NotebookInfo
+    /// First page as drawn, or nil until rendered.
+    var thumbnail: UIImage?
     var id: URL { url }
     var title: String { info.title.isEmpty ? "Untitled" : info.title }
 }
@@ -46,6 +49,8 @@ final class NotebookStore: ObservableObject {
     private var metadataQuery: NSMetadataQuery?
     private var rootPresenter: FolderPresenter?
     private var refreshScheduled = false
+    /// Rendered first pages, keyed by package URL; reused while `Thumbnails.key` is unchanged.
+    private var thumbnails: [URL: (key: String, image: UIImage)] = [:]
 
     func start() {
         guard location == nil else { return }
@@ -115,21 +120,32 @@ final class NotebookStore: ObservableObject {
     func refresh() {
         guard let root = rootURL else { return }
         let ext = Core.packageExtension
+        let cached = thumbnails
         Task.detached(priority: .userInitiated) {
             var found: [NotebookSummary] = []
+            var rendered: [URL: (key: String, image: UIImage)] = [:]
             var error: NSError?
             NSFileCoordinator().coordinate(readingItemAt: root, options: [], error: &error) { url in
                 let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
                 for item in items where item.pathExtension == ext {
                     let packageURL = root.appendingPathComponent(item.lastPathComponent, isDirectory: true)
-                    if let info = Core.summary(at: item) {
-                        found.append(NotebookSummary(url: packageURL, info: info))
-                    }
+                    // Read-only: this notebook instance never flushes.
+                    guard let nb = try? CoreNotebook.open(at: item, device: Thumbnails.readerDevice) else { continue }
+                    let info = nb.info
+                    let key = Thumbnails.key(info)
+                    var image = cached[packageURL].flatMap { $0.key == key ? $0.image : nil }
+                    if image == nil { image = Thumbnails.shared.render(nb, info: info) }
+                    if let image { rendered[packageURL] = (key, image) }
+                    found.append(NotebookSummary(url: packageURL, info: info, thumbnail: image))
                 }
             }
             found.sort { $0.info.modified > $1.info.modified }
             let result = found
-            await MainActor.run { self.notebooks = result }
+            let images = rendered
+            await MainActor.run {
+                self.thumbnails = images
+                self.notebooks = result
+            }
         }
     }
 

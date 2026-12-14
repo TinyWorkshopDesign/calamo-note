@@ -156,7 +156,11 @@ final class Renderer {
 
     /// Starts a frame into `drawable`, cleared to `clear`.
     func beginFrame(drawable: CAMetalDrawable, clear: MTLClearColor) -> Frame? {
-        let target = drawable.texture
+        beginFrame(target: drawable.texture, drawable: drawable, clear: clear)
+    }
+
+    /// Starts a frame into any render target (offscreen when `drawable` is nil).
+    func beginFrame(target: MTLTexture, drawable: CAMetalDrawable?, clear: MTLClearColor) -> Frame? {
         ensureTargets(width: target.width, height: target.height)
         guard let cb = queue.makeCommandBuffer() else { return nil }
         let rp = MTLRenderPassDescriptor()
@@ -184,10 +188,10 @@ final class Renderer {
         let renderer: Renderer
         let commandBuffer: MTLCommandBuffer
         let encoder: MTLRenderCommandEncoder
-        let drawable: CAMetalDrawable
+        let drawable: CAMetalDrawable?
         let viewport: SIMD2<Float>
 
-        init(renderer: Renderer, commandBuffer: MTLCommandBuffer, encoder: MTLRenderCommandEncoder, drawable: CAMetalDrawable, viewport: SIMD2<Float>) {
+        init(renderer: Renderer, commandBuffer: MTLCommandBuffer, encoder: MTLRenderCommandEncoder, drawable: CAMetalDrawable?, viewport: SIMD2<Float>) {
             self.renderer = renderer
             self.commandBuffer = commandBuffer
             self.encoder = encoder
@@ -220,8 +224,13 @@ final class Renderer {
 
         func commit() {
             encoder.endEncoding()
-            commandBuffer.present(drawable)
+            if let drawable { commandBuffer.present(drawable) }
             commandBuffer.commit()
+        }
+
+        func commitAndWait() {
+            commit()
+            commandBuffer.waitUntilCompleted()
         }
     }
 }
