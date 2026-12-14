@@ -1,0 +1,286 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #fff;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    touch-action: none;
+  }
+  canvas { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; touch-action: none; }
+  #hud {
+    position: fixed; top: 8px; right: 8px; padding: 4px 6px;
+    font: 12px ui-monospace, Menlo, monospace; white-space: pre; color: #555;
+    background: rgba(255, 255, 255, 0.85); pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="ink"></canvas>
+<canvas id="overlay"></canvas>
+<div id="hud">web · canvas 2D</div>
+<script>
+"use strict";
+
+// ---- Stroke model: mirrors StrokeModel.swift, keep identical ----
+const InkParams = { baseWidth: 2.4, positionSmoothing: 0.55, widthSmoothing: 0.35 };
+
+function inkWidth(pressure, altitude) {
+  const p = Math.min(Math.max(pressure, 0), 1);
+  const pressureFactor = 0.25 + 1.5 * Math.sqrt(p);
+  const a = Math.min(Math.max(altitude, 0), Math.PI / 2);
+  const tiltFactor = 1 + 1.2 * (1 - a / (Math.PI / 2));
+  return InkParams.baseWidth * pressureFactor * tiltFactor;
+}
+
+class StrokeBuilder {
+  constructor() { this.sx = 0; this.sy = 0; this.sw = 0; this.lastRaw = null; this.isActive = false; }
+  begin(s) {
+    this.isActive = true;
+    this.sx = s.x; this.sy = s.y; this.sw = inkWidth(s.pressure, s.altitude);
+    this.lastRaw = s;
+    return [{ x0: this.sx, y0: this.sy, r0: this.sw / 2, x1: this.sx, y1: this.sy, r1: this.sw / 2 }];
+  }
+  add(s) {
+    if (!this.isActive) return [];
+    const k = InkParams.positionSmoothing, kw = InkParams.widthSmoothing;
+    const nx = this.sx + k * (s.x - this.sx);
+    const ny = this.sy + k * (s.y - this.sy);
+    const nw = this.sw + kw * (inkWidth(s.pressure, s.altitude) - this.sw);
+    const seg = { x0: this.sx, y0: this.sy, r0: this.sw / 2, x1: nx, y1: ny, r1: nw / 2 };
+    this.sx = nx; this.sy = ny; this.sw = nw;
+    this.lastRaw = s;
+    return [seg];
+  }
+  end() {
+    if (!this.isActive || !this.lastRaw) return [];
+    this.isActive = false;
+    const raw = this.lastRaw; this.lastRaw = null;
+    return [{ x0: this.sx, y0: this.sy, r0: this.sw / 2, x1: raw.x, y1: raw.y, r1: this.sw / 2 }];
+  }
+  tail(predicted) {
+    if (!this.isActive || !this.lastRaw) return [];
+    const out = [];
+    let px = this.sx, py = this.sy;
+    for (const p of [this.lastRaw, ...predicted]) {
+      out.push({ x0: px, y0: py, r0: this.sw / 2, x1: p.x, y1: p.y, r1: this.sw / 2 });
+      px = p.x; py = p.y;
+    }
+    return out;
+  }
+}
+
+// ---- Page ----
+const cfg = window.INK_CONFIG || {};
+const inkCanvas = document.getElementById("ink");
+const overlayCanvas = document.getElementById("overlay");
+const hud = document.getElementById("hud");
+
+const inkCtx = inkCanvas.getContext("2d", { desynchronized: true, alpha: false });
+const overlayCtx = overlayCanvas.getContext("2d", { desynchronized: true });
+const attrs = inkCtx.getContextAttributes ? inkCtx.getContextAttributes() : {};
+const features = {
+  desynchronized: !!attrs.desynchronized,
+  coalesced: typeof PointerEvent !== "undefined" && "getCoalescedEvents" in PointerEvent.prototype,
+  predicted: typeof PointerEvent !== "undefined" && "getPredictedEvents" in PointerEvent.prototype,
+  altitudeAngle: typeof PointerEvent !== "undefined" && "altitudeAngle" in PointerEvent.prototype,
+  pointerrawupdate: "onpointerrawupdate" in window,
+};
+
+let dpr = 1;
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  for (const c of [inkCanvas, overlayCanvas]) {
+    c.width = Math.round(window.innerWidth * dpr);
+    c.height = Math.round(window.innerHeight * dpr);
+  }
+  inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  clearInk();
+}
+
+function clearInk() {
+  inkCtx.fillStyle = "#fff";
+  inkCtx.fillRect(0, 0, inkCanvas.width, inkCanvas.height);
+}
+
+function drawSegments(ctx, segs, color) {
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineCap = "round";
+  for (const s of segs) {
+    if (s.x0 === s.x1 && s.y0 === s.y1) {
+      ctx.beginPath(); ctx.arc(s.x0, s.y0, Math.max(s.r0, s.r1), 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.lineWidth = s.r0 + s.r1; // mean diameter of the segment
+      ctx.beginPath(); ctx.moveTo(s.x0, s.y0); ctx.lineTo(s.x1, s.y1); ctx.stroke();
+    }
+  }
+}
+
+// Overlay (tail + probe) is cleared by dirty rectangle, not the whole canvas.
+let overlayDirty = null;
+function markDirty(x, y, r) {
+  const b = { x0: x - r - 2, y0: y - r - 2, x1: x + r + 2, y1: y + r + 2 };
+  if (!overlayDirty) overlayDirty = b;
+  else overlayDirty = { x0: Math.min(overlayDirty.x0, b.x0), y0: Math.min(overlayDirty.y0, b.y0),
+                        x1: Math.max(overlayDirty.x1, b.x1), y1: Math.max(overlayDirty.y1, b.y1) };
+}
+
+let probe = !!cfg.probe;
+let parity = false;
+let tail = [];
+let lastRawPoint = null, lastPredictedPoint = null;
+
+function drawOverlay() {
+  if (overlayDirty) {
+    overlayCtx.clearRect(overlayDirty.x0, overlayDirty.y0, overlayDirty.x1 - overlayDirty.x0, overlayDirty.y1 - overlayDirty.y0);
+    overlayDirty = null;
+  }
+  drawSegments(overlayCtx, tail, probe ? "rgb(26,89,255)" : "#000");
+  for (const s of tail) { markDirty(s.x0, s.y0, s.r0); markDirty(s.x1, s.y1, s.r1); }
+  if (probe) {
+    if (lastRawPoint) { drawDot(lastRawPoint.x, lastRawPoint.y, 5, "rgba(255,0,0,0.9)"); }
+    if (lastPredictedPoint) { drawDot(lastPredictedPoint.x, lastPredictedPoint.y, 3, "rgba(0,178,0,0.9)"); }
+  }
+}
+
+function drawDot(x, y, r, color) {
+  overlayCtx.fillStyle = color;
+  overlayCtx.beginPath(); overlayCtx.arc(x, y, r, 0, Math.PI * 2); overlayCtx.fill();
+  markDirty(x, y, r);
+}
+
+// ---- Input ----
+const builder = new StrokeBuilder();
+let activePointer = null;
+let statEvents = 0, statSamples = 0, statFrames = 0;
+let lastPredictedCount = 0, lastPressure = 0, lastAltitude = Math.PI / 2;
+
+function accepts(e) {
+  return e.pointerType === "pen" || (cfg.allowTouch && (e.pointerType === "touch" || e.pointerType === "mouse"));
+}
+
+function altitudeOf(e) {
+  if (typeof e.altitudeAngle === "number") return e.altitudeAngle;
+  const tx = Math.tan((e.tiltX || 0) * Math.PI / 180), ty = Math.tan((e.tiltY || 0) * Math.PI / 180);
+  return Math.PI / 2 - Math.atan(Math.sqrt(tx * tx + ty * ty));
+}
+
+function sample(e) {
+  return { x: e.clientX, y: e.clientY, pressure: e.pressure, altitude: e.pointerType === "pen" ? altitudeOf(e) : Math.PI / 2 };
+}
+
+function ingest(e, beginning) {
+  let evs = features.coalesced ? e.getCoalescedEvents() : [];
+  if (!evs || evs.length === 0) evs = [e];
+  const samples = evs.map(sample);
+  statEvents++; statSamples += samples.length;
+  let committed = [];
+  let rest = samples;
+  if (beginning) { committed = committed.concat(builder.begin(samples[0])); rest = samples.slice(1); }
+  for (const s of rest) committed = committed.concat(builder.add(s));
+  drawSegments(inkCtx, committed, "#000");
+  const last = samples[samples.length - 1];
+  lastRawPoint = last; lastPressure = last.pressure; lastAltitude = last.altitude;
+
+  const predicted = features.predicted ? e.getPredictedEvents().map(sample) : [];
+  lastPredictedCount = predicted.length;
+  lastPredictedPoint = predicted.length ? predicted[predicted.length - 1] : null;
+  tail = builder.tail(predicted);
+  drawOverlay();
+}
+
+function finish(e) {
+  let evs = features.coalesced ? e.getCoalescedEvents() : [];
+  if (!evs || evs.length === 0) evs = [e];
+  let committed = [];
+  for (const s of evs.map(sample)) committed = committed.concat(builder.add(s));
+  committed = committed.concat(builder.end());
+  drawSegments(inkCtx, committed, "#000");
+  tail = []; lastPredictedPoint = null; activePointer = null;
+  drawOverlay();
+}
+
+overlayCanvas.addEventListener("pointerdown", (e) => {
+  if (activePointer !== null || !accepts(e)) return;
+  e.preventDefault();
+  activePointer = e.pointerId;
+  try { overlayCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+  ingest(e, true);
+});
+overlayCanvas.addEventListener("pointermove", (e) => {
+  if (e.pointerId !== activePointer) return;
+  e.preventDefault();
+  ingest(e, false);
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  overlayCanvas.addEventListener(type, (e) => {
+    if (e.pointerId !== activePointer) return;
+    finish(e);
+  });
+}
+for (const type of ["touchstart", "touchmove", "contextmenu", "selectstart", "gesturestart"]) {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+}
+
+// ---- Frame loop: frame counter, probe parity square ----
+let statStart = performance.now();
+function frame(now) {
+  statFrames++;
+  if (probe) {
+    parity = !parity;
+    overlayCtx.fillStyle = parity ? "#000" : "#d9d9d9";
+    overlayCtx.beginPath(); overlayCtx.arc(20, 20, 14, 0, Math.PI * 2); overlayCtx.fill();
+  }
+  const dt = (now - statStart) / 1000;
+  if (dt >= 1) {
+    const f = (n) => Math.round(n / dt);
+    const yn = (b) => (b ? "yes" : "no");
+    const text =
+      `web · canvas 2D · desync ${yn(features.desynchronized)} · 120Hz unlock ${cfg.unlock120Requested ? yn(cfg.unlock120Applied) : "off"}\n` +
+      `rAF ${f(statFrames)} fps · events ${f(statEvents)}/s · samples ${f(statSamples)}/s · predicted ${lastPredictedCount}\n` +
+      `pressure ${lastPressure.toFixed(2)} · altitude ${lastAltitude.toFixed(2)}\n` +
+      `coalesced ${yn(features.coalesced)} · predicted ${yn(features.predicted)} · altitudeAngle ${yn(features.altitudeAngle)} · rawupdate ${yn(features.pointerrawupdate)}`;
+    hud.textContent = text;
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.stats) {
+      window.webkit.messageHandlers.stats.postMessage(text);
+    }
+    statStart = now; statEvents = 0; statSamples = 0; statFrames = 0;
+  }
+  requestAnimationFrame(frame);
+}
+
+window.ink = {
+  clear() { clearInk(); overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); lastRawPoint = null; },
+  setProbe(on) { probe = on; overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); drawOverlay(); },
+};
+
+// Launch with `-selftest YES`: dispatches synthetic pen PointerEvents (same wave as native).
+function selfTest() {
+  const saved = cfg.allowTouch; cfg.allowTouch = true;
+  for (let row = 0; row < 3; row++) {
+    const y0 = 200 + row * 150;
+    for (let i = 0; i <= 240; i++) {
+      const t = i / 240;
+      const type = i === 0 ? "pointerdown" : "pointermove";
+      const alt = row === 2 ? Math.PI / 2 * (1 - 0.8 * t) : Math.PI / 2;
+      // Synthetic events carry no altitude; derive tiltX from it so the tilt path is exercised.
+      const tiltX = Math.round((Math.PI / 2 - alt) * 180 / Math.PI);
+      overlayCanvas.dispatchEvent(new PointerEvent(type, { pointerId: 77, pointerType: "pen", clientX: 60 + t * 600,
+        clientY: y0 + Math.sin(t * 12) * 40, pressure: t, tiltX, bubbles: true, cancelable: true }));
+    }
+    overlayCanvas.dispatchEvent(new PointerEvent("pointerup", { pointerId: 77, pointerType: "pen", clientX: 660,
+      clientY: y0 + Math.sin(12) * 40, pressure: 0, bubbles: true }));
+  }
+  cfg.allowTouch = saved;
+}
+window.ink.selfTest = selfTest;
+
+window.addEventListener("resize", resize);
+if (cfg.selftest) setTimeout(selfTest, 500);
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
