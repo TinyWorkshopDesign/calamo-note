@@ -219,25 +219,13 @@ struct ToolPalette: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            toolButton(.pen, symbol: tools.penType.symbol, label: "Pen")
+            penButton
             toolButton(.pencil, symbol: "pencil", label: "Pencil")
             toolButton(.highlighter, symbol: "highlighter", label: "Highlighter")
             toolButton(.eraser, symbol: "eraser", label: "Eraser")
             toolButton(.lasso, symbol: "lasso", label: "Lasso")
 
             Divider().frame(height: 24)
-
-            if tools.kind == .pen {
-                Menu {
-                    Picker("Pen type", selection: $tools.penType) {
-                        ForEach(ToolState.penTypes) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                    }
-                } label: {
-                    Image(systemName: "chevron.down.circle")
-                        .font(.body)
-                }
-                .accessibilityLabel("Pen type: \(tools.penType.title)")
-            }
 
             if tools.kind == .eraser {
                 Picker("Eraser mode", selection: $tools.eraserPartial) {
@@ -286,6 +274,37 @@ struct ToolPalette: View {
         .popover(item: $editingColor) { edit in
             SwatchColorPicker(initial: edit.rgba) { tools.setColor($0, at: edit.index) }
                 .frame(width: 340, height: 520)
+        }
+    }
+
+    /// Pen tool: tap selects it; tapped again while selected, it opens the
+    /// pen type menu (a small arrow shows the menu is there).
+    @ViewBuilder
+    private var penButton: some View {
+        let icon = Image(systemName: tools.penType.symbol)
+            .frame(width: 36, height: 32)
+            .background(RoundedRectangle(cornerRadius: 8).fill(tools.kind == .pen ? Color.accentColor.opacity(0.2) : .clear))
+        if tools.kind == .pen {
+            Menu {
+                Picker("Pen type", selection: $tools.penType) {
+                    ForEach(ToolState.penTypes) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+            } label: {
+                icon.overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .offset(x: -1, y: -1)
+                }
+            }
+            .accessibilityLabel("Pen type: \(tools.penType.title)")
+        } else {
+            Button {
+                tools.select(.pen)
+                onPick()
+            } label: {
+                icon
+            }
+            .accessibilityLabel("Pen")
         }
     }
 

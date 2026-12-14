@@ -77,7 +77,7 @@ To enable it:
 
 ## Tools
 
-- Pen, with types: felt pen (clear pressure taper), ballpoint (even width),
+- Pen (tap the selected pen icon to pick its type), with types: felt pen (clear pressure taper), ballpoint (even width),
   fountain pen (italic nib: width follows the stroke direction), brush pen
   (strong pressure and tilt response, tapered ends).
 - Pencil: graphite on a procedural paper tooth (`Canvas/PaperTexture.swift`,
