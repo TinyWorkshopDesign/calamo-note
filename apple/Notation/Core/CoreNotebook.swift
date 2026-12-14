@@ -1,0 +1,211 @@
+import Foundation
+import NotationCoreFFI
+
+// Swift wrapper over the Rust core's C ABI (core/notation-ffi/include/notation_core.h).
+
+enum PageTemplate: String, Codable, CaseIterable, Identifiable {
+    case blank, lined, grid, dotted
+    var id: String { rawValue }
+    var index: UInt32 {
+        switch self {
+        case .blank: return UInt32(NT_TEMPLATE_BLANK)
+        case .lined: return UInt32(NT_TEMPLATE_LINED)
+        case .grid: return UInt32(NT_TEMPLATE_GRID)
+        case .dotted: return UInt32(NT_TEMPLATE_DOTTED)
+        }
+    }
+    var title: String {
+        switch self {
+        case .blank: return "Blank"
+        case .lined: return "Lined"
+        case .grid: return "Grid"
+        case .dotted: return "Dotted"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .blank: return "doc"
+        case .lined: return "line.3.horizontal"
+        case .grid: return "squareshape.split.3x3"
+        case .dotted: return "circle.grid.3x3"
+        }
+    }
+}
+
+struct PageInfo: Decodable, Identifiable, Equatable {
+    var id: String
+    var template: PageTemplate
+    var revision: UInt64
+    var strokeCount: Int
+}
+
+struct NotebookInfo: Decodable, Equatable {
+    var id: String
+    var title: String
+    var created: Int64
+    var modified: Int64
+    var pages: [PageInfo]
+    var canUndo: Bool
+    var canRedo: Bool
+    var revision: UInt64
+
+    var modifiedDate: Date { Date(timeIntervalSince1970: TimeInterval(modified) / 1000) }
+}
+
+struct CoreError: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+
+    static func last() -> CoreError {
+        CoreError(message: String(cString: nt_last_error()))
+    }
+}
+
+enum InkTool: UInt32 {
+    case pen = 0
+    case highlighter = 1
+}
+
+/// RGBA color as 0xRRGGBBAA.
+struct InkStyle: Equatable {
+    var tool: InkTool
+    var color: UInt32
+    var width: Float
+
+    var ffi: NtStyle { NtStyle(tool: tool.rawValue, color: color, width: width) }
+}
+
+typealias InkSample = NtSample
+
+enum Core {
+    static let pageWidth = CGFloat(nt_page_width())
+    static let pageHeight = CGFloat(nt_page_height())
+    static let packageExtension = String(cString: nt_package_extension())
+
+    static func takeString(_ p: UnsafeMutablePointer<CChar>?) -> String? {
+        guard let p else { return nil }
+        defer { nt_string_free(p) }
+        return String(cString: p)
+    }
+
+    static func decodeInfo(_ json: String?) -> NotebookInfo? {
+        guard let data = json?.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(NotebookInfo.self, from: data)
+    }
+
+    /// Title, pages and dates of a notebook package without keeping it open.
+    static func summary(at url: URL) -> NotebookInfo? {
+        decodeInfo(takeString(nt_notebook_summary_json(url.path)))
+    }
+
+    static func templateMesh(_ template: PageTemplate) -> CoreMesh {
+        CoreMesh(nt_template_mesh(template.index, nt_page_width(), nt_page_height()))
+    }
+
+    static func ringMesh(x: Float, y: Float, radius: Float, width: Float, color: UInt32) -> CoreMesh {
+        CoreMesh(nt_ring_mesh(x, y, radius, width, color))
+    }
+}
+
+/// A triangle mesh owned by the core. Vertices are `NtVertex` (16 bytes).
+final class CoreMesh {
+    private let raw: UnsafeMutablePointer<NtMesh>
+
+    init(_ raw: UnsafeMutablePointer<NtMesh>!) {
+        self.raw = raw
+    }
+
+    deinit { nt_mesh_free(raw) }
+
+    var vertexCount: Int { raw.pointee.vertex_count }
+    var indexCount: Int { raw.pointee.index_count }
+    var isEmpty: Bool { indexCount == 0 }
+    var vertexBytes: UnsafeRawPointer? { UnsafeRawPointer(raw.pointee.vertices) }
+    var indexBytes: UnsafeRawPointer? { UnsafeRawPointer(raw.pointee.indices) }
+    static let vertexStride = MemoryLayout<NtVertex>.stride
+}
+
+/// An open notebook in the core. Not thread safe: use from the main thread.
+final class CoreNotebook {
+    private let raw: OpaquePointer
+
+    private init(_ raw: OpaquePointer) {
+        self.raw = raw
+    }
+
+    deinit { nt_notebook_free(raw) }
+
+    static func create(at url: URL, device: String, id: String, title: String, template: PageTemplate) throws -> CoreNotebook {
+        guard let p = nt_notebook_create(url.path, device, id, title, template.index) else { throw CoreError.last() }
+        return CoreNotebook(p)
+    }
+
+    static func open(at url: URL, device: String) throws -> CoreNotebook {
+        guard let p = nt_notebook_open(url.path, device) else { throw CoreError.last() }
+        return CoreNotebook(p)
+    }
+
+    var info: NotebookInfo {
+        guard let info = Core.decodeInfo(Core.takeString(nt_notebook_info_json(raw))) else {
+            fatalError("core returned invalid notebook info")
+        }
+        return info
+    }
+
+    var revision: UInt64 { nt_notebook_revision(raw) }
+    var hasPending: Bool { nt_notebook_has_pending(raw) }
+
+    /// Merges operations written by other devices. Returns true if anything changed.
+    func reload() throws -> Bool {
+        let r = nt_notebook_reload(raw)
+        if r < 0 { throw CoreError.last() }
+        return r == 1
+    }
+
+    func flush() throws {
+        if nt_notebook_flush(raw) != 0 { throw CoreError.last() }
+    }
+
+    func setTitle(_ title: String) { nt_notebook_set_title(raw, title) }
+
+    @discardableResult
+    func addPage(_ template: PageTemplate) -> String? { Core.takeString(nt_notebook_add_page(raw, template.index)) }
+
+    @discardableResult
+    func setTemplate(_ template: PageTemplate, page: String) -> Bool { nt_notebook_set_page_template(raw, page, template.index) }
+
+    @discardableResult
+    func deletePage(_ page: String) -> Bool { nt_notebook_delete_page(raw, page) }
+
+    @discardableResult
+    func undo() -> Bool { nt_notebook_undo(raw) }
+
+    @discardableResult
+    func redo() -> Bool { nt_notebook_redo(raw) }
+
+    func beginGroup() { nt_notebook_begin_group(raw) }
+    func endGroup() { nt_notebook_end_group(raw) }
+
+    func erase(page: String, from a: CGPoint, to b: CGPoint, radius: CGFloat, partial: Bool) -> Bool {
+        nt_notebook_erase(raw, page, Float(a.x), Float(a.y), Float(b.x), Float(b.y), Float(radius), partial)
+    }
+
+    func beginStroke(page: String, style: InkStyle) -> Bool { nt_stroke_begin(raw, page, style.ffi) }
+
+    func addSamples(_ samples: [InkSample]) {
+        samples.withUnsafeBufferPointer { nt_stroke_add(raw, $0.baseAddress, $0.count) }
+    }
+
+    func setPredicted(_ samples: [InkSample]) {
+        samples.withUnsafeBufferPointer { nt_stroke_predict(raw, $0.baseAddress, $0.count) }
+    }
+
+    @discardableResult
+    func endStroke() -> Bool { nt_stroke_end(raw) }
+
+    func cancelStroke() { nt_stroke_cancel(raw) }
+
+    func activeMesh() -> CoreMesh { CoreMesh(nt_stroke_active_mesh(raw)) }
+
+    func pageMesh(_ page: String) -> CoreMesh { CoreMesh(nt_notebook_page_mesh(raw, page)) }
+}

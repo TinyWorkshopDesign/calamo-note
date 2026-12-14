@@ -1,0 +1,84 @@
+import Combine
+import SwiftUI
+
+/// Tool palette state: current tool and the preset color and width of each tool.
+@MainActor
+final class ToolState: ObservableObject {
+    static let penColors: [UInt32] = [0x1C1C1EFF, 0x1E4FD8FF, 0xD2281EFF, 0x1E8C3AFF]
+    static let highlighterColors: [UInt32] = [0xFFD60A66, 0x34C75966, 0xFF6FAE66, 0x5AC8FA66]
+    static let penWidths: [Float] = [1.2, 2.0, 3.5]
+    static let highlighterWidths: [Float] = [8, 14, 22]
+    /// Eraser radius in screen points.
+    static let eraserRadii: [CGFloat] = [6, 12, 24]
+
+    @Published private(set) var kind: ToolKind = .pen
+    @Published private(set) var lastInkKind: ToolKind = .pen
+    @Published var penColor = 0
+    @Published var penWidth = 1
+    @Published var highlighterColor = 0
+    @Published var highlighterWidth = 1
+    @Published var eraserPartial = true
+    @Published var eraserSize = 1
+
+    func select(_ k: ToolKind) {
+        if k != .eraser { lastInkKind = k }
+        kind = k
+    }
+
+    /// Pencil double tap: eraser on, or back to the previous ink tool.
+    func toggleEraser() {
+        select(kind == .eraser ? lastInkKind : .eraser)
+    }
+
+    var selection: ToolSelection {
+        ToolSelection(
+            kind: kind,
+            penStyle: InkStyle(tool: .pen, color: Self.penColors[penColor], width: Self.penWidths[penWidth]),
+            highlighterStyle: InkStyle(tool: .highlighter, color: Self.highlighterColors[highlighterColor],
+                                       width: Self.highlighterWidths[highlighterWidth]),
+            eraserPartial: eraserPartial,
+            eraserRadius: Self.eraserRadii[eraserSize])
+    }
+
+    /// Colors offered for the current tool (none for the eraser).
+    var colors: [UInt32] {
+        switch kind {
+        case .pen: return Self.penColors
+        case .highlighter: return Self.highlighterColors
+        case .eraser: return []
+        }
+    }
+
+    var colorIndex: Int {
+        get { kind == .highlighter ? highlighterColor : penColor }
+        set { if kind == .highlighter { highlighterColor = newValue } else { penColor = newValue } }
+    }
+
+    /// Number of width presets and the selected one for the current tool.
+    var widthIndex: Int {
+        get {
+            switch kind {
+            case .pen: return penWidth
+            case .highlighter: return highlighterWidth
+            case .eraser: return eraserSize
+            }
+        }
+        set {
+            switch kind {
+            case .pen: penWidth = newValue
+            case .highlighter: highlighterWidth = newValue
+            case .eraser: eraserSize = newValue
+            }
+        }
+    }
+}
+
+extension Color {
+    init(rgba: UInt32) {
+        self.init(.sRGB,
+                  red: Double((rgba >> 24) & 0xFF) / 255,
+                  green: Double((rgba >> 16) & 0xFF) / 255,
+                  blue: Double((rgba >> 8) & 0xFF) / 255,
+                  opacity: Double(rgba & 0xFF) / 255)
+    }
+}

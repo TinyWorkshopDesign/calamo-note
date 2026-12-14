@@ -1,0 +1,75 @@
+# Generate the Xcode project with: xcodegen generate (from this folder)
+name: Notation
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    # Rust core libraries are built outside the repo by scripts/build-core-apple.sh.
+    NOTATION_BUILD_DIR: $(HOME)/.cache/build/notation
+targets:
+  Notation:
+    type: application
+    platform: iOS
+    sources:
+      - path: Notation
+        excludes:
+          - "*.entitlements"
+    preBuildScripts:
+      - name: Build Rust core
+        script: '"${SRCROOT}/../scripts/xcode-build-core.sh"'
+        basedOnDependencyAnalysis: false
+    info:
+      path: Notation/Info.plist
+      properties:
+        CFBundleDisplayName: Notation
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIRequiresFullScreen: true
+        # Local fallback: notebooks are visible in the Files app (On My iPad > Notation).
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # iCloud Drive folder shown as "Notation" when the iCloud entitlement is enabled.
+        NSUbiquitousContainers:
+          iCloud.design.tinyworkshop.notation:
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: Notation
+            NSUbiquitousContainerSupportedFolderLevels: Any
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: design.tinyworkshop.notation.notebook
+            UTTypeDescription: Notation Notebook
+            UTTypeConformsTo:
+              - com.apple.package
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - notation
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation
+        PRODUCT_NAME: Notation
+        TARGETED_DEVICE_FAMILY: "2"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        # DEVELOPMENT_TEAM is passed on the command line or picked in Xcode; it is not committed.
+        # Personal teams cannot use iCloud: the default entitlements are empty and the app
+        # stores notebooks in local Documents. With a paid team, build with
+        # CODE_SIGN_ENTITLEMENTS=Notation/Notation-iCloud.entitlements (see apple/README.md).
+        CODE_SIGN_ENTITLEMENTS: Notation/Notation.entitlements
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/../core/notation-ffi/include
+        LIBRARY_SEARCH_PATHS: $(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)
+        OTHER_LDFLAGS: -lnotation_ffi
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""

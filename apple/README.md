@@ -1,0 +1,83 @@
+# Notation for iPadOS
+
+SwiftUI app with a Metal canvas. All ink logic (smoothing, width curve,
+tessellation, eraser, undo/redo, file format) is in the Rust core (`core/`);
+the app forwards Pencil samples to it and draws the triangle meshes it returns.
+
+## Layout
+
+| Path | Role |
+| --- | --- |
+| `Notation/Core/CoreNotebook.swift` | Swift wrapper over the C ABI (`core/notation-ffi/include/notation_core.h`, imported as module `NotationCoreFFI`) |
+| `Notation/Storage/NotebookStore.swift` | notebooks folder (iCloud Drive container or local Documents), list, create, rename, delete |
+| `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
+| `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
+| `Notation/Canvas/Renderer.swift` | Metal: `CAMetalLayer`, 4x MSAA, depth test per stroke, shader compiled at runtime |
+| `Notation/UI/` | notebook list, tool bar, tool presets |
+
+## Build
+
+Requirements: Xcode 27, Rust with targets `aarch64-apple-ios` and
+`aarch64-apple-ios-sim` (`rustup target add aarch64-apple-ios aarch64-apple-ios-sim`),
+and `xcodegen` when `project.yml` changes (the generated project is committed).
+
+The Xcode target has a pre-build phase (`scripts/xcode-build-core.sh`) that builds
+the Rust core for the current platform into `~/.cache/build/notation`
+(`NOTATION_BUILD_DIR`). Nothing is built inside the repo.
+
+Simulator:
+
+```sh
+cd apple
+xcodebuild -project Notation.xcodeproj -scheme Notation \
+  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' \
+  -derivedDataPath ~/.cache/build/notation/DerivedData build
+```
+
+iPad (the team id is not committed):
+
+```sh
+xcodebuild -project Notation.xcodeproj -scheme Notation -configuration Release \
+  -destination 'platform=iOS,name=iPad' -derivedDataPath ~/.cache/build/notation/DerivedData \
+  DEVELOPMENT_TEAM=<TEAM_ID> -allowProvisioningUpdates build
+xcrun devicectl device install app --device <device id> \
+  ~/.cache/build/notation/DerivedData/Build/Products/Release-iphoneos/Notation.app
+```
+
+XCFramework of the core for other uses: `scripts/build-core-apple.sh xcframework`.
+Core tests: `cd core && CARGO_TARGET_DIR=~/.cache/build/notation/cargo cargo test`.
+
+## Storage and iCloud
+
+Notebooks are folders `<uuid>.notation` (format: `docs/file-format.md`).
+If the app has an iCloud container (`FileManager.url(forUbiquityContainerIdentifier:)`
+returns one), they live in its `Documents` folder, visible in iCloud Drive as
+"Notation"; otherwise in the app's local Documents (visible in Files under
+On My iPad > Notation). The list shows which one is in use.
+
+iCloud needs a paid Apple Developer team (personal teams cannot use iCloud).
+To enable it:
+
+1. In the developer portal, Identifiers > `design.tinyworkshop.notation` > enable
+   iCloud (with CloudKit support off is fine: only iCloud Documents is used) and
+   create/assign the container `iCloud.design.tinyworkshop.notation`. With
+   `-allowProvisioningUpdates` Xcode can do this automatically.
+2. Build with `CODE_SIGN_ENTITLEMENTS=Notation/Notation-iCloud.entitlements`
+   (or set it in `project.yml`).
+
+## Launch arguments
+
+| Argument | Effect |
+| --- | --- |
+| `-openFirst YES` | open the most recent notebook at launch (creates "Sample" if none) |
+| `-selftest YES` | draw synthetic strokes (pressure 0.01-0.23, tilt, highlighter, partial erase) through the core |
+| `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
+
+## Input
+
+- Pencil draws or erases; fingers scroll and pinch-zoom (pan and pinch only accept
+  direct touches; both are disabled while the Pencil is down).
+- Pencil double tap toggles the eraser (unless the system setting is "Off").
+- Width: `width × (0.3 + 0.95·(1 − e^(−p/0.12))) × (1 + 0.6·tilt)` with `p` the
+  normalized force, so the measured writing range 0.01-0.23 maps to about 0.38-1.1×
+  the nominal width.
