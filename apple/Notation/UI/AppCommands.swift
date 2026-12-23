@@ -13,7 +13,7 @@ let isMac: Bool = {
 /// Carries what is chosen in the menu bar, or with the keys, to the screen shown.
 @MainActor
 final class AppActions: ObservableObject {
-    enum Library { case newNotebook, importPDF, newFolder, find, settings }
+    enum Library { case newNotebook, importPDF, newFolder, find, settings, closeSheets }
     enum Notebook { case undo, redo, close, find, addPage, allPages, importPDF, exportPDF, zoomIn, zoomOut, fitWidth, ruler }
 
     static let shared = AppActions()

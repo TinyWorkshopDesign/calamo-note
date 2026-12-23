@@ -23,6 +23,8 @@ struct NotebookView: View {
     @State private var importingPDF = false
     @State private var insertingPDF = false
     @State private var scanning = false
+    /// Page after which PDFs being dragged would go.
+    @State private var dropPage: Int?
     @State private var showingPaper = false
     @State private var exporting = false
     @State private var shareItem: ShareItem?
@@ -51,6 +53,7 @@ struct NotebookView: View {
                                     titleFont: fonts.interface.font(size: 24, weight: .heavy), showsRuler: tools.showsRuler,
                                     shownPage: $shownPage, scrollRequest: $scrollRequest,
                                     onPencilGesture: handlePencil, onFinishedErasing: finishedErasing, onTitle: rename)
+                    .onDrop(of: FileDrop.pages, delegate: PageDrop(page: { canvas.canvas?.page(near: $0) }, target: $dropPage, insert: insertDropped))
                     .overlay { SelectionMenu(controller: canvas, tools: tools, top: inset) }
                     .overlay { floatingPalette }
                     .ignoresSafeArea()
@@ -226,6 +229,10 @@ struct NotebookView: View {
                     search.query = q
                 }
                 if d.bool(forKey: "showPages") { showingPages = true }
+                // `-testInsert <paths>` adds PDFs as if dropped on the first page, separated by commas.
+                if let paths = d.string(forKey: "testInsert") {
+                    insertDropped(paths.split(separator: ",").compactMap { NSItemProvider(contentsOf: URL(fileURLWithPath: String($0))) }, after: 0)
+                }
                 if d.bool(forKey: "exportTest"), let url = Exporter.export(session: session, kind: .pdf, page: 0) {
                     let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                     let dest = docs.appendingPathComponent("export-test.pdf")
@@ -268,6 +275,14 @@ struct NotebookView: View {
             ShareSheet(items: [item.url])
         }
         .overlay {
+            if let dropPage {
+                Label("Insert after Page \(dropPage + 1)", systemImage: "doc.badge.plus")
+                    .appFont(.headline)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(.regularMaterial, in: Capsule())
+                    .allowsHitTesting(false)
+            }
             if exporting || insertingPDF {
                 ProgressView(exporting ? "Exporting…" : "Importing…")
                     .padding(24)
@@ -283,6 +298,32 @@ struct NotebookView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(session.lastError ?? "")
+        }
+    }
+
+    /// PDFs dropped on the canvas, one after the other.
+    private func insertDropped(_ providers: [NSItemProvider], after index: Int?) {
+        guard !insertingPDF else { return }
+        insertingPDF = true
+        var after = index.flatMap { pages.indices.contains($0) ? pages[$0].id : nil } ?? currentPage?.id
+        FileDrop.load(providers) { loaded in
+            Task {
+                var first: Int?
+                session.lastError = loaded.error
+                for file in loaded.files {
+                    guard file.pathExtension.lowercased() == "pdf" else {
+                        session.lastError = "Only PDFs can be added to a notebook."
+                        continue
+                    }
+                    let count = pages.count
+                    guard let i = await session.insertPDF(from: file, after: after) else { continue }
+                    first = first ?? i
+                    after = pages[min(i + pages.count - count, pages.count) - 1].id
+                }
+                loaded.discard()
+                insertingPDF = false
+                if let first { scrollRequest = ScrollRequest(page: first) }
+            }
         }
     }
 

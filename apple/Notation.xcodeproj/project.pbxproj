@@ -49,6 +49,7 @@
 		E47EF9C17D1BD2F12EAA88BD /* PointerDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D28976ECD1338D7862B9818 /* PointerDevice.swift */; };
 		E7EF20874893F38229E95B34 /* CoreNotebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35EA22A962D693827412C5F0 /* CoreNotebook.swift */; };
 		EEB7EB15EEACDB474C861F99 /* ToolState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8C00953DD724DB11850BA3 /* ToolState.swift */; };
+		FC2C4E057945A21E7619941A /* FileDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 973DAE054CEB3166BE5A048B /* FileDrop.swift */; };
 		FCE787EC32505D29FC1B7DDA /* DocumentSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA89B84886DBB77809A49677 /* DocumentSearch.swift */; };
 /* End PBXBuildFile section */
 
@@ -77,6 +78,7 @@
 		94ACDEED4A0DA5568D2EA478 /* RecentlyDeletedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentlyDeletedView.swift; sourceTree = "<group>"; };
 		95E38AEC54F2EAE5F38E1F8A /* FolderLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderLibrary.swift; sourceTree = "<group>"; };
 		972F8DC3CCC1F7D27B7A15F3 /* ScanDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanDocument.swift; sourceTree = "<group>"; };
+		973DAE054CEB3166BE5A048B /* FileDrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDrop.swift; sourceTree = "<group>"; };
 		985890EA33E5EB85F2FF36D9 /* SearchBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchBar.swift; sourceTree = "<group>"; };
 		9BD5BBFC5E88BB80A2DF450E /* RulerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulerView.swift; sourceTree = "<group>"; };
 		9FB9441D620119489A53E9A4 /* FolderViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderViews.swift; sourceTree = "<group>"; };
@@ -158,6 +160,7 @@
 			isa = PBXGroup;
 			children = (
 				FA89B84886DBB77809A49677 /* DocumentSearch.swift */,
+				973DAE054CEB3166BE5A048B /* FileDrop.swift */,
 				95E38AEC54F2EAE5F38E1F8A /* FolderLibrary.swift */,
 				F28986FFE9E135EEE9595295 /* LibraryFolder.swift */,
 				BAFFED6D959EDA5899E80514 /* LibrarySearch.swift */,
@@ -305,6 +308,7 @@
 				88655C8E8D2D5E7F7D4A503C /* DocumentCamera.swift in Sources */,
 				838DDA478A055DCD1B03D06C /* DocumentPages.swift in Sources */,
 				FCE787EC32505D29FC1B7DDA /* DocumentSearch.swift in Sources */,
+				FC2C4E057945A21E7619941A /* FileDrop.swift in Sources */,
 				C5248F7EE4AA7B8086392587 /* FolderLibrary.swift in Sources */,
 				5CAA48B6E6E0E0F044546F87 /* FolderViews.swift in Sources */,
 				CAB7F2A9B4A0A7D2F160ADFA /* LibraryFolder.swift in Sources */,

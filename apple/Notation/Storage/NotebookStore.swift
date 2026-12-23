@@ -77,6 +77,10 @@ final class NotebookStore: ObservableObject {
     /// Why a folder could not be used, or notebooks not be taken there. Shown by the
     /// settings, on top of which the alert for `lastError` can not appear.
     @Published var folderError: String?
+    /// The notebooks of the present folder have been read.
+    @Published private(set) var isLoaded = false
+    /// Files dropped or opened are being added.
+    @Published private(set) var isAdding = false
     /// The chosen folder, while it can not be reached.
     @Published private(set) var missingFolder: String?
     /// Notebooks being moved: how many are done, and of how many.
@@ -148,7 +152,7 @@ final class NotebookStore: ObservableObject {
         // What refreshes already running have read is of another place.
         appliedRefresh = lastRefresh
         if rootURL != nil { (notebooks, deleted, library, thumbnails) = ([], [], [:], [:]) }
-        (rootURL, self.location) = (root, location)
+        (rootURL, self.location, isLoaded) = (root, location, false)
         self.access = access
         guard let root else { return }
         rootPresenter = FolderPresenter(url: root) { [weak self] in self?.scheduleRefresh() }
@@ -326,6 +330,7 @@ final class NotebookStore: ObservableObject {
                 self.deleted = deleted
                 // Last: who waits for the notebooks finds the rest up to date.
                 self.notebooks = result
+                self.isLoaded = true
                 // Only from a complete reading of the folder.
                 if error == nil { self.removeExpired() }
                 if folders != nil { self.adoptOldFolders() }
@@ -532,6 +537,89 @@ final class NotebookStore: ObservableObject {
             lastError = error.localizedDescription
             return nil
         }
+    }
+
+    // MARK: - Files from other apps
+
+    /// Adds PDFs and notebooks dropped on a folder ("" = no folder).
+    func take(_ providers: [NSItemProvider], into folder: String) -> Bool {
+        guard rootURL != nil, moving == nil, !isAdding else { return false }
+        isAdding = true
+        FileDrop.load(providers) { loaded in
+            Task {
+                self.lastError = loaded.error
+                _ = await self.add(loaded.files, to: folder)
+                loaded.discard()
+            }
+        }
+        return true
+    }
+
+    /// Makes notebooks of PDFs, and copies notebooks here; one that is here already is
+    /// joined with the copy. `folder` nil: where they are, new ones in no folder.
+    func add(_ files: [URL], to folder: String?) async -> [URL] {
+        isAdding = true
+        defer { isAdding = false }
+        var added: [URL] = []
+        for file in files {
+            guard let root = rootURL else { break }
+            if file.pathExtension.lowercased() == Core.packageExtension {
+                let known = Dictionary((notebooks + deleted).map { ($0.info.id, $0.url) }, uniquingKeysWith: { a, _ in a })
+                let device = DeviceIdentity.id
+                do {
+                    added.append(try await Task.detached(priority: .userInitiated) {
+                        try Self.addNotebook(file, in: root, known: known, folder: folder, device: device)
+                    }.value)
+                } catch {
+                    lastError = "“\(file.deletingPathExtension().lastPathComponent)” was not added: \(error.localizedDescription)"
+                }
+            } else if let url = await importPDF(file, folder: folder ?? "") {
+                added.append(url)
+            }
+        }
+        if !added.isEmpty { refresh() }
+        return added
+    }
+
+    nonisolated private static func addNotebook(_ source: URL, in root: URL, known: [String: URL], folder: String?, device: String) throws -> URL {
+        guard let id = info(of: source)?.id, UUID(uuidString: id) != nil else { throw CoreError(message: "It is not a readable notebook.") }
+        let dest = known[id] ?? root.appendingPathComponent("\(id).\(Core.packageExtension)", isDirectory: true)
+        let isNew = !FileManager.default.fileExists(atPath: dest.path)
+        var error: NSError?
+        var result: Result<Void, Error> = .failure(CoreError(message: "It could not be read."))
+        NSFileCoordinator().coordinate(readingItemAt: source, options: [], writingItemAt: dest, options: .forMerging, error: &error) { source, dest in
+            result = Result {
+                if let why = Core.mergePackage(source, into: dest) { throw CoreError(message: why) }
+                let nb = try CoreNotebook.open(at: dest, device: device)
+                if let place = folder ?? (isNew ? "" : nil), nb.info.folder != place { nb.setFolder(place) }
+                if nb.info.isDeleted { nb.setDeleted(nil) }
+                try nb.flush()
+            }
+        }
+        if let error { throw error }
+        try result.get()
+        return dest
+    }
+
+    nonisolated private static func info(of package: URL) -> NotebookInfo? {
+        var error: NSError?
+        var info: NotebookInfo?
+        NSFileCoordinator().coordinate(readingItemAt: package, options: [], error: &error) { info = Core.summary(at: $0) }
+        return info
+    }
+
+    /// The notebook of this library that a file is; nil: it is somewhere else.
+    func own(_ file: URL) -> URL? {
+        func path(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
+        guard let root = rootURL, path(file.deletingLastPathComponent()) == path(root) else { return nil }
+        // As the list has it, to be known as the same.
+        return root.appendingPathComponent(file.lastPathComponent, isDirectory: true)
+    }
+
+    /// Title of a notebook somewhere else, and whether it is also here.
+    func outside(_ file: URL) async -> (title: String, isKnown: Bool)? {
+        guard let info = await Task.detached(operation: { Self.info(of: file) }).value else { return nil }
+        return (info.title.isEmpty ? "Untitled" : info.title, (notebooks + deleted).contains { $0.info.id == info.id })
     }
 
     /// Builds the notebook in a temporary folder and moves it into `root` when it

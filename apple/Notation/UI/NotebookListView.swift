@@ -52,6 +52,8 @@ struct NotebookListView: View {
     @State private var scanning = false
     /// A PDF is being imported.
     @State private var busy = false
+    /// Files from another app are over the list.
+    @State private var filesOver = false
     @State private var renameTarget: NotebookSummary?
     @State private var renameText = ""
     @State private var coverTarget: NotebookSummary?
@@ -103,6 +105,8 @@ struct NotebookListView: View {
         Group {
             if search.isActive { results } else { content }
         }
+        // They would not be seen among the favorites.
+        .listDrop(isTargeted: $filesOver, files: place == .favorites ? nil : { store.take($0, into: folder ?? "") })
         .searchable(text: $search.query, isPresented: $searchShown, prompt: "Titles and documents")
         .onChange(of: search.query) {
             if search.isActive { selection = nil }
@@ -124,6 +128,9 @@ struct NotebookListView: View {
             case .newFolder: if canAddFolder { askFolder(for: []) }
             case .find: searchShown = true
             case .settings: showingSettings = true
+            case .closeSheets:
+                (creating, importing, scanning, showingSettings, choosingLibrary) = (false, false, false, false, false)
+                (renameTarget, coverTarget, folderEdit, deletedFolder) = (nil, nil, nil, nil)
             }
         }
         .onChange(of: notebooks.map(\.info.id)) { _, ids in
@@ -151,6 +158,12 @@ struct NotebookListView: View {
             Task {
                 // The published list is set after this call.
                 if let text = d.string(forKey: "findText") { search.query = text }
+                // `-testDrop <paths>` adds files as if dropped, separated by commas; `-testDropInto <folder>`.
+                if let paths = d.string(forKey: "testDrop") {
+                    let providers = paths.split(separator: ",").compactMap { NSItemProvider(contentsOf: URL(fileURLWithPath: String($0))) }
+                    _ = store.take(providers,
+                                   into: d.string(forKey: "testDropInto") ?? "")
+                }
                 // `-openFound <n>` opens the last place found after n seconds.
                 if d.integer(forKey: "openFound") > 0 {
                     try? await Task.sleep(for: .seconds(d.integer(forKey: "openFound")))
@@ -176,9 +189,12 @@ struct NotebookListView: View {
         .documentCamera(isPresented: $scanning, busy: $busy, onError: { store.lastError = $0 }) { pdf in
             if let nb = await store.importPDF(pdf, folder: folder ?? "") { open(nb) }
         }
-        .disabled(busy)
+        .disabled(busy || store.isAdding)
         .overlay {
-            if busy {
+            if filesOver {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 3).padding(4).allowsHitTesting(false)
+            }
+            if busy || store.isAdding {
                 ProgressView("Importing…")
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))

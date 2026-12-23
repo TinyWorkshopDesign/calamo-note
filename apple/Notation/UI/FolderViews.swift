@@ -106,7 +106,7 @@ struct FolderCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .dropDestination(for: String.self) { items, _ in store.drop(items, into: folder.path) } isTargeted: { targeted = $0 }
+        .listDrop(isTargeted: $targeted, items: { store.drop($0, into: folder.path) }, files: { store.take($0, into: folder.path) })
     }
 
     private var contents: String {
@@ -140,7 +140,7 @@ struct FolderBreadcrumb: View {
     }
 
     private func step(_ p: String, name: String) -> some View {
-        BreadcrumbStep(name: name) { go(p) } drop: { store.drop($0, into: p) }
+        BreadcrumbStep(name: name) { go(p) } drop: { store.drop($0, into: p) } dropFiles: { store.take($0, into: p) }
     }
 }
 
@@ -148,6 +148,7 @@ private struct BreadcrumbStep: View {
     var name: String
     var go: () -> Void
     var drop: ([String]) -> Bool
+    var dropFiles: ([NSItemProvider]) -> Bool
     @State private var targeted = false
 
     var body: some View {
@@ -158,7 +159,7 @@ private struct BreadcrumbStep: View {
             .padding(.vertical, 5)
             .background(Color.accentColor.opacity(targeted ? 0.25 : 0), in: Capsule())
             .contentShape(Capsule())
-            .dropDestination(for: String.self) { items, _ in drop(items) } isTargeted: { targeted = $0 }
+            .listDrop(isTargeted: $targeted, items: drop, files: dropFiles)
     }
 }
 

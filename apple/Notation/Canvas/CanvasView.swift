@@ -800,6 +800,12 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         pageFrames.indices.contains(i) ? pageFrames[i].size : CGSize(width: Core.pageWidth, height: Core.pageHeight)
     }
 
+    /// The page at a height of the canvas, or the one above.
+    func page(near p: CGPoint) -> Int? {
+        let y = contentView.convert(p, from: self).y
+        return pageFrames.lastIndex { $0.minY <= y } ?? (pageFrames.isEmpty ? nil : 0)
+    }
+
     private func pageIndex(at p: CGPoint) -> Int? {
         pageFrames.firstIndex { $0.contains(p) }
     }

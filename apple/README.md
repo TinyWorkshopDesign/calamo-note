@@ -11,6 +11,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Core/CoreNotebook.swift` | Swift wrapper over the C ABI (`core/notation-ffi/include/notation_core.h`, imported as module `NotationCoreFFI`) |
 | `Notation/Storage/NotebookStore.swift` | notebooks folder (the chosen one, iCloud Drive container or local Documents), list, create, rename, delete |
 | `Notation/Storage/LibraryFolder.swift`, `Notation/UI/LibraryLocationView.swift` | the folder chosen for the notebooks: access, moving notebooks there, changes made by a sync service |
+| `Notation/Storage/FileDrop.swift` | PDFs and notebooks dragged from other apps, or given to open |
 | `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
 | `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
 | `Notation/Storage/DocumentSearch.swift` | text search in imported documents and text boxes |
@@ -103,12 +104,29 @@ To enable it:
 2. Build with `CODE_SIGN_ENTITLEMENTS=Notation/Notation-iCloud.entitlements`
    (or set it in `project.yml`).
 
+## Files from other apps
+
+- PDFs and notebooks can be dragged from Finder or Files onto the list, a folder, a
+  step of the path or the sidebar. A PDF becomes a notebook titled after the file; a
+  notebook is copied, or joined with the same one if it is there (`nt_package_merge`).
+  The list stays in view, as several can come at once.
+- PDFs dragged onto an open notebook go after the page they are over.
+- A `.notation` package opens with a double click. One in the notebooks folder is
+  opened, and recovered if it was deleted; for one somewhere else the app asks
+  whether to add a copy. An open notebook is closed first.
+- PDFs can be opened with "Open With" or the share sheet, and become notebooks. The
+  app does not make itself the default for them (`LSHandlerRank: Alternate`).
+- Each drop target has one `listDrop`, which takes both what is dragged in the app
+  (text, `ListDrag`) and files: of two drop modifiers on a view only one works.
+
 ## Launch arguments
 
 | Argument | Effect |
 | --- | --- |
 | `-testLibrary <name>` | use a library of its own, in the caches folder, not the user's |
 | `-chooseLibrary <path>` | choose that folder for the notebooks and move them there; `own`: go back to the app's, with a copy. Use it with `-testLibrary` |
+| `-testDrop <paths>` | add files as if dropped on the list, separated by commas (it must have a notebook); `-testDropInto <folder>` on a folder |
+| `-testInsert <paths>` | with `-openFirst`: add PDFs as if dropped on the first page |
 | `-openFirst YES` | open the most recent notebook at launch (creates "Sample" if none) |
 | `-selftest YES` | draw synthetic strokes (pressure 0.01-0.23, tilt, highlighter, partial erase) through the core |
 | `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |

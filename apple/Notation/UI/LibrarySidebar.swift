@@ -19,7 +19,7 @@ struct LibrarySidebar: View {
         let folders = store.folders, closed = closed
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                row(.main, "Notebooks", icon: "books.vertical", count: store.notebooks.count) { store.drop($0, into: "") }
+                row(.main, "Notebooks", icon: "books.vertical", count: store.notebooks.count, dropFiles: { store.take($0, into: "") }) { store.drop($0, into: "") }
                 row(.recents, "Recents", icon: "clock")
                 row(.favorites, "Favorites", icon: "star", count: store.notebooks.filter(\.info.favorite).count) { items in
                     let dropped = store.notebooks(in: items)
@@ -55,15 +55,17 @@ struct LibrarySidebar: View {
         .folderEditing($folderEdit, deleting: $deletedFolder)
     }
 
-    private func row(_ place: ListRoute, _ name: String, icon: String, count: Int = 0, drop: (([String]) -> Bool)? = nil) -> some View {
-        SidebarRow(name: name, icon: icon, count: count, isCurrent: current == place, drop: drop) { go(place) }
+    private func row(_ place: ListRoute, _ name: String, icon: String, count: Int = 0,
+                     dropFiles: (([NSItemProvider]) -> Bool)? = nil, drop: (([String]) -> Bool)? = nil) -> some View {
+        SidebarRow(name: name, icon: icon, count: count, isCurrent: current == place, drop: drop, dropFiles: dropFiles) { go(place) }
     }
 
     private func folderRow(_ f: NotebookFolder, hasInside: Bool, isClosed: Bool) -> some View {
         SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.systemName ?? "folder.fill", color: FolderColor.color(f.color),
                    count: store.contents(of: f).count, isCurrent: current == .folder(f.path), role: .folders,
                    level: NotebookFolder.depth(f.path) - 1, isClosed: hasInside ? isClosed : nil,
-                   toggle: { setClosed(f.path, !isClosed) }, drop: { store.drop($0, into: f.path) }) { go(.folder(f.path)) }
+                   toggle: { setClosed(f.path, !isClosed) }, drop: { store.drop($0, into: f.path) },
+                   dropFiles: { store.take($0, into: f.path) }) { go(.folder(f.path)) }
             .draggable(ListDrag.folder(f.path))
             .contextMenu { FolderMenu(store: store, folder: f) { folderEdit = $0 } delete: { deletedFolder = $0 } }
     }
@@ -98,13 +100,15 @@ private struct SidebarRow: View {
     var toggle: () -> Void = {}
     /// nil: nothing can be dropped here.
     var drop: (([String]) -> Bool)?
+    /// The same for files from other apps.
+    var dropFiles: (([NSItemProvider]) -> Bool)?
     var action: () -> Void
     @State private var targeted = false
 
     var body: some View {
         if let drop {
             content
-                .dropDestination(for: String.self) { items, _ in drop(items) } isTargeted: { targeted = $0 }
+                .listDrop(isTargeted: $targeted, items: drop, files: dropFiles)
                 .task(id: targeted) {
                     // Held over a closed folder, a drag opens it.
                     guard targeted, isClosed == true, (try? await Task.sleep(for: .seconds(0.7))) != nil else { return }
