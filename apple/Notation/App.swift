@@ -21,6 +21,8 @@ extension NotebookSession: Identifiable {}
 ///   -importPhoto <path>  the same from a photo, as if scanned with the camera
 ///   -fileFirst <name>  move the most recent notebook outside folders into that folder
 ///   -showFolder <name>  open that folder in the list
+///   -showIcons YES    open the choice of the app icon
+///   -testIcon <asset>  take that icon
 ///   -selftest YES     draw synthetic strokes into the opened notebook
 ///   -fingerDraws YES  fingers draw too (simulator has no Pencil); scrolling then needs two fingers
 struct RootView: View {
@@ -57,6 +59,12 @@ struct RootView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(openError ?? "")
+        }
+        .task {
+            if let icon = UserDefaults.standard.string(forKey: "testIcon").flatMap(AppIconChoice.init) {
+                try? await Task.sleep(for: .seconds(1))
+                do { try await icon.apply() } catch { openError = error.localizedDescription }
+            }
         }
         .onReceive(store.$notebooks.dropFirst()) { list in
             guard !autoOpened else { return }

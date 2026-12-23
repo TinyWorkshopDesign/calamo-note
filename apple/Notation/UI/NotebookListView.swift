@@ -48,6 +48,7 @@ struct NotebookListView: View {
     @State private var renameTarget: NotebookSummary?
     @State private var renameText = ""
     @State private var deleteTarget: NotebookSummary?
+    @State private var choosingIcon = UserDefaults.standard.bool(forKey: "showIcons")
 
     private let columns = [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 28)]
 
@@ -103,6 +104,11 @@ struct NotebookListView: View {
         }
         .navigationTitle(folder ?? "Notebooks")
         .toolbar {
+            if folder == nil, UIApplication.shared.supportsAlternateIcons {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { choosingIcon = true } label: { Label("App Icon", systemImage: "paintpalette") }
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Picker("Sort By", selection: $sort) {
@@ -169,6 +175,7 @@ struct NotebookListView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
         }
+        .sheet(isPresented: $choosingIcon) { AppIconSheet() }
         .sheet(isPresented: $creating) {
             NewNotebookSheet { title, template in
                 if let url = store.create(title: title, template: template, folder: folder ?? "") { open(url) }
