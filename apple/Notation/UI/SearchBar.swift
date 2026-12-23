@@ -6,6 +6,8 @@ struct SearchBar: View {
     @ObservedObject var search: PageSearch
     /// Notebook page number (from 1) by page id.
     var pageNumber: (String) -> Int?
+    /// Whether typing starts at once.
+    var startsTyping = true
     var onClose: () -> Void
 
     @FocusState private var focused: Bool
@@ -68,7 +70,7 @@ struct SearchBar: View {
         .padding(.vertical, 8)
         .barSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .frame(maxWidth: 700)
-        .onAppear { focused = true }
+        .onAppear { focused = startsTyping }
     }
 
     private var status: String {

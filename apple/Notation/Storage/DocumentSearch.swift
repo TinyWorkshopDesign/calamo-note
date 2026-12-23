@@ -18,6 +18,8 @@ struct SearchHit: Identifiable, Equatable {
     var match: String
     var after: String
 
+    static func id(page: String, at location: Int) -> ID { "\(page)#\(location)" }
+
     /// Where the occurrence is on `page`, which may have been turned since.
     func rects(on page: PageInfo) -> [CGRect] {
         var rects = rects, size = pageSize
@@ -74,11 +76,8 @@ actor DocumentText {
         }
         guard let doc = document(bg.asset) else { return .missing }
         pagesRead += 1
-        let own = autoreleasepool {
-            // Same length as the original, so ranges still match the page.
-            (doc.page(at: bg.page)?.string ?? "").replacingOccurrences(of: "\n", with: " ")
-        }
-        if own.trimmingCharacters(in: .whitespaces).count >= Self.scanThreshold {
+        let own = autoreleasepool { Self.text(of: doc.page(at: bg.page)) }
+        if Self.isEnough(own) {
             texts[bg] = PageText(text: own)
             return .ready
         }
@@ -117,27 +116,49 @@ actor DocumentText {
 
     // MARK: - Searching
 
+    /// Of the same length as the original, so ranges still match the page.
+    static func text(of page: PDFPage?) -> String { (page?.string ?? "").replacingOccurrences(of: "\n", with: " ") }
+
+    /// Whether a page with this text is not a scan.
+    static func isEnough(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespaces).count >= scanThreshold }
+
+    /// One letter would be found everywhere, but not one ideogram.
+    static func isLongEnough(_ query: String) -> Bool { query.count > 1 || (!query.isEmpty && !query.utf8.allSatisfy { $0 < 128 }) }
+
+    /// Ignores case, accents and line breaks.
+    static func occurrences(of query: String, in text: NSString, limit: Int) -> [NSRange] {
+        var out: [NSRange] = []
+        var from = 0
+        while out.count < limit, from < text.length {
+            let r = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: from, length: text.length - from))
+            guard r.location != NSNotFound, r.length > 0 else { break }
+            from = NSMaxRange(r)
+            out.append(r)
+        }
+        return out
+    }
+
+    static func context(of r: NSRange, in text: NSString) -> (before: String, after: String) {
+        let from = NSMaxRange(r), start = max(0, r.location - 32), end = min(text.length, from + 48)
+        let before = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: r.location - start))
+        let after = text.rangeOfComposedCharacterSequences(for: NSRange(location: from, length: end - from))
+        return ((start > 0 ? "…" : "") + text.substring(with: before), text.substring(with: after) + (end < text.length ? "…" : ""))
+    }
+
     /// False if the page is loaded and has no text at all.
     func hasText(_ bg: BackgroundInfo) -> Bool { !(texts[bg]?.text.isEmpty ?? true) }
 
-    /// Occurrences of `query` on a loaded page, ignoring case, accents and line breaks.
+    /// Occurrences of `query` on a loaded page.
     func search(_ page: PageInfo, for query: String, limit: Int) -> [SearchHit] {
         guard let bg = page.background, let content = texts[bg] else { return [] }
         let ns = content.text as NSString
         var hits: [SearchHit] = []
-        var from = 0
-        while hits.count < limit, from < ns.length {
-            let r = ns.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: from, length: ns.length - from))
-            guard r.location != NSNotFound, r.length > 0 else { break }
-            from = r.location + r.length
+        for r in Self.occurrences(of: query, in: ns, limit: limit) {
             guard let pdfPage = document(bg.asset)?.page(at: bg.page),
                   let place = Self.place(r, on: pdfPage, turns: bg.turns, scanned: content.scanned) else { continue }
-            let start = max(0, r.location - 32), end = min(ns.length, from + 48)
-            let before = ns.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: r.location - start))
-            let after = ns.rangeOfComposedCharacterSequences(for: NSRange(location: from, length: end - from))
-            hits.append(SearchHit(id: "\(page.id)#\(r.location)", pageID: page.id, turns: bg.turns, rects: place.rects, pageSize: place.size,
-                                  before: (start > 0 ? "…" : "") + ns.substring(with: before), match: ns.substring(with: r),
-                                  after: ns.substring(with: after) + (end < ns.length ? "…" : "")))
+            let around = Self.context(of: r, in: ns)
+            hits.append(SearchHit(id: SearchHit.id(page: page.id, at: r.location), pageID: page.id, turns: bg.turns, rects: place.rects,
+                                  pageSize: place.size, before: around.before, match: ns.substring(with: r), after: around.after))
         }
         return hits
     }
@@ -194,16 +215,19 @@ final class PageSearch: ObservableObject {
     private var task: Task<Void, Never>?
     /// Notebook page where the search starts from.
     var startPage = 0
+    /// Shown first, once it is found.
+    private var wanted: SearchHit.ID?
 
     init(session: NotebookSession) { self.session = session }
 
     var currentIndex: Int? { current.flatMap { id in hits.firstIndex { $0.id == id } } }
 
     /// Starts reading the documents, so that results are ready sooner.
-    func open(at page: Int) {
+    func open(at page: Int, query: String = "", showing hit: SearchHit.ID? = nil) {
         startPage = page
         text = DocumentText(package: session.url)
-        start()
+        wanted = hit
+        if query.isEmpty { start() } else { self.query = query }
     }
 
     /// Clears the search and frees the documents and their text.
@@ -236,9 +260,8 @@ final class PageSearch: ObservableObject {
         scanning = nil
         guard let text else { return }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isLongEnough = trimmed.count > 1 || (!trimmed.isEmpty && !trimmed.utf8.allSatisfy { $0 < 128 })
         // Without a query the documents are only read.
-        let q = isLongEnough ? trimmed : nil
+        let q = DocumentText.isLongEnough(trimmed) ? trimmed : nil
         isSearching = q != nil
         // From the page in view to the end, then from the beginning: the nearest
         // results come first, also when there are more than `limit`.
@@ -308,11 +331,17 @@ final class PageSearch: ObservableObject {
         scanning = nil
         isSearching = false
         hasNoText = !anyText && !anyMissing && !pages.isEmpty
+        // The one wanted is not there: any other.
+        wanted = nil
+        show(found)
     }
 
     private func show(_ found: [Int: [SearchHit]]) {
         let list = found.sorted { $0.key < $1.key }.flatMap(\.value)
         if hits.count != list.count { hits = list }
-        if current == nil { current = list.first?.id }
+        guard current == nil, !list.isEmpty else { return }
+        if let wanted, !list.contains(where: { $0.id == wanted }) { return }
+        current = wanted ?? list.first?.id
+        wanted = nil
     }
 }

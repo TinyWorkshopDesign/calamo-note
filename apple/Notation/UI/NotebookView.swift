@@ -57,7 +57,8 @@ struct NotebookView: View {
                 VStack(spacing: BarMetrics.spacing) {
                     bars(compact: BarMetrics.isCompact(geo.size.width))
                     if searching {
-                        SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } }, onClose: endSearch)
+                        SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } },
+                                  startsTyping: search.query.isEmpty, onClose: endSearch)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -97,6 +98,12 @@ struct NotebookView: View {
         .animation(.easeOut(duration: 0.15), value: tools.adjustingSize)
         .background(Color(uiColor: .systemBackground))
         .onAppear {
+            if let found = session.found, let page = pages.firstIndex(where: { $0.id == found.pageID }) {
+                session.found = nil
+                scrollRequest = ScrollRequest(page: page)
+                search.open(at: page, query: found.query, showing: found.hit)
+                searching = true
+            }
             // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze).
             if UserDefaults.standard.bool(forKey: "showPalette") { paletteAt = CGPoint(x: 420, y: 560) }
             // Debug: `-testTool <kind>` selects a tool, e.g. eraser.
