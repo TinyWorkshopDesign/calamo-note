@@ -161,9 +161,16 @@ impl Document {
                     revision: 0,
                 };
                 // Pages are ordered by the id of the operation that created them.
-                let pos = self.pages.partition_point(|q| q.created < p.created);
-                self.pages.insert(pos, p);
-                self.reindex_pages();
+                // Nearly always the last one: importing or loading a long document
+                // must not rebuild the index for every page.
+                let pos = self.pages.partition_point(|q| q.created <= p.created);
+                if pos == self.pages.len() {
+                    self.page_index.insert(page.clone(), pos);
+                    self.pages.push(p);
+                } else {
+                    self.pages.insert(pos, p);
+                    self.reindex_pages();
+                }
                 self.touch_page(page);
             }
             Change::SetPageTemplate { page, template } => {
