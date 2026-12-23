@@ -18,6 +18,7 @@ pub mod placement;
 pub mod shapes;
 pub mod store;
 pub mod text;
+pub mod transfer;
 
 pub use cover::Cover;
 pub use erase::Eraser;

@@ -320,6 +320,17 @@ pub unsafe extern "C" fn nt_library_change(root: *const c_char, device: *const c
     result.is_ok()
 }
 
+/// Adds the notebook package `from` to `into`, made if needed.
+#[no_mangle]
+pub unsafe extern "C" fn nt_package_merge(from: *const c_char, into: *const c_char) -> bool {
+    let (Some(from), Some(into)) = (str_arg(from), str_arg(into)) else { return false };
+    let result = notation_core::transfer::merge_package(Path::new(from), Path::new(into));
+    if let Err(e) = &result {
+        set_error(e);
+    }
+    result.is_ok()
+}
+
 // MARK: - Covers
 
 #[repr(C)]
@@ -837,6 +848,9 @@ mod tests {
             let folders = nt_library_folders_json(root.as_ptr());
             assert!(CStr::from_ptr(folders).to_str().unwrap().contains("\"path\":\"A/B\",\"listed\":true"));
             nt_string_free(folders);
+            assert_eq!(nt_notebook_flush(nb), 0);
+            let copy = CString::new(dir.join("copy.notation").to_str().unwrap()).unwrap();
+            assert!(nt_package_merge(path.as_ptr(), copy.as_ptr()) && !nt_package_merge(root.as_ptr(), copy.as_ptr()));
             let photo = nt_cover_render_photo(c"{\"design\":\"photo\"}".as_ptr(), (*image).pixels, 54, 75, NtTitleSize { width: 0.5, height: 0.3 });
             assert!(!photo.is_null());
             nt_cover_image_free(photo);

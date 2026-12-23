@@ -137,6 +137,11 @@ bool nt_notebook_erase(NtNotebook *nb, const char *page, float ax, float ay, flo
 char *nt_library_folders_json(const char *root);
 bool nt_library_change(const char *root, const char *device, const char *changes);
 
+// Adds everything in the notebook package `from` to `into`, made if needed; the same
+// notebook there is joined with it. `from` is not touched, and can be removed if the
+// result is true: all of it was found in `into`. False: error.
+bool nt_package_merge(const char *from, const char *into);
+
 // Covers. A cover is JSON: {"design":"seigaiha","color":"#1f3f68","label":"slip"};
 // designs, colors and default labels are in the catalog. Labels: slip, plate,
 // label, band, plain, none; the first three also with rounded corners, as in
