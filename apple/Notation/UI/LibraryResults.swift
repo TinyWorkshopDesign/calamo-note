@@ -73,9 +73,11 @@ struct DocumentResults: View {
 /// Follows the finger while notebooks are dragged.
 struct DraggedNotebooks: View {
     var notebooks: [NotebookSummary]
+    var folders: [NotebookFolder] = []
 
     var body: some View {
         ZStack {
+            if notebooks.isEmpty, let first = folders.first { FolderIcon(color: first.color, symbol: first.symbol, size: 80) }
             ForEach(Array(notebooks.prefix(3).enumerated().reversed()), id: \.offset) { i, nb in
                 Group {
                     if let image = nb.thumbnail { Image(uiImage: image).resizable().scaledToFit() } else { Color.white }
@@ -85,8 +87,8 @@ struct DraggedNotebooks: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if notebooks.count > 1 {
-                Text("\(notebooks.count)")
+            if notebooks.count + folders.count > 1 {
+                Text("\(notebooks.count + folders.count)")
                     .font(.headline)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 9)

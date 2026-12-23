@@ -171,11 +171,12 @@ struct PageDrop: DropDelegate {
     }
 }
 
-/// What is dragged in the list: the ids of one or more notebooks, or a folder.
+/// What is dragged in the list, or selected in it: notebooks by their ids and folders by
+/// their paths, one per line.
 enum ListDrag {
     private static let prefix = "folder:"
-    static func notebooks(_ list: [NotebookSummary]) -> String { list.map(\.info.id).joined(separator: "\n") }
-    static func notebooks(in item: String) -> [String] { folder(in: item) == nil ? item.split(separator: "\n").map(String.init) : [] }
+    static func notebooks(in item: String) -> [String] { lines(item).filter { !$0.hasPrefix(prefix) } }
     static func folder(_ path: String) -> String { prefix + path }
-    static func folder(in item: String) -> String? { item.hasPrefix(prefix) ? String(item.dropFirst(prefix.count)) : nil }
+    static func folders(in item: String) -> [String] { lines(item).filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) } }
+    private static func lines(_ item: String) -> [String] { item.split(separator: "\n").map(String.init) }
 }

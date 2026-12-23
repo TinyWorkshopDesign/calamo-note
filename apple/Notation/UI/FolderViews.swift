@@ -104,25 +104,42 @@ struct FolderCard: View {
     var folder: NotebookFolder
     /// Says which folder it is in, if any.
     var showsParent = false
+    /// nil when not selecting.
+    var isSelected: Bool?
+    var select: () -> Void = {}
     @State private var targeted = false
 
     var body: some View {
-        NavigationLink(value: ListRoute.folder(folder.path)) {
-            HStack(spacing: 14) {
-                FolderIcon(color: folder.color, symbol: folder.symbol, size: FolderIcon.listed)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(folder.name).appFont(.headline, for: .folders).lineLimit(1)
-                    Text(contents).appFont(.caption1).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
+        Group {
+            if let isSelected {
+                Button(action: select) { card }.accessibilityAddTraits(isSelected ? .isSelected : [])
+            } else {
+                NavigationLink(value: ListRoute.folder(folder.path)) { card }
             }
-            .padding(14)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FolderColor.color(folder.color), lineWidth: targeted ? 2.5 : 0))
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .listDrop(isTargeted: $targeted, items: { store.drop($0, into: folder.path) }, files: { store.take($0, into: folder.path) })
+    }
+
+    private var card: some View {
+        HStack(spacing: 14) {
+            FolderIcon(color: folder.color, symbol: folder.symbol, size: FolderIcon.listed)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(folder.name).appFont(.headline, for: .folders).lineLimit(1)
+                Text(contents).appFont(.caption1).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if let isSelected {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            }
+        }
+        .padding(14)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(targeted ? FolderColor.color(folder.color) : .accentColor,
+                                                                lineWidth: targeted || isSelected == true ? 2.5 : 0))
+        .contentShape(Rectangle())
     }
 
     private var contents: String {
@@ -184,6 +201,8 @@ struct FolderMenuItems: View {
     var store: NotebookStore
     /// Not offered: where the item already is.
     var current: String
+    /// Folders can not go everywhere.
+    var isAllowed: (String) -> Bool = { _ in true }
     var choose: (String) -> Void
 
     var body: some View {
@@ -205,7 +224,7 @@ struct FolderMenuItems: View {
 
     private func item(_ f: NotebookFolder, title: String) -> some View {
         Button { choose(f.path) } label: { label(f, title: title) }
-            .disabled(f.path == current)
+            .disabled(f.path == current || !isAllowed(f.path))
     }
 
     private func label(_ f: NotebookFolder, title: String) -> some View {
@@ -257,33 +276,56 @@ struct FolderMenu: View {
 
 extension View {
     /// The sheet and the question that `FolderMenu` needs.
-    func folderEditing(_ edit: Binding<FolderEdit?>, deleting: Binding<NotebookFolder?>) -> some View {
+    func folderEditing(_ edit: Binding<FolderEdit?>, deleting: Binding<FolderDeletion?>) -> some View {
         modifier(FolderEditing(edit: edit, deleting: deleting))
     }
+}
+
+/// Folders about to be deleted, with the notebooks that were selected together.
+struct FolderDeletion {
+    var folders: [NotebookFolder]
+    var notebooks: [NotebookSummary] = []
 }
 
 private struct FolderEditing: ViewModifier {
     @EnvironmentObject private var store: NotebookStore
     @Binding var edit: FolderEdit?
-    @Binding var deleting: NotebookFolder?
+    @Binding var deleting: FolderDeletion?
 
     func body(content: Content) -> some View {
         content
             .sheet(item: $edit) { FolderSheet(edit: $0) }
-            .confirmationDialog("Delete the folder \"\(deleting?.name ?? "")\"?",
-                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                                titleVisibility: .visible) {
-                Button("Delete Folder", role: .destructive) { if let f = deleting { store.deleteFolder(f) } }
-            } message: {
-                if let f = deleting {
-                    let count = store.contents(of: f).count
-                    let inside = store.subfolders(of: f.path).isEmpty ? "" : loc("The folders inside are deleted too.") + " "
-                    let notebooks = count == 0 ? loc("There are no notebooks in it.")
-                        : count == 1 ? loc("Its notebook goes to Recently Deleted for 30 days. Recovering it brings the folder back.")
-                        : loc("Its \(count) notebooks go to Recently Deleted for 30 days. Recovering them brings the folder back.")
-                    Text(inside + notebooks)
+            .confirmationDialog(title, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+                Button(isOne ? "Delete Folder" : "Delete", role: .destructive) {
+                    guard let d = deleting else { return }
+                    store.deleteFolders(d.folders)
+                    if !d.notebooks.isEmpty { store.delete(d.notebooks) }
                 }
+            } message: {
+                if let d = deleting { Text(message(d)) }
             }
+    }
+
+    private var isOne: Bool { deleting.map { $0.folders.count == 1 && $0.notebooks.isEmpty } ?? true }
+
+    private var title: String {
+        guard let d = deleting else { return "" }
+        if isOne { return loc("Delete the folder \"\(d.folders[0].name)\"?") }
+        return d.notebooks.isEmpty ? loc("Delete \(d.folders.count) folders?") : loc("Delete the \(d.folders.count + d.notebooks.count) selected items?")
+    }
+
+    /// What happens to what is inside.
+    private func message(_ d: FolderDeletion) -> String {
+        let count = d.folders.reduce(d.notebooks.count) { $0 + store.contents(of: $1).count }
+        let inside = d.folders.allSatisfy { store.subfolders(of: $0.path).isEmpty } ? "" : loc("The folders inside are deleted too.") + " "
+        if isOne {
+            return inside + (count == 0 ? loc("There are no notebooks in it.")
+                : count == 1 ? loc("Its notebook goes to Recently Deleted for 30 days. Recovering it brings the folder back.")
+                : loc("Its \(count) notebooks go to Recently Deleted for 30 days. Recovering them brings the folder back."))
+        }
+        return inside + (count == 0 ? loc("There are no notebooks in them.")
+            : count == 1 ? loc("One notebook goes to Recently Deleted for 30 days. Recovering it brings its folder back.")
+            : loc("\(count) notebooks go to Recently Deleted for 30 days. Recovering them brings their folders back."))
     }
 }
 
@@ -294,8 +336,10 @@ struct FolderEdit: Identifiable {
     var folder: NotebookFolder?
     /// Where a new one is proposed.
     var parent = ""
-    /// Go into the new folder.
-    var notebooks: [NotebookSummary] = []
+    /// Go into the new folder (see `ListDrag`).
+    var items: [String] = []
+    /// It has to be at the top, to have others inside.
+    var staysAtTop = false
 }
 
 /// Makes a folder, or changes its name, place, color and symbol.
@@ -319,6 +363,7 @@ struct FolderSheet: View {
 
     /// A folder with others inside stays at the top.
     private var places: [NotebookFolder] {
+        if edit.staysAtTop { return [] }
         if let f = edit.folder, !store.subfolders(of: f.path).isEmpty { return [] }
         return store.subfolders(of: "").filter { $0.path != edit.folder?.path }
     }
@@ -411,7 +456,7 @@ struct FolderSheet: View {
             store.change(folder, name: name, parent: parent, color: color, symbol: symbol)
         } else {
             let path = store.addFolder(name, in: parent, color: color, symbol: symbol)
-            if let path, !edit.notebooks.isEmpty { store.move(edit.notebooks, to: path) }
+            if let path, !edit.items.isEmpty { _ = store.drop(edit.items, into: path) }
         }
     }
 }

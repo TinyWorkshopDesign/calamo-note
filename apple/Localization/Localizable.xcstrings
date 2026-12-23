@@ -153,6 +153,16 @@
         }
       }
     },
+    "%lld notebooks go to Recently Deleted for 30 days. Recovering them brings their folders back." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld quaderni vanno in Eliminati di recente per 30 giorni. Se li recuperi, tornano anche le loro cartelle."
+          }
+        }
+      }
+    },
     "%lld notebooks have another password." : {
       "localizations" : {
         "it" : {
@@ -1412,6 +1422,16 @@
         }
       }
     },
+    "Delete %lld folders?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminare %lld cartelle?"
+          }
+        }
+      }
+    },
     "Delete %lld notebooks for good?" : {
       "localizations" : {
         "it" : {
@@ -1468,6 +1488,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Elimina casella di testo"
+          }
+        }
+      }
+    },
+    "Delete the %lld selected items?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminare i %lld elementi selezionati?"
           }
         }
       }
@@ -3377,6 +3407,16 @@
         }
       }
     },
+    "One notebook goes to Recently Deleted for 30 days. Recovering it brings its folder back." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un quaderno va in Eliminati di recente per 30 giorni. Se lo recuperi, torna anche la sua cartella."
+          }
+        }
+      }
+    },
     "Only PDFs can be added to a notebook." : {
       "localizations" : {
         "it" : {
@@ -4358,12 +4398,12 @@
         }
       }
     },
-    "Select Notebooks" : {
+    "Select Items" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seleziona quaderni"
+            "value" : "Seleziona elementi"
           }
         }
       }
@@ -4972,7 +5012,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vengono eliminate anche le cartelle al suo interno."
+            "value" : "Vengono eliminate anche le cartelle all'interno."
           }
         }
       }
@@ -5103,6 +5143,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Non contiene quaderni."
+          }
+        }
+      }
+    },
+    "There are no notebooks in them." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non contengono quaderni."
           }
         }
       }

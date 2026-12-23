@@ -54,6 +54,9 @@ extension NotebookSession: Identifiable {}
 ///   -notation.sidebar NO  hide the sidebar
 ///   -findText <text>  search the library; -openFound <n> opens the last place found after n seconds
 ///   -selectFirst <n>  select the first notebooks of the list
+///   -selectFolders <n>  select its first folders too
+///   -moveSelected <folder>  then move what is selected there
+///   -deleteSelected ask|now  or delete the folders selected
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design

@@ -309,7 +309,8 @@ for Notation alone in the system settings.
 | `-testSpotlight YES` | give a test library to Spotlight too |
 | `-notation.sidebar NO` | hide the sidebar |
 | `-findText <text>` | search the library; with `-openFound <n>`, open the last place found after n seconds |
-| `-selectFirst <n>` | select the first notebooks of the list |
+| `-selectFirst <n>`, `-selectFolders <n>` | select the first notebooks and folders of the list |
+| `-moveSelected <folder>`, `-deleteSelected ask\|now` | then move or delete them |
 | `-showFolder <path>` | open that folder in the list, e.g. `School/Physics` |
 | `-folderDemo YES` | make some folders with colors and symbols |
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
@@ -429,7 +430,10 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   notebook's log, so it syncs; the rules for removing expired packages are in
   `docs/file-format.md`.
 - Select (the check mark) to move, favorite or delete several notebooks at once,
-  or to drag them together onto a folder or the sidebar.
+  or to drag them together onto a folder or the sidebar. Folders can be selected
+  with them, to be moved or deleted; a folder selected together with one inside it
+  counts once. A place is offered only if all the folders fit there (two levels at
+  most). Deleting folders asks first, notebooks alone go at once.
 - Sort menu: last modified, date created or title. Moving a notebook to a
   folder does not count as a modification.
 
