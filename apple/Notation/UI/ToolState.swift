@@ -77,6 +77,9 @@ final class ToolState: ObservableObject {
     static let widthRanges: [ToolKind: ClosedRange<Double>] = [
         .pen: 0.5...10, .pencil: 0.8...12, .highlighter: 4...40, .eraser: 3...48,
     ]
+    private static let defaultSizes: [ToolKind: [Double]] = [
+        .pen: [1, 2, 4], .pencil: [1.4, 2.4, 5], .highlighter: [8, 14, 24], .eraser: [5, 12, 28],
+    ]
     static let defaultToolbox: [ToolKind] = [.pen, .pencil, .highlighter, .eraser, .lasso]
     private static let toolboxKey = "toolbox"
 
@@ -89,6 +92,10 @@ final class ToolState: ObservableObject {
     @Published private(set) var penColors = ToolState.loadColors("colors.pen", ToolState.defaultPenColors)
     @Published private(set) var pencilColors = ToolState.loadColors("colors.pencil", ToolState.defaultPencilColors)
     @Published private(set) var highlighterColors = ToolState.loadColors("colors.highlighter", ToolState.defaultHighlighterColors)
+    /// Three sizes offered for each kind.
+    @Published private var sizesByKind = ToolState.defaultSizes
+    /// The options of the selected tool are open in the bar; working on the page closes them.
+    @Published var showsOptions = false
     /// The size slider is being dragged: show the size preview.
     @Published var adjustingSize = false
 
@@ -104,6 +111,16 @@ final class ToolState: ObservableObject {
         selectedID = first.id
         kind = first.kind
         lastInkID = first.id
+        for (kind, defaults) in Self.defaultSizes {
+            if let saved = UserDefaults.standard.array(forKey: Self.sizesKey(kind)) as? [Double], saved.count == defaults.count {
+                sizesByKind[kind] = saved
+            } else if let width = loaded.first(where: { $0.kind == kind })?.width, !defaults.contains(width) {
+                // The size in use before there were three takes the place of the nearest.
+                let i = defaults.indices.min { abs(log(defaults[$0] / width)) < abs(log(defaults[$1] / width)) }!
+                sizesByKind[kind]![i] = width
+                sizesByKind[kind]!.sort()
+            }
+        }
     }
 
     // MARK: Toolbox persistence
@@ -326,6 +343,25 @@ final class ToolState: ObservableObject {
     /// Size of the current tool if it is of this kind, else of the first one.
     func width(_ tool: ToolKind) -> Double {
         first(tool).width
+    }
+
+    private static func sizesKey(_ kind: ToolKind) -> String { "sizes.\(kind)" }
+
+    /// Sizes offered for the current tool.
+    var sizes: [Double] { sizesByKind[kind] ?? [] }
+
+    /// Offered size matching the current tool's, or -1.
+    var sizeIndex: Int {
+        get { sizes.firstIndex(of: current.width) ?? -1 }
+        set { if sizes.indices.contains(newValue) { current.width = sizes[newValue] } }
+    }
+
+    /// Changes size `index` and the current tool's to a slider position.
+    func resize(to slider: Double, at index: Int) {
+        guard sizes.indices.contains(index) else { return }
+        widthSlider = slider
+        sizesByKind[kind]![index] = current.width
+        UserDefaults.standard.set(sizes, forKey: Self.sizesKey(kind))
     }
 
     /// Slider position 0...1 for the current tool's size (logarithmic, so the

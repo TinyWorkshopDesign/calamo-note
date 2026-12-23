@@ -108,7 +108,7 @@ enum PencilSettings {
     }
 }
 
-/// Toolbar menu to choose the double tap and squeeze actions.
+/// Menu to choose the double tap and squeeze actions.
 struct PencilSettingsMenu: View {
     @AppStorage(PencilSettings.doubleTapKey) private var doubleTap: PencilAction = .system
     @AppStorage(PencilSettings.squeezeKey) private var squeeze: PencilAction = .system
@@ -160,9 +160,8 @@ struct PencilSettingsMenu: View {
             }
             Text("Two-finger tap: undo · Three-finger tap: redo")
         } label: {
-            Image(systemName: "applepencil")
+            Label("Apple Pencil", systemImage: "applepencil")
         }
-        .accessibilityLabel("Apple Pencil settings")
     }
 }
 

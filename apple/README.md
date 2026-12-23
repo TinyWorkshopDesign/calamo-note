@@ -17,9 +17,10 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
+| `Notation/UI/NotebookBar.swift` | the bars floating over an open notebook |
 | `Notation/Canvas/Covers.swift`, `Notation/UI/CoverPicker.swift`, `Notation/UI/CoverZoom.swift` | notebook covers: title over the core's drawing, choice |
 | `Notation/Canvas/Renderer.swift` | Metal: `CAMetalLayer`, 4x MSAA, depth test per stroke, shader compiled at runtime |
-| `Notation/UI/` | notebook list, tool bar, tool presets, choice of the app icon |
+| `Notation/UI/` | notebook list, bars, tool presets, choice of the app icon |
 | `Notation/Assets.xcassets` | app icons, written by `scripts/render-app-icons.swift`: do not edit by hand |
 
 ## Build
@@ -80,7 +81,7 @@ To enable it:
 | `-selftest YES` | draw synthetic strokes (pressure 0.01-0.23, tilt, highlighter, partial erase) through the core |
 | `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
 | `-selftestLasso YES` | with `-selftest`: lasso and rotate the green shapes |
-| `-sizePreview YES` | show the size preview bubble |
+| `-sizePreview YES` | show the size preview bubble (with `-showPalette YES`) |
 | `-writingHand left` | preset the writing hand (skips the first-launch question) |
 | `-toolboxDemo YES` | add a blue copy of the pen to the toolbox |
 | `-selftestPages YES` | with `-selftest`: add an A5 landscape cream grid copy of page 1 |
@@ -102,16 +103,31 @@ To enable it:
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
 | `-showFolder <name>` | open that folder in the list |
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
+| `-testTool <kind>` | select a tool, e.g. `eraser` or `lasso` |
+| `-showOptions YES` | open the options of the selected tool |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
+
+## Bars
+
+- The canvas fills the window and scrolls under three floating bars: back; the
+  tools; undo, redo, more (page, notebook and Apple Pencil settings), add page
+  and all pages. Narrow windows have the tools on a second line. The first page
+  starts below them, with the notebook's title above it: tap it to rename.
+- Tap the selected tool to open its options under the tools: colors, three
+  sizes, type and line. They close when you write, scroll or tap on the page, or
+  tap the tool again. Tap a selected color or size to change it.
+- The page number appears at the bottom for a moment when the page changes.
+- In dark mode the surroundings of the pages are dark; paper keeps its color.
 
 ## Tools
 
-- Toolbox: the tool bar shows a list of tools, each with its own type, color,
-  size and line style; a colored bar under the icon tells copies apart. Tap
-  the selected tool for its options: type/line/pressure, Duplicate, Move
-  Left/Right, Remove, Customize Toolbox (reorder by dragging, swipe to remove,
-  add tools, reset). Color swatches are shared per kind. Saved in UserDefaults.
-- Pen (tap the selected pen icon to pick its type), with types: felt pen (clear pressure taper), ballpoint (even width),
+- Toolbox: the bar shows a list of tools, each with its own type, color, size
+  and line style; a colored bar under the icon tells copies apart. Touch and
+  hold or right click a tool for type/line/pressure, Duplicate, Move
+  Left/Right, Remove, Customize Toolbox (also at the end of the bar: reorder by
+  dragging, swipe to remove, add tools, reset). Color swatches and sizes are
+  shared per kind. Saved in UserDefaults.
+- Pen, with types (the line at the end of its options): felt pen (clear pressure taper), ballpoint (even width),
   fountain pen (italic nib: width follows the stroke direction), brush pen
   (strong pressure and tilt response, tapered ends).
 - Pencil: graphite on a procedural paper tooth (`Canvas/PaperTexture.swift`,
@@ -120,8 +136,8 @@ To enable it:
   writing angles the lead touches with an ellipse elongated in the lean
   direction (azimuth), so shading is wide across the lean, narrower along it,
   and lighter.
-- Highlighter (under all ink; tap the selected icon for line style and
-  pressure sensitivity), eraser (partial or whole stroke).
+- Highlighter (under all ink; line style and pressure sensitivity at the end
+  of its options), eraser (partial or whole stroke).
 - Pen and highlighter lines can be solid, dashed or dotted.
 - Apple Pencil menu > Draw with Finger: one finger draws, two fingers scroll.
 - Writing hand: asked at first launch (Apple Pencil menu > Writing Hand to
@@ -246,7 +262,7 @@ swiftc -O scripts/render-app-icons.swift -o ~/.cache/build/notation/render-app-i
 - Pencil draws or erases; fingers scroll and pinch-zoom (pan and pinch only accept
   direct touches; both are disabled while the Pencil is down).
 - Pencil double tap and squeeze (Apple Pencil Pro) run an action chosen in the
-  tool bar's Apple Pencil menu: system setting (default), eraser on/off,
+  Apple Pencil menu (under More): system setting (default), eraser on/off,
   eraser while squeezing (squeeze only: eraser while held, previous tool on
   release), switch to previous tool, show tool palette (floating, above the
   Pencil tip), undo, or off. "System setting" follows Settings > Apple Pencil.

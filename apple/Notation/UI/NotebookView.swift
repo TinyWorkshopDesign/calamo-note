@@ -2,7 +2,7 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// An open notebook: tool bar and canvas.
+/// An open notebook: the canvas, with the bars floating over it.
 struct NotebookView: View {
     @ObservedObject var session: NotebookSession
     var onClose: () -> Void
@@ -43,18 +43,28 @@ struct NotebookView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            if searching {
-                SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } }, onClose: endSearch)
+        GeometryReader { geo in
+            let inset = geo.safeAreaInsets.top + BarMetrics.height(width: geo.size.width, searching: searching)
+            ZStack(alignment: .top) {
+                CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset, title: title,
+                                    shownPage: $shownPage, scrollRequest: $scrollRequest,
+                                    onPencilGesture: handlePencil, onFinishedErasing: finishedErasing, onTitle: rename)
+                    .overlay { SelectionMenu(controller: canvas, top: inset) }
+                    .overlay { floatingPalette }
+                    .ignoresSafeArea()
+                VStack(spacing: BarMetrics.spacing) {
+                    bars(compact: BarMetrics.isCompact(geo.size.width))
+                    if searching {
+                        SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } }, onClose: endSearch)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, BarMetrics.top)
             }
-            Divider()
-            CanvasRepresentable(session: session, tools: tools, controller: canvas, shownPage: $shownPage,
-                                scrollRequest: $scrollRequest,
-                                onPencilGesture: handlePencil, onFinishedErasing: finishedErasing)
-                .ignoresSafeArea(edges: .bottom)
-                .overlay { SelectionMenu(controller: canvas) }
-                .overlay { floatingPalette }
+            .overlay(alignment: .bottom) {
+                PageIndicator(page: shownPage, count: pages.count) { showingPages = true }
+                    .padding(.bottom, 8)
+            }
         }
         // Cleared: the next search starts from the page now in view.
         .onChange(of: search.query) { if search.query.isEmpty { search.startPage = shownPage } }
@@ -87,6 +97,12 @@ struct NotebookView: View {
         .onAppear {
             // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze).
             if UserDefaults.standard.bool(forKey: "showPalette") { paletteAt = CGPoint(x: 420, y: 560) }
+            // Debug: `-testTool <kind>` selects a tool, e.g. eraser.
+            if let name = UserDefaults.standard.string(forKey: "testTool"), let slot = tools.slots.first(where: { "\($0.kind)" == name }) {
+                tools.select(id: slot.id)
+            }
+            // Debug: `-showOptions YES` opens the options of the tool.
+            if UserDefaults.standard.bool(forKey: "showOptions") { tools.showsOptions = true }
             // Debug: `-toolboxDemo YES` adds a blue copy of the pen.
             if UserDefaults.standard.bool(forKey: "toolboxDemo"), tools.slots.filter({ $0.kind == .pen }).count == 1,
                let pen = tools.slots.first(where: { $0.kind == .pen }) {
@@ -209,10 +225,11 @@ struct NotebookView: View {
         }
     }
 
-    /// Long titles are cut so the tools keep their room.
-    private static func shortTitle(_ title: String) -> String {
-        if title.isEmpty { return "Untitled" }
-        return title.count > 22 ? String(title.prefix(21)) + "…" : title
+    private var title: String { session.info.title.isEmpty ? "Untitled" : session.info.title }
+
+    private func rename() {
+        newTitle = session.info.title
+        renaming = true
     }
 
     private var pages: [PageInfo] { session.info.pages }
@@ -272,7 +289,7 @@ struct NotebookView: View {
                 let size = geo.size
                 // Above the Pencil tip, kept on screen; centered if the tip is unknown.
                 let x = p.x < 0 ? size.width / 2 : min(max(p.x, 280), size.width - 280)
-                let y = p.y < 0 ? size.height / 2 : min(max(p.y - 70, 40), size.height - 40)
+                let y = p.y < 0 ? size.height / 2 : min(max(p.y - 70, 60), size.height - 40)
                 ZStack {
                     Color.black.opacity(0.001)
                         .onTapGesture { paletteAt = nil }
@@ -290,74 +307,84 @@ struct NotebookView: View {
     }
     private var currentPage: PageInfo? { pages.indices.contains(shownPage) ? pages[shownPage] : pages.last }
 
-    private var toolbar: some View {
-        HStack(spacing: 12) {
-            Button {
-                onClose()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .frame(width: 28, height: 32)
+    private func bars(compact: Bool) -> some View {
+        BarLayout(compact: compact) {
+            Button(action: onClose) {
+                BarIcon(symbol: "arrow.left").frame(width: BarMetrics.row)
             }
             .accessibilityLabel("Notebooks")
-            Button {
-                newTitle = session.info.title
-                renaming = true
-            } label: {
-                Text(Self.shortTitle(session.info.title))
-                    .font(.headline)
-                    .lineLimit(1)
-                    .foregroundStyle(.primary)
-            }
-            .layoutPriority(1)
+            .barSurface(Circle())
 
-            // Scrolls sideways when the window is too narrow for every tool.
-            ScrollView(.horizontal, showsIndicators: false) {
-                ToolPalette(tools: tools)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 6)
-            }
-            .frame(maxWidth: .infinity)
-            .layoutPriority(-1)
-
-            Button { session.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                .disabled(!session.info.canUndo)
-                .accessibilityLabel("Undo")
-            Button { session.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                .disabled(!session.info.canRedo)
-                .accessibilityLabel("Redo")
-            // Only imported documents have text to search.
-            if pages.contains(where: { $0.background != nil }) {
-                Button { searching ? endSearch() : beginSearch() } label: { Image(systemName: "magnifyingglass") }
-                    .keyboardShortcut("f", modifiers: .command)
-                    .accessibilityLabel("Search")
+            ToolPanel(tools: tools, scale: { canvas.canvas?.fitScale ?? 1.3 }) {
+                insertMenu
+                // Only imported documents have text to search.
+                if pages.contains(where: { $0.background != nil }) {
+                    Button { searching ? endSearch() : beginSearch() } label: { BarIcon(symbol: "magnifyingglass") }
+                        .keyboardShortcut("f", modifiers: .command)
+                        .accessibilityLabel("Search")
+                }
             }
 
-            PencilSettingsMenu()
-            exportMenu
-            pageMenu
+            HStack(spacing: 0) {
+                Button { session.undo() } label: { BarIcon(symbol: "arrow.uturn.backward").opacity(session.info.canUndo ? 1 : 0.3) }
+                    .disabled(!session.info.canUndo)
+                    .accessibilityLabel("Undo")
+                Button { session.redo() } label: { BarIcon(symbol: "arrow.uturn.forward").opacity(session.info.canRedo ? 1 : 0.3) }
+                    .disabled(!session.info.canRedo)
+                    .accessibilityLabel("Redo")
+                moreMenu
+                Button(action: addPage) { BarIcon(symbol: "doc.badge.plus") }
+                    .accessibilityLabel("Add Page After")
+                Button { showingPages = true } label: { BarIcon(symbol: "square.on.square") }
+                    .accessibilityLabel("All Pages")
+            }
+            .padding(.horizontal, 6)
+            .barSurface(Capsule())
         }
-        .font(.title3)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .tint(.primary)
     }
 
-    private var exportMenu: some View {
+    private func addPage() {
+        if let i = session.insertPage(after: currentPage?.id) { scrollRequest = ScrollRequest(page: i) }
+    }
+
+    private var insertMenu: some View {
         Menu {
-            Button {
-                export(.pdf)
-            } label: {
-                Label("Export PDF (All Pages)", systemImage: "doc.richtext")
+            Button(action: addPage) {
+                Label("Add Page After", systemImage: "doc.badge.plus")
             }
             Button {
-                export(.png)
+                importingPDF = true
             } label: {
-                Label("Export Page \(shownPage + 1) as Image", systemImage: "photo")
+                Label("Insert PDF…", systemImage: "doc.richtext")
+            }
+            if DocumentCamera.isSupported {
+                Button {
+                    scanning = true
+                } label: {
+                    Label("Scan Pages…", systemImage: "doc.viewfinder")
+                }
             }
         } label: {
-            Image(systemName: "square.and.arrow.up")
+            BarIcon(symbol: "plus.circle")
         }
-        .accessibilityLabel("Export")
+        .accessibilityLabel("Insert")
+    }
+
+    @ViewBuilder
+    private var exportItems: some View {
+        Button {
+            export(.pdf)
+        } label: {
+            Label("Export PDF (All Pages)", systemImage: "square.and.arrow.up")
+        }
+        Button {
+            export(.png)
+        } label: {
+            Label("Export Page \(shownPage + 1) as Image", systemImage: "photo")
+        }
     }
 
     private func export(_ kind: Exporter.Kind) {
@@ -370,83 +397,55 @@ struct NotebookView: View {
         }
     }
 
-    private var pageMenu: some View {
+    private var moreMenu: some View {
         Menu {
-            Section {
-                Button {
-                    showingPages = true
-                } label: {
-                    Label("All Pages…", systemImage: "square.grid.2x2")
-                }
-                Button {
-                    showingPaper = true
-                } label: {
-                    Label("Paper…", systemImage: "doc.badge.gearshape")
-                }
-            }
             if let page = currentPage {
-                Section("Page \(shownPage + 1) template") {
-                    ForEach(PageTemplate.allCases) { t in
-                        Button {
-                            session.setTemplate(t, page: page.id)
+                Section("Page \(shownPage + 1) of \(pages.count)") {
+                    Picker(selection: Binding(get: { page.template }, set: { session.setTemplate($0, page: page.id) })) {
+                        ForEach(PageTemplate.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                    } label: {
+                        Label("Template", systemImage: "squareshape.split.3x3")
+                    }
+                    .pickerStyle(.menu)
+                    Button {
+                        showingPaper = true
+                    } label: {
+                        Label("Paper…", systemImage: "doc.badge.gearshape")
+                    }
+                    if page.background != nil {
+                        Menu {
+                            RotateMenuItems(session: session, page: page)
                         } label: {
-                            Label(t.title, systemImage: page.template == t ? "checkmark" : t.symbol)
+                            Label("Rotate", systemImage: "rotate.right")
                         }
                     }
-                }
-            }
-            Section {
-                Button {
-                    if let i = session.insertPage(after: currentPage?.id) { scrollRequest = ScrollRequest(page: i) }
-                } label: {
-                    Label("Add Page After", systemImage: "plus.rectangle.portrait")
-                }
-                Button {
-                    importingPDF = true
-                } label: {
-                    Label("Insert PDF…", systemImage: "doc.richtext")
-                }
-                if DocumentCamera.isSupported {
-                    Button {
-                        scanning = true
-                    } label: {
-                        Label("Scan Pages…", systemImage: "doc.viewfinder")
-                    }
-                }
-                if let page = currentPage, page.background != nil {
-                    Menu {
-                        RotateMenuItems(session: session, page: page)
-                    } label: {
-                        Label("Rotate", systemImage: "rotate.right")
-                    }
-                }
-                if let page = currentPage {
                     Button {
                         if let i = session.duplicatePage(page.id) { scrollRequest = ScrollRequest(page: i) }
                     } label: {
                         Label("Duplicate Page", systemImage: "plus.square.on.square")
                     }
-                }
-                if let page = currentPage, pages.count > 1 {
-                    Button(role: .destructive) {
-                        session.deletePage(page.id)
-                    } label: {
-                        Label("Delete Page", systemImage: "trash")
+                    if pages.count > 1 {
+                        Button(role: .destructive) {
+                            session.deletePage(page.id)
+                        } label: {
+                            Label("Delete Page", systemImage: "trash")
+                        }
                     }
                 }
             }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "doc.on.doc")
-                Text("\(min(shownPage + 1, max(pages.count, 1))) / \(pages.count)")
-                    .font(.subheadline.monospacedDigit())
+            Section("Notebook") {
+                Button(action: rename) { Label("Rename…", systemImage: "character.cursor.ibeam") }
+                exportItems
             }
-            .fixedSize()
+            Section { PencilSettingsMenu() }
+        } label: {
+            BarIcon(symbol: "ellipsis.circle")
         }
+        .accessibilityLabel("More")
     }
 }
 
-/// Tools, colors and sizes; used in the tool bar and as the floating palette.
+/// Tools, colors and sizes on one line: the floating palette.
 struct ToolPalette: View {
     @ObservedObject var tools: ToolState
     /// Called after a choice (the floating palette closes).
@@ -472,24 +471,24 @@ struct ToolPalette: View {
                 .frame(width: 150)
             } else {
                 ForEach(Array(tools.colors.enumerated()), id: \.offset) { i, rgba in
-                    Button {
-                        tools.colorIndex = i
-                        onPick()
+                    // Long press: pick any color for this swatch.
+                    Menu {
+                        Button {
+                            editingColor = SwatchEdit(index: i, rgba: rgba)
+                        } label: {
+                            Label("Edit Color", systemImage: "eyedropper")
+                        }
                     } label: {
                         Circle()
                             .fill(Color(rgba: tools.kind == .highlighter ? (rgba | 0xFF) & 0xFFFFFFB0 : rgba))
                             .frame(width: 22, height: 22)
                             .overlay(Circle().stroke(Color.accentColor, lineWidth: tools.colorIndex == i ? 2.5 : 0).padding(-4))
                     }
-                    .accessibilityLabel("Color \(i + 1)")
-                    // Long press: pick any color for this swatch.
-                    .contextMenu {
-                        Button {
-                            editingColor = SwatchEdit(index: i, rgba: rgba)
-                        } label: {
-                            Label("Edit Color", systemImage: "eyedropper")
-                        }
+                    primaryAction: {
+                        tools.colorIndex = i
+                        onPick()
                     }
+                    .accessibilityLabel("Color \(i + 1)")
                 }
             }
             if tools.kind != .lasso {
@@ -521,7 +520,8 @@ struct ToolPalette: View {
             }
         if selected {
             Menu {
-                slotOptions(slot)
+                SlotStyleItems(tools: tools, slot: slot)
+                SlotActionItems(tools: tools, slot: slot) { customizing = true }
             } label: {
                 icon.overlay(alignment: .bottomTrailing) {
                     Image(systemName: "chevron.down")
@@ -540,33 +540,58 @@ struct ToolPalette: View {
             .accessibilityLabel(slot.title)
         }
     }
+}
 
-    @ViewBuilder
-    private func slotOptions(_ slot: ToolSlot) -> some View {
+/// Menu items: type, line and pressure of a tool.
+struct SlotStyleItems: View {
+    @ObservedObject var tools: ToolState
+    var slot: ToolSlot
+
+    /// Of this tool, which may not be the selected one.
+    private func value<T>(_ key: WritableKeyPath<ToolSlot, T>) -> Binding<T> {
+        Binding(get: { (tools.slots.first { $0.id == slot.id } ?? slot)[keyPath: key] },
+                set: { new in
+                    guard var changed = tools.slots.first(where: { $0.id == slot.id }) else { return }
+                    changed[keyPath: key] = new
+                    tools.current = changed
+                })
+    }
+
+    var body: some View {
         switch slot.kind {
         case .pen:
-            Picker("Pen type", selection: $tools.penType) {
+            Picker("Pen type", selection: value(\.penType)) {
                 ForEach(ToolState.penTypes) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
-            Picker("Line", selection: $tools.penDash) {
+            Picker("Line", selection: value(\.dash)) {
                 ForEach(LineDash.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
             .pickerStyle(.menu)
         case .highlighter:
-            Picker("Line", selection: $tools.highlighterDash) {
+            Picker("Line", selection: value(\.dash)) {
                 ForEach(LineDash.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
-            Toggle(isOn: $tools.highlighterPressure) {
+            Toggle(isOn: value(\.pressure)) {
                 Label("Pressure Sensitive", systemImage: "hand.point.up.left")
             }
         case .eraser:
-            Picker("Eraser", selection: $tools.eraserPartial) {
+            Picker("Eraser", selection: value(\.eraserPartial)) {
                 Text("Partial").tag(true)
                 Text("Whole Strokes").tag(false)
             }
         case .pencil, .lasso:
             EmptyView()
         }
+    }
+}
+
+/// Menu items: the tool in the toolbox.
+struct SlotActionItems: View {
+    @ObservedObject var tools: ToolState
+    var slot: ToolSlot
+    var customize: () -> Void
+
+    var body: some View {
         Section {
             Button {
                 tools.duplicate(slot.id)
@@ -592,7 +617,7 @@ struct ToolPalette: View {
             }
         }
         Button {
-            customizing = true
+            customize()
         } label: {
             Label("Customize Toolbox…", systemImage: "slider.horizontal.3")
         }
@@ -628,7 +653,7 @@ struct ToolboxEditor: View {
                     .onMove { tools.move(fromOffsets: $0, toOffset: $1) }
                     .onDelete { tools.remove(atOffsets: $0) }
                 } footer: {
-                    Text("Drag to reorder, swipe to remove. Duplicate a tool from its menu to keep several pens or highlighters with different colors and sizes.")
+                    Text("Drag to reorder, swipe to remove. Touch and hold a tool in the bar to duplicate it, and keep several pens or highlighters with different colors and sizes.")
                 }
             }
             .environment(\.editMode, .constant(.active))
@@ -667,10 +692,14 @@ struct CanvasRepresentable: UIViewRepresentable {
     let session: NotebookSession
     let tools: ToolState
     let controller: CanvasController
+    /// Height covered by the bars.
+    var topInset: CGFloat
+    var title: String
     @Binding var shownPage: Int
     @Binding var scrollRequest: ScrollRequest?
     var onPencilGesture: (PencilGesture, CGPoint?) -> Bool
     var onFinishedErasing: () -> Void
+    var onTitle: () -> Void
 
     @MainActor final class Coordinator: NSObject, CanvasViewDelegate {
         var parent: CanvasRepresentable
@@ -694,6 +723,12 @@ struct CanvasRepresentable: UIViewRepresentable {
             parent.onPencilGesture(gesture, location)
         }
 
+        func canvasViewDidTapTitle(_ canvas: CanvasView) { parent.onTitle() }
+
+        func canvasViewWasTouched(_ canvas: CanvasView) {
+            if parent.tools.showsOptions { parent.tools.showsOptions = false }
+        }
+
         func canvasViewDidFinishErasing(_ canvas: CanvasView) {
             parent.onFinishedErasing()
         }
@@ -704,6 +739,8 @@ struct CanvasRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> CanvasView {
         let canvas = CanvasView(frame: .zero)
         canvas.delegate = context.coordinator
+        canvas.topInset = topInset
+        canvas.title = title
         let tools = self.tools
         canvas.currentTool = { tools.selection }
         canvas.attach(session)
@@ -724,6 +761,8 @@ struct CanvasRepresentable: UIViewRepresentable {
 
     func updateUIView(_ canvas: CanvasView, context: Context) {
         context.coordinator.parent = self
+        canvas.topInset = topInset
+        canvas.title = title
         if let r = scrollRequest, r != context.coordinator.lastScroll {
             context.coordinator.lastScroll = r
             DispatchQueue.main.async { canvas.scrollToPage(r.page, animated: true) }
@@ -744,13 +783,15 @@ final class CanvasController: ObservableObject {
 /// Floating actions above a lasso selection, or a Paste button after a tap.
 struct SelectionMenu: View {
     @ObservedObject var controller: CanvasController
+    /// Height covered by the bars.
+    var top: CGFloat
 
     var body: some View {
         GeometryReader { geo in
             if let f = controller.selectionFrame {
                 bar
                     .position(x: min(max(f.midX, 230), geo.size.width - 230),
-                              y: f.minY > 90 ? f.minY - 60 : min(f.maxY + 40, geo.size.height - 30))
+                              y: f.minY > top + 90 ? f.minY - 60 : min(max(f.maxY + 40, top + 30), geo.size.height - 30))
             } else if let p = controller.pasteOffer {
                 Button {
                     controller.canvas?.paste(at: p)
@@ -762,7 +803,7 @@ struct SelectionMenu: View {
                 }
                 .background(.regularMaterial, in: Capsule())
                 .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
-                .position(x: p.x, y: max(p.y - 40, 24))
+                .position(x: p.x, y: max(p.y - 40, top + 24))
             }
         }
     }
@@ -869,10 +910,23 @@ struct SizePreview: View {
     @ObservedObject var tools: ToolState
     /// Screen points per page point at fit zoom.
     var scale: CGFloat
+    /// On a surface of its own.
+    var floating = true
 
     var body: some View {
+        if floating {
+            sample
+                .padding(12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .shadow(color: .black.opacity(0.15), radius: 10, y: 3)
+        } else {
+            sample
+        }
+    }
+
+    private var sample: some View {
         let width = tools.width(tools.kind)
-        VStack(spacing: 6) {
+        return VStack(spacing: 6) {
             ZStack {
                 if tools.kind == .eraser {
                     Circle()
@@ -892,13 +946,10 @@ struct SizePreview: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.15), radius: 10, y: 3)
     }
 }
 
-private struct Wave: Shape {
+struct Wave: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.midY))
