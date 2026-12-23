@@ -1,6 +1,7 @@
 //! An open notebook: merged state of all device logs, local edits, undo/redo,
 //! the stroke being drawn and render meshes.
 
+use crate::cover::Cover;
 use crate::document::{redo_form, Document, Page, StrokeEntry};
 use crate::erase::{self, Eraser};
 use crate::ink::{RawSample, StrokeBuilder};
@@ -62,8 +63,9 @@ pub struct NotebookInfo {
     pub title: String,
     /// Folder the notebook is listed in ("" = none).
     pub folder: String,
+    pub cover: Cover,
     pub created: u64,
-    /// Last change to the notebook itself (moving it between folders is not one).
+    /// Last change to the notebook itself (folder and cover do not count).
     pub modified: u64,
     pub pages: Vec<PageInfo>,
     pub can_undo: bool,
@@ -309,6 +311,13 @@ impl Notebook {
     pub fn set_folder(&mut self, folder: &str) {
         if self.doc.folder.value != folder {
             self.commit(vec![Change::SetFolder { folder: folder.into() }]);
+        }
+    }
+
+    /// Changes the cover. Not an undoable action.
+    pub fn set_cover(&mut self, cover: Cover) {
+        if self.doc.cover.value != cover {
+            self.commit(vec![Change::SetCover { cover }]);
         }
     }
 
@@ -643,10 +652,11 @@ impl Notebook {
             title: self.doc.title.value.clone(),
             created: self.manifest.created,
             folder: self.doc.folder.value.clone(),
+            cover: self.doc.cover.value.clone(),
             modified: self
                 .ops
                 .iter()
-                .filter(|o| !o.changes.iter().all(|c| matches!(c, Change::SetFolder { .. })))
+                .filter(|o| !o.changes.iter().all(|c| matches!(c, Change::SetFolder { .. } | Change::SetCover { .. })))
                 .map(|o| o.time)
                 .max()
                 .unwrap_or(self.manifest.created),

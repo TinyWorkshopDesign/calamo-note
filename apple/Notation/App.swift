@@ -21,7 +21,9 @@ extension NotebookSession: Identifiable {}
 ///   -importPhoto <path>  the same from a photo, as if scanned with the camera
 ///   -fileFirst <name>  move the most recent notebook outside folders into that folder
 ///   -showFolder <name>  open that folder in the list
-///   -showIcons YES    open the choice of the app icon
+///   -showNew YES      open the sheet for a new notebook
+///   -coverDemo YES    make a folder with a notebook for every cover design
+///   -showIcons YES   open the choice of the app icon
 ///   -testIcon <asset>  take that icon
 ///   -selftest YES     draw synthetic strokes into the opened notebook
 ///   -fingerDraws YES  fingers draw too (simulator has no Pencil); scrolling then needs two fingers
@@ -74,6 +76,11 @@ struct RootView: View {
                 Task { store.move([first], to: name) }
                 return
             }
+            if UserDefaults.standard.bool(forKey: "coverDemo") {
+                autoOpened = true
+                Task { makeCoverDemo() }
+                return
+            }
             if let name = UserDefaults.standard.string(forKey: "showFolder") {
                 autoOpened = true
                 path = [FolderRoute(name: name)]
@@ -105,6 +112,20 @@ struct RootView: View {
                 open(url)
             }
         }
+    }
+
+    /// A folder with a notebook for every cover design, labels and title lengths mixed.
+    private func makeCoverDemo() {
+        let folder = "Cover Demo"
+        let titles = ["Diary", "Physics", "Notes on Thermodynamics", "旅の記録", "Internationalization", "Recipes",
+                      "A rather long title that needs several lines to be read in full"]
+        for (i, d) in Covers.catalog.enumerated() {
+            let label = i % 3 == 2 ? d.label + ((CoverLabel(rawValue: d.label)?.hasCorners == true) ? CoverLabel.round : "") : ""
+            let cover = CoverInfo(design: d.id, color: d.variants[i % d.variants.count].color, label: label)
+            _ = store.create(title: titles[i % titles.count], template: PageTemplate.allCases[i % PageTemplate.allCases.count],
+                             cover: CoverDraft(cover: cover), folder: folder)
+        }
+        path = [FolderRoute(name: folder)]
     }
 
     private func open(_ url: URL) {

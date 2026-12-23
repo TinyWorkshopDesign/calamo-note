@@ -9,6 +9,7 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+use notation_core::cover::{self, Cover, CoverImage};
 use notation_core::geometry::Affine;
 use notation_core::mesh::{self, Mesh, Vertex};
 use notation_core::{Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
@@ -272,6 +273,138 @@ pub unsafe extern "C" fn nt_notebook_set_title(nb: *mut NtNotebook, title: *cons
 pub unsafe extern "C" fn nt_notebook_set_folder(nb: *mut NtNotebook, folder: *const c_char) {
     if let Some(f) = str_arg(folder) {
         (*nb).nb.set_folder(f);
+    }
+}
+
+/// Cover as JSON, see `nt_cover_render`. False if it does not parse.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_set_cover(nb: *mut NtNotebook, cover: *const c_char) -> bool {
+    parse_cover(cover).map(|c| (*nb).nb.set_cover(c)).is_some()
+}
+
+// MARK: - Covers
+
+#[repr(C)]
+pub struct NtCoverImage {
+    pub width: usize,
+    pub height: usize,
+    /// Opaque RGBA, rows from the top, no padding.
+    pub pixels: *const u8,
+    pub title: NtTitleArea,
+}
+
+/// Where the shell writes the title, as fractions of the cover (zero size: nowhere).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NtTitleArea {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub vertical: bool,
+    pub centered: bool,
+    /// 0xRRGGBBAA.
+    pub color: u32,
+}
+
+#[repr(C)]
+struct CoverBox {
+    header: NtCoverImage,
+    pixels: Vec<u8>,
+}
+
+unsafe fn parse_cover(json: *const c_char) -> Option<Cover> {
+    match serde_json::from_str(str_arg(json)?) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            set_error(e);
+            None
+        }
+    }
+}
+
+fn out_cover(image: Option<CoverImage>) -> *mut NtCoverImage {
+    let Some(CoverImage { width, height, pixels, title: t }) = image else {
+        set_error("unknown cover");
+        return ptr::null_mut();
+    };
+    let (w, h) = (cover::COVER_WIDTH as f32, cover::COVER_HEIGHT as f32);
+    let title = NtTitleArea {
+        x: t.x / w, y: t.y / h, width: t.width / w, height: t.height / h,
+        vertical: t.vertical, centered: t.centered, color: t.color,
+    };
+    let mut b = Box::new(CoverBox { header: NtCoverImage { width, height, pixels: ptr::null(), title }, pixels });
+    b.header.pixels = b.pixels.as_ptr();
+    Box::into_raw(b) as *mut NtCoverImage
+}
+
+/// The designs and their colors, as JSON.
+#[no_mangle]
+pub extern "C" fn nt_cover_catalog_json() -> *mut c_char {
+    out_string(serde_json::to_string(&cover::catalog()).unwrap_or_default())
+}
+
+/// Room for the title of a cover, as fractions of its size.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NtTitleRoom {
+    pub usual_width: f32,
+    pub usual_height: f32,
+    pub max_width: f32,
+    pub max_height: f32,
+    pub vertical: bool,
+}
+
+/// Size of a laid out title, as fractions of the cover; zero: not known.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NtTitleSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl NtTitleSize {
+    fn units(self) -> Option<(f32, f32)> {
+        let known = self.width.is_finite() && self.height.is_finite() && self.width > 0.0 && self.height > 0.0;
+        known.then(|| (self.width * cover::COVER_WIDTH as f32, self.height * cover::COVER_HEIGHT as f32))
+    }
+}
+
+/// How large the title may be (thread safe). False: no title, or an unknown design.
+#[no_mangle]
+pub unsafe extern "C" fn nt_cover_title_room(cover: *const c_char, out: *mut NtTitleRoom) -> bool {
+    let Some(r) = parse_cover(cover).and_then(|c| cover::title_room(&c)) else { return false };
+    let (w, h) = (cover::COVER_WIDTH as f32, cover::COVER_HEIGHT as f32);
+    *out = NtTitleRoom {
+        usual_width: r.usual.0 / w, usual_height: r.usual.1 / h,
+        max_width: r.max.0 / w, max_height: r.max.1 / h, vertical: r.vertical,
+    };
+    true
+}
+
+/// Draws a cover (thread safe); `notebook`: id that varies the paper, NULL for the sample.
+/// The label adapts to `title`.
+#[no_mangle]
+pub unsafe extern "C" fn nt_cover_render(cover: *const c_char, notebook: *const c_char, width: usize, title: NtTitleSize) -> *mut NtCoverImage {
+    let Some(c) = parse_cover(cover) else { return ptr::null_mut() };
+    out_cover(cover::render(&c, str_arg(notebook).map(cover::seed_of).unwrap_or(0), width, title.units()))
+}
+
+/// Finishes a photo cover from its picture (opaque RGBA, no padding), cropped by the caller.
+#[no_mangle]
+pub unsafe extern "C" fn nt_cover_render_photo(cover: *const c_char, pixels: *const u8, width: usize, height: usize, title: NtTitleSize) -> *mut NtCoverImage {
+    let Some(c) = parse_cover(cover) else { return ptr::null_mut() };
+    if pixels.is_null() || width > 4096 || height > 4096 {
+        set_error("invalid argument");
+        return ptr::null_mut();
+    }
+    out_cover(cover::render_photo(&c, std::slice::from_raw_parts(pixels, width * height * 4), width, title.units()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_cover_image_free(image: *mut NtCoverImage) {
+    if !image.is_null() {
+        drop(Box::from_raw(image as *mut CoverBox));
     }
 }
 
@@ -613,6 +746,20 @@ mod tests {
             assert!((*m).index_count > 0);
             assert_eq!(std::mem::size_of::<Vertex>(), 28);
             nt_mesh_free(m);
+            let cover = c"{\"design\":\"seigaiha\",\"color\":\"#1f3f68\"}";
+            assert!(nt_notebook_set_cover(nb, cover.as_ptr()));
+            assert!(!nt_notebook_set_cover(nb, c"{".as_ptr()));
+            let image = nt_cover_render(cover.as_ptr(), c"id".as_ptr(), 54, NtTitleSize { width: 0.0, height: 0.0 });
+            assert_eq!(((*image).width, (*image).height), (54, 75));
+            assert!((*image).title.vertical && *(*image).pixels.add(54 * 75 * 4 - 1) == 255);
+            let photo = nt_cover_render_photo(c"{\"design\":\"photo\"}".as_ptr(), (*image).pixels, 54, 75, NtTitleSize { width: 0.5, height: 0.3 });
+            assert!(!photo.is_null());
+            nt_cover_image_free(photo);
+            nt_cover_image_free(image);
+            assert!(nt_cover_render(c"{\"design\":\"?\"}".as_ptr(), ptr::null(), 54, NtTitleSize { width: 0.0, height: 0.0 }).is_null());
+            let mut room = std::mem::zeroed();
+            assert!(nt_cover_title_room(cover.as_ptr(), &mut room) && room.vertical && room.max_width > room.usual_width);
+            assert!(!nt_cover_title_room(c"{}".as_ptr(), &mut room));
             assert_eq!(nt_notebook_flush(nb), 0);
             nt_notebook_free(nb);
             let summary = nt_notebook_summary_json(path.as_ptr());

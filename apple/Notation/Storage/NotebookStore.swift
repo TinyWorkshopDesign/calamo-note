@@ -29,8 +29,10 @@ enum StorageLocation: Equatable {
 struct NotebookSummary: Identifiable, Equatable {
     var url: URL
     var info: NotebookInfo
-    /// First page as drawn, or nil until rendered.
+    /// Cover or first page as drawn, or nil until rendered.
     var thumbnail: UIImage?
+    /// `thumbnail` is a cover.
+    var showsCover = false
     var id: URL { url }
     var title: String { info.title.isEmpty ? "Untitled" : info.title }
 }
@@ -49,8 +51,8 @@ final class NotebookStore: ObservableObject {
     private var metadataQuery: NSMetadataQuery?
     private var rootPresenter: FolderPresenter?
     private var refreshScheduled = false
-    /// Rendered first pages, keyed by package URL; reused while `Thumbnails.key` is unchanged.
-    private var thumbnails: [URL: (key: String, image: UIImage)] = [:]
+    /// Rendered covers and first pages, keyed by package URL; reused while `Thumbnails.key` is unchanged.
+    private var thumbnails: [URL: (key: String, image: UIImage, isCover: Bool)] = [:]
 
     func start() {
         guard location == nil else { return }
@@ -123,7 +125,7 @@ final class NotebookStore: ObservableObject {
         let cached = thumbnails
         Task.detached(priority: .userInitiated) {
             var found: [NotebookSummary] = []
-            var rendered: [URL: (key: String, image: UIImage)] = [:]
+            var rendered: [URL: (key: String, image: UIImage, isCover: Bool)] = [:]
             var error: NSError?
             NSFileCoordinator().coordinate(readingItemAt: root, options: [], error: &error) { url in
                 let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
@@ -133,15 +135,14 @@ final class NotebookStore: ObservableObject {
                     guard let nb = try? CoreNotebook.open(at: item, device: Thumbnails.readerDevice) else { continue }
                     let info = nb.info
                     let key = Thumbnails.key(info)
-                    var image = cached[packageURL].flatMap { $0.key == key ? $0.image : nil }
-                    var complete = true
-                    if image == nil {
-                        image = Thumbnails.shared.render(nb, info: info, package: item)
-                        // Document not downloaded yet: draw it again at the next refresh.
-                        if let bg = info.pages.first?.background { complete = PdfAssets.page(package: item, background: bg) != nil }
+                    if let ready = cached[packageURL], ready.key == key {
+                        rendered[packageURL] = ready
+                        found.append(NotebookSummary(url: packageURL, info: info, thumbnail: ready.image, showsCover: ready.isCover))
+                    } else {
+                        let (image, isCover, complete) = Thumbnails.shared.picture(nb, info: info, package: item)
+                        if let image, complete { rendered[packageURL] = (key, image, isCover) }
+                        found.append(NotebookSummary(url: packageURL, info: info, thumbnail: image, showsCover: isCover))
                     }
-                    if let image, complete { rendered[packageURL] = (key, image) }
-                    found.append(NotebookSummary(url: packageURL, info: info, thumbnail: image))
                 }
             }
             found.sort { $0.info.modified > $1.info.modified }
@@ -207,7 +208,7 @@ final class NotebookStore: ObservableObject {
 
     // MARK: - Notebooks
 
-    func create(title: String, template: PageTemplate = .lined, folder: String = "") -> URL? {
+    func create(title: String, template: PageTemplate = .lined, cover: CoverDraft = CoverDraft(), folder: String = "") -> URL? {
         guard let root = rootURL else { return nil }
         let id = UUID().uuidString
         let url = root.appendingPathComponent("\(id).\(Core.packageExtension)", isDirectory: true)
@@ -217,6 +218,7 @@ final class NotebookStore: ObservableObject {
             do {
                 let nb = try CoreNotebook.create(at: url, device: DeviceIdentity.id, id: id, title: title, template: template)
                 nb.setFolder(folder)
+                nb.setCover(try Self.store(cover, in: url))
                 try nb.flush()
                 created = url
             } catch {
@@ -278,6 +280,38 @@ final class NotebookStore: ObservableObject {
     func rename(_ notebook: NotebookSummary, to title: String) {
         edit(notebook) { $0.setTitle(title) }
         refresh()
+    }
+
+    func setCover(_ draft: CoverDraft, of notebook: NotebookSummary) {
+        do {
+            let cover = try Self.store(draft, in: notebook.url)
+            edit(notebook) { $0.setCover(cover) }
+        } catch {
+            lastError = error.localizedDescription
+        }
+        refresh()
+    }
+
+    /// Copies the picture of a photo cover into the package. Like every asset it
+    /// is never changed; an old one stays, another device may still show it.
+    private static func store(_ draft: CoverDraft, in package: URL) throws -> CoverInfo {
+        guard draft.cover.isPhoto, let photo = draft.photo else { return draft.cover }
+        var cover = draft.cover
+        let path = "\(PdfAssets.directory)/\(UUID().uuidString).jpg"
+        let dest = package.appendingPathComponent(path)
+        var coordinationError: NSError?
+        var copied: Result<Void, Error> = .failure(CoreError(message: "Could not save the picture."))
+        NSFileCoordinator().coordinate(writingItemAt: dest, options: .forReplacing, error: &coordinationError) { dest in
+            copied = Result {
+                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: photo, to: dest)
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        try copied.get()
+        try? FileManager.default.removeItem(at: photo)
+        cover.asset = path
+        return cover
     }
 
     /// Changes a notebook that is not open. Done at once: opening it before the

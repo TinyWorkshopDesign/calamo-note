@@ -210,11 +210,8 @@ struct PaperSettingsView: View {
         NavigationStack {
             Form {
                 Section("Template") {
-                    Picker("Template", selection: Binding(get: { page?.template ?? .blank },
-                                                          set: { session.setTemplate($0, page: pageID) })) {
-                        ForEach(PageTemplate.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    TemplateChooser(template: Binding(get: { page?.template ?? .blank },
+                                                      set: { session.setTemplate($0, page: pageID) }))
                     HStack {
                         Text("Spacing")
                         Slider(value: Binding(get: { paper.spacing == 0 ? defaultSpacing : paper.spacing },
@@ -287,6 +284,9 @@ struct PaperSettingsView: View {
     private var defaultSpacing: CGFloat {
         switch page?.template {
         case .lined: return 26
+        // By default twenty squares a column, whatever the paper: about this on A4.
+        case .genkoyoshi: return paper.isLandscape ? 25 : 38
+        case .vertical: return 34
         default: return 20
         }
     }

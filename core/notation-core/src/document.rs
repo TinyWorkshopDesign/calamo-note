@@ -4,6 +4,7 @@
 //! the operation that set it, so applying the same set of operations always gives
 //! the same state, whatever order the device logs were read in.
 
+use crate::cover::Cover;
 use crate::model::{Background, PageTemplate, Paper, Stroke};
 use crate::ops::{Change, Op, OpId};
 use crate::placement::{turned_paper, Placement};
@@ -79,6 +80,7 @@ pub struct Document {
     pub title: Register<String>,
     /// Folder the notebook is listed in ("" = none).
     pub folder: Register<String>,
+    pub cover: Register<Cover>,
     /// All pages (including deleted ones) in creation order.
     pub pages: Vec<Page>,
     page_index: HashMap<String, usize>,
@@ -91,6 +93,7 @@ impl Default for Document {
         Document {
             title: Register::new(String::new(), OpId::zero()),
             folder: Register::new(String::new(), OpId::zero()),
+            cover: Register::new(Cover::default(), OpId::zero()),
             pages: Vec::new(),
             page_index: HashMap::new(),
             strokes: HashMap::new(),
@@ -184,6 +187,9 @@ impl Document {
             }
             Change::SetFolder { folder } => {
                 self.folder.set(folder.clone(), id);
+            }
+            Change::SetCover { cover } => {
+                self.cover.set(cover.clone(), id);
             }
             Change::AddPage { page, template, position, paper, background, rotation } => {
                 if self.page_index.contains_key(page) {
@@ -294,6 +300,7 @@ impl Document {
             .filter_map(|c| match c {
                 Change::SetTitle { .. } => Some(Change::SetTitle { title: self.title.value.clone() }),
                 Change::SetFolder { .. } => Some(Change::SetFolder { folder: self.folder.value.clone() }),
+                Change::SetCover { .. } => Some(Change::SetCover { cover: self.cover.value.clone() }),
                 Change::AddPage { page, .. } => Some(Change::SetPageVisible { page: page.clone(), visible: false }),
                 Change::SetPageTemplate { page, .. } => self
                     .page(page)

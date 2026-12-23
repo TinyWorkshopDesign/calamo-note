@@ -4,6 +4,7 @@
 //! Platform independent; the Apple app uses it through `notation-ffi`, and a
 //! future Linux shell can draw the same meshes with wgpu.
 
+pub mod cover;
 pub mod document;
 pub mod erase;
 pub mod geometry;
@@ -16,6 +17,7 @@ pub mod placement;
 pub mod shapes;
 pub mod store;
 
+pub use cover::Cover;
 pub use erase::Eraser;
 pub use ink::RawSample;
 pub use mesh::{Mesh, Vertex};
