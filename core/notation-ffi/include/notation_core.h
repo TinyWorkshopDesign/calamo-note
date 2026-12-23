@@ -94,6 +94,7 @@ char *nt_notebook_info_json(const NtNotebook *nb);
 
 // Edits.
 void nt_notebook_set_title(NtNotebook *nb, const char *title);
+void nt_notebook_set_folder(NtNotebook *nb, const char *folder);  // "" = none
 char *nt_notebook_add_page(NtNotebook *nb, uint32_t tmpl);
 // Inserts a page after `after` (NULL: first); tmpl < 0 copies the previous page's template.
 char *nt_notebook_add_page_after(NtNotebook *nb, const char *after, int32_t tmpl);

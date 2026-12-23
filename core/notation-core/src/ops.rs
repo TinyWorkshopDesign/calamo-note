@@ -78,6 +78,8 @@ impl StrokeRecord {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Change {
     SetTitle { title: String },
+    /// Folder the notebook is listed in ("" = none).
+    SetFolder { folder: String },
     AddPage {
         page: String,
         template: PageTemplate,

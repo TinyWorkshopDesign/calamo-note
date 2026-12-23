@@ -55,6 +55,8 @@ pub struct StrokeEntry {
 #[derive(Clone, Debug)]
 pub struct Document {
     pub title: Register<String>,
+    /// Folder the notebook is listed in ("" = none).
+    pub folder: Register<String>,
     /// All pages (including deleted ones) in creation order.
     pub pages: Vec<Page>,
     page_index: HashMap<String, usize>,
@@ -66,6 +68,7 @@ impl Default for Document {
     fn default() -> Self {
         Document {
             title: Register::new(String::new(), OpId::zero()),
+            folder: Register::new(String::new(), OpId::zero()),
             pages: Vec::new(),
             page_index: HashMap::new(),
             strokes: HashMap::new(),
@@ -144,6 +147,9 @@ impl Document {
         match change {
             Change::SetTitle { title } => {
                 self.title.set(title.clone(), id);
+            }
+            Change::SetFolder { folder } => {
+                self.folder.set(folder.clone(), id);
             }
             Change::AddPage { page, template, position, paper, background } => {
                 if self.page_index.contains_key(page) {
@@ -241,6 +247,7 @@ impl Document {
             .iter()
             .filter_map(|c| match c {
                 Change::SetTitle { .. } => Some(Change::SetTitle { title: self.title.value.clone() }),
+                Change::SetFolder { .. } => Some(Change::SetFolder { folder: self.folder.value.clone() }),
                 Change::AddPage { page, .. } => Some(Change::SetPageVisible { page: page.clone(), visible: false }),
                 Change::SetPageTemplate { page, .. } => self
                     .page(page)

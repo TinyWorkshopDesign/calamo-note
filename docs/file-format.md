@@ -93,6 +93,7 @@ Pages and strokes are named after the operation that created them:
 | `type` | Fields | Effect |
 | --- | --- | --- |
 | `setTitle` | `title` | sets the notebook title (register) |
+| `setFolder` | `folder` | lists the notebook in a folder, `""` for none (register) |
 | `addPage` | `page`, `template`, optional `position`, `paper`, `background` | creates a page, visible, with a template |
 | `setPagePosition` | `page`, `position` | moves a page (register) |
 | `setPagePaper` | `page`, `paper` | sets size, color and ruling spacing (register) |
@@ -100,6 +101,11 @@ Pages and strokes are named after the operation that created them:
 | `setPageVisible` | `page`, `visible` | hides (deletes) or restores a page (register) |
 | `addStroke` | `stroke` | creates a stroke, visible |
 | `setStrokeVisible` | `stroke`, `visible` | hides (erases) or restores a stroke (register) |
+
+Folders are names, not directories: packages never move on disk, so filing a
+notebook on one device can not clash with writing in it on another. A folder
+exists as long as a notebook names it (an app may also remember empty ones on
+the device). `/` is not used in folder names; it is reserved for nesting.
 
 `template` is one of `blank`, `lined`, `grid`, `dotted`.
 

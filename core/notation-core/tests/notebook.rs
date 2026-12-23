@@ -138,6 +138,33 @@ fn devices_merge_deterministically() {
 }
 
 #[test]
+fn folder_merges_and_does_not_count_as_a_modification() {
+    let dir = temp_dir("folder");
+    let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Blank).unwrap();
+    assert_eq!(a.info().folder, "");
+    let modified = a.info().modified;
+    let mut b = Notebook::open(&dir, "bbbb").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    // Filed in different folders at the same time: the same one wins everywhere.
+    a.set_folder("School");
+    b.set_folder("Work");
+    let page = b.page_ids()[0].clone();
+    a.flush().unwrap();
+    b.flush().unwrap();
+    a.reload().unwrap();
+    b.reload().unwrap();
+    assert_eq!(a.info().folder, "Work");
+    assert_eq!(b.info().folder, "Work");
+    assert_eq!(a.info().modified, modified);
+    assert!(!a.can_undo());
+    draw(&mut b, &page, 100.0);
+    assert!(b.info().modified > modified);
+    b.set_folder("");
+    b.flush().unwrap();
+    assert_eq!(Notebook::open(&dir, "cccc").unwrap().info().folder, "");
+}
+
+#[test]
 fn torn_log_line_is_ignored_and_repaired() {
     let dir = temp_dir("torn");
     let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Blank).unwrap();
