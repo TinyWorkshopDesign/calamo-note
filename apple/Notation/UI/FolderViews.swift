@@ -152,6 +152,7 @@ private struct BreadcrumbStep: View {
 
     var body: some View {
         Button(name, action: go)
+            .buttonStyle(.borderless)
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)

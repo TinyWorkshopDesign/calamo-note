@@ -32,6 +32,8 @@ struct LibrarySidebar: View {
                     Button { folderEdit = FolderEdit() } label: {
                         Image(systemName: "plus").font(.footnote.weight(.semibold)).frame(width: 32, height: 32).contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
                     .accessibilityLabel("New Folder")
                     .disabled(store.location == nil)
                 }

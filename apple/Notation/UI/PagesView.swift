@@ -340,9 +340,18 @@ enum Exporter {
                         var box = rect
                         let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size)
                         ctx.beginPage(withBounds: rect, pageInfo: [kCGPDFContextMediaBox as String: boxData])
+                        let cg = ctx.cgContext
+                        // Typed text stays text; the ink goes over it.
+                        let drawWriting = {
+                            TextDrawing.draw(p.texts, in: cg)
+                            // Pages without ink add no image to the file.
+                            if p.strokeCount > 0,
+                               let ink = Thumbnails.shared.renderInk(session.core, page: p, pixelWidth: pixels(p), transparent: true, texts: false) {
+                                UIImage(cgImage: ink).draw(in: rect)
+                            }
+                        }
                         if let bg = p.background, let pdfPage = PdfAssets.page(package: session.url, background: bg) {
-                            // Imported page stays vector (text remains selectable); ink on top.
-                            let cg = ctx.cgContext
+                            // Imported page stays vector (text remains selectable).
                             cg.setFillColor(PdfAssets.cgColor(p.paper.color))
                             cg.fill(rect)
                             cg.saveGState()
@@ -350,11 +359,10 @@ enum Exporter {
                             cg.scaleBy(x: 1, y: -1)
                             PdfAssets.draw(pdfPage, size: rect.size, in: cg)
                             cg.restoreGState()
-                            // Pages without ink add no image to the file.
-                            if p.strokeCount > 0,
-                               let ink = Thumbnails.shared.renderInk(session.core, page: p, pixelWidth: pixels(p), transparent: true) {
-                                UIImage(cgImage: ink).draw(in: rect)
-                            }
+                            drawWriting()
+                        } else if !p.texts.isEmpty, let paper = Thumbnails.shared.renderPaper(page: p, pixelWidth: pixels(p)) {
+                            UIImage(cgImage: paper).draw(in: rect)
+                            drawWriting()
                         } else if let cg = Thumbnails.shared.renderCGImage(session.core, page: p, package: session.url, pixelWidth: pixels(p)) {
                             UIImage(cgImage: cg).draw(in: rect)
                         }

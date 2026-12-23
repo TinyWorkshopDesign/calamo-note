@@ -17,11 +17,23 @@ struct SearchHit: Identifiable, Equatable {
     var before: String
     var match: String
     var after: String
+    /// Set if it is in a text box: its id and the place in its text.
+    var box: (id: String, range: NSRange)?
+
+    static func == (a: SearchHit, b: SearchHit) -> Bool {
+        a.id == b.id && a.rects == b.rects && a.turns == b.turns && a.before == b.before && a.match == b.match && a.after == b.after
+    }
 
     static func id(page: String, at location: Int) -> ID { "\(page)#\(location)" }
 
     /// Where the occurrence is on `page`, which may have been turned since.
     func rects(on page: PageInfo) -> [CGRect] {
+        if let box {
+            // Boxes can be moved and written again.
+            guard let now = page.texts.first(where: { $0.id == box.id }), NSMaxRange(box.range) <= (now.text as NSString).length,
+                  (now.text as NSString).substring(with: box.range) == match else { return [] }
+            return TextLayout(now).rects(for: box.range).map { $0.applying(now.toPage) }
+        }
         var rects = rects, size = pageSize
         for _ in 0..<(((page.background?.turns ?? turns) - turns + 4) % 4) {
             let height = size.height
@@ -33,7 +45,7 @@ struct SearchHit: Identifiable, Equatable {
     }
 }
 
-/// Text of a notebook's imported documents. Pages are read when first searched
+/// Text of a notebook's imported documents and text boxes. Pages are read when first searched
 /// and only their text is kept, so typing further searches memory.
 actor DocumentText {
     /// Pages with less text than this (page numbers, stamps) are taken for scans.
@@ -147,6 +159,20 @@ actor DocumentText {
 
     /// False if the page is loaded and has no text at all.
     func hasText(_ bg: BackgroundInfo) -> Bool { !(texts[bg]?.text.isEmpty ?? true) }
+
+    /// Occurrences in the text boxes of a page.
+    static func searchTexts(_ page: PageInfo, for query: String, limit: Int) -> [SearchHit] {
+        var hits: [SearchHit] = []
+        for box in page.texts {
+            let ns = box.text.replacingOccurrences(of: "\n", with: " ") as NSString
+            for r in occurrences(of: query, in: ns, limit: limit - hits.count) {
+                let around = context(of: r, in: ns)
+                hits.append(SearchHit(id: SearchHit.id(page: box.id, at: r.location), pageID: page.id, turns: 0, rects: [], pageSize: page.paper.size,
+                                      before: around.before, match: (box.text as NSString).substring(with: r), after: around.after, box: (box.id, r)))
+            }
+        }
+        return hits
+    }
 
     /// Occurrences of `query` on a loaded page.
     func search(_ page: PageInfo, for query: String, limit: Int) -> [SearchHit] {
@@ -267,7 +293,7 @@ final class PageSearch: ObservableObject {
         // results come first, also when there are more than `limit`.
         let all = session.info.pages
         let first = min(max(startPage, 0), all.count)
-        let pages = (all[first...] + all[..<first]).filter { $0.background != nil }
+        let pages = (all[first...] + all[..<first]).filter(\.hasSearchableText)
         task = Task { [weak self] in
             // Wait for a pause in typing.
             try? await Task.sleep(for: .milliseconds(200))
@@ -284,7 +310,16 @@ final class PageSearch: ObservableObject {
 
         for (rank, page) in pages.enumerated() {
             guard !Task.isCancelled else { return }
-            guard count < Self.limit, let bg = page.background else { break }
+            guard count < Self.limit else { break }
+            if !page.texts.isEmpty {
+                anyText = true
+                let hits = q.map { DocumentText.searchTexts(page, for: $0, limit: Self.limit - count) } ?? []
+                if !hits.isEmpty {
+                    found[rank] = hits
+                    count += hits.count
+                }
+            }
+            guard let bg = page.background else { continue }
             switch await text.load(bg) {
             case .scan: scans.append(rank)
             case .missing: anyMissing = true
@@ -293,7 +328,7 @@ final class PageSearch: ObservableObject {
                 guard let q else { continue }
                 let hits = await text.search(page, for: q, limit: Self.limit - count)
                 guard !hits.isEmpty else { continue }
-                found[rank] = hits
+                found[rank, default: []] += hits
                 count += hits.count
                 // The first result at once, the others in batches.
                 if shown == 0 || ContinuousClock.now - lastUpdate > .milliseconds(100) {
@@ -321,7 +356,7 @@ final class PageSearch: ObservableObject {
                 let hits = await text.search(pages[rank], for: q, limit: Self.limit - count)
                 if !hits.isEmpty {
                     guard !Task.isCancelled else { return }
-                    found[rank] = hits
+                    found[rank, default: []] += hits
                     count += hits.count
                     show(found)
                 }

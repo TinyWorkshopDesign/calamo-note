@@ -89,8 +89,15 @@ struct PageInfo: Decodable, Identifiable, Equatable {
     /// As shown: width and height are swapped if the page is on its side.
     var paper: PaperInfo
     var background: BackgroundInfo?
+    /// Typed text, in drawing order.
+    var texts: [TextBoxInfo]
 
-    private enum Keys: String, CodingKey { case id, template, revision, strokeCount, paper, rotation, background }
+    /// Whether there is anything to draw over the paper or the document.
+    var isWritten: Bool { strokeCount > 0 || !texts.isEmpty }
+    /// Whether there may be text to search.
+    var hasSearchableText: Bool { background != nil || !texts.isEmpty }
+
+    private enum Keys: String, CodingKey { case id, template, revision, strokeCount, paper, rotation, background, texts }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -101,6 +108,7 @@ struct PageInfo: Decodable, Identifiable, Equatable {
         paper = try c.decode(PaperInfo.self, forKey: .paper)
         background = try c.decodeIfPresent(BackgroundInfo.self, forKey: .background)
         background?.turns = try c.decode(Int.self, forKey: .rotation) / 90
+        texts = try c.decodeIfPresent([TextBoxInfo].self, forKey: .texts) ?? []
     }
 }
 
@@ -407,16 +415,42 @@ final class CoreNotebook {
 
     func pageMesh(_ page: String) -> CoreMesh { CoreMesh(nt_notebook_page_mesh(raw, page)) }
 
+    // MARK: Text
+
+    private static func json(_ box: TextBoxInfo) -> String? { (try? JSONEncoder().encode(box)).flatMap { String(data: $0, encoding: .utf8) } }
+
+    /// Adds a text box to its page; returns its id.
+    func addText(_ box: TextBoxInfo) -> String? { Self.json(box).flatMap { Core.takeString(nt_text_add(raw, $0)) } }
+    /// Changes the text box with the same id. False if it was the same.
+    @discardableResult
+    func updateText(_ box: TextBoxInfo) -> Bool { Self.json(box).map { nt_text_update(raw, $0) } ?? false }
+    @discardableResult
+    func deleteText(_ id: String) -> Bool { nt_text_delete(raw, id) }
+
+    /// Ids of the text boxes in the selection.
+    var selectedTexts: Set<String> {
+        guard let json = Core.takeString(nt_selection_texts(raw)) else { return [] }
+        return (try? JSONDecoder().decode(Set<String>.self, from: Data(json.utf8))) ?? []
+    }
+
     // MARK: Selection
 
     private static func flat(_ points: [CGPoint]) -> [Float] {
         points.flatMap { [Float($0.x), Float($0.y)] }
     }
 
-    /// Selects the strokes mostly inside the lasso (page coordinates).
-    func selectLasso(page: String, points: [CGPoint]) -> Int {
+    /// Selects the strokes and text boxes mostly inside the lasso (page coordinates).
+    /// With `extend` they join the selection.
+    func selectLasso(page: String, points: [CGPoint], extend: Bool = false) -> Int {
         let xy = Self.flat(points)
-        return xy.withUnsafeBufferPointer { nt_select_lasso(raw, page, $0.baseAddress, points.count) }
+        return xy.withUnsafeBufferPointer { nt_select_lasso(raw, page, $0.baseAddress, points.count, extend) }
+    }
+
+    /// Selects the topmost thing within `radius` of a point; with `extend` adds it to
+    /// the selection or takes it out. False if there is none.
+    @discardableResult
+    func select(at p: CGPoint, radius: CGFloat, page: String, extend: Bool) -> Bool {
+        nt_select_at(raw, page, Float(p.x), Float(p.y), Float(radius), extend)
     }
 
     func clearSelection() { nt_selection_clear(raw) }

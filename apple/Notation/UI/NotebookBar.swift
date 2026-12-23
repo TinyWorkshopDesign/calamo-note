@@ -81,8 +81,11 @@ struct BarIcon: View {
 /// The tools and, below them, colors, sizes and line of the selected one.
 struct ToolPanel<Extras: View>: View {
     @ObservedObject var tools: ToolState
+    @ObservedObject private var pointer = PointerDevice.shared
     /// Screen points per page point at fit zoom, for the size preview.
     var scale: () -> CGFloat
+    /// The keyboard goes back to the text being written.
+    var resumeTyping: () -> Void = {}
     /// More buttons after the tools.
     @ViewBuilder var extras: Extras
 
@@ -110,6 +113,7 @@ struct ToolPanel<Extras: View>: View {
     private var rows: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
+                if pointer.isConnected { arrowButton.frame(maxWidth: .infinity) }
                 ForEach(tools.slots) { slot in
                     toolButton(slot).frame(maxWidth: .infinity)
                 }
@@ -121,20 +125,25 @@ struct ToolPanel<Extras: View>: View {
                     .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, 8)
-            // The widest options: the tools stay where they are when changing tool.
-            .frame(minWidth: 396)
-            if tools.showsOptions, tools.kind != .lasso {
+            // Of the widest options: the tools stay where they are when changing tool.
+            // (With a wider row below, SwiftUI would size the two forever.)
+            .frame(minWidth: TextOptions.width + 16)
+            if tools.showsOptions, tools.kind != .lasso, tools.kind != .select {
                 Divider()
                 HStack(spacing: 0) {
-                    if tools.kind == .eraser { eraserMode } else { colors }
-                    Divider().padding(.horizontal, 8)
-                    sizes
-                    if tools.kind == .pen || tools.kind == .highlighter {
+                    if tools.kind == .text {
+                        TextOptions(tools: tools, onClose: resumeTyping)
+                    } else {
+                        if tools.kind == .eraser { eraserMode } else { colors }
                         Divider().padding(.horizontal, 8)
-                        lineMenu
+                        sizes
+                        if tools.kind == .pen || tools.kind == .highlighter {
+                            Divider().padding(.horizontal, 8)
+                            lineMenu
+                        }
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, tools.kind == .text ? 8 : 14)
                 .frame(height: BarMetrics.row)
             }
         }
@@ -169,6 +178,21 @@ struct ToolPanel<Extras: View>: View {
         }
         .accessibilityLabel(slot.title)
         .accessibilityHint(selected ? "Opens or closes the options" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// Selects with the mouse.
+    private var arrowButton: some View {
+        let selected = tools.kind == .select
+        return Button { tools.select(.select) } label: {
+            BarIcon(symbol: "cursorarrow")
+                .symbolVariant(selected ? .fill : .none)
+                .opacity(selected ? 1 : 0.6)
+                .overlay(alignment: .bottom) {
+                    if selected { Capsule().fill(.primary).frame(width: 24, height: 3.5).padding(.bottom, 5) }
+                }
+        }
+        .accessibilityLabel("Select")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -237,7 +261,7 @@ struct ToolPanel<Extras: View>: View {
             } label: {
                 Circle()
                     .fill(.primary.opacity(selected ? 0.22 : 0.08))
-                    .overlay(Circle().fill(.primary).frame(width: dot(size), height: dot(size)))
+                    .overlay { Circle().fill(.primary).frame(width: dot(size), height: dot(size)) }
                     .overlay(Circle().strokeBorder(.primary, lineWidth: selected ? 1.5 : 0))
                     .frame(width: 28, height: 28)
                     .frame(width: 36, height: BarMetrics.row)

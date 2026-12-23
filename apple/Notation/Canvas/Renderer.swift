@@ -177,6 +177,8 @@ final class Renderer {
     private let flatPipeline: MTLRenderPipelineState
     private let inkPipeline: MTLRenderPipelineState
     private let quadPipeline: MTLRenderPipelineState
+    /// For textures with transparency (premultiplied).
+    private let overlayPipeline: MTLRenderPipelineState
     private let noDepth: MTLDepthStencilState
     private let depthLess: MTLDepthStencilState
     /// Paper tooth heights for the pencil (see `PaperTexture`).
@@ -240,6 +242,14 @@ final class Renderer {
         qd.colorAttachments[0].pixelFormat = Renderer.colorFormat
         guard let quad = try? device.makeRenderPipelineState(descriptor: qd) else { return nil }
         quadPipeline = quad
+        let qa = qd.colorAttachments[0]!
+        qa.isBlendingEnabled = true
+        qa.sourceRGBBlendFactor = .one
+        qa.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        qa.sourceAlphaBlendFactor = .one
+        qa.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        guard let overlay = try? device.makeRenderPipelineState(descriptor: qd) else { return nil }
+        overlayPipeline = overlay
 
         let nd = MTLDepthStencilDescriptor()
         nd.depthCompareFunction = .always
@@ -353,9 +363,9 @@ final class Renderer {
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32, indexBuffer: mesh.indices, indexBufferOffset: 0)
         }
 
-        /// Draws a texture over `rect` (page points).
-        func drawTexture(_ texture: MTLTexture, rect: CGRect, at place: PagePlacement) {
-            encoder.setRenderPipelineState(renderer.quadPipeline)
+        /// Draws a texture over `rect` (page points); `overlay` if parts of it are transparent.
+        func drawTexture(_ texture: MTLTexture, rect: CGRect, at place: PagePlacement, overlay: Bool = false) {
+            encoder.setRenderPipelineState(overlay ? renderer.overlayPipeline : renderer.quadPipeline)
             encoder.setDepthStencilState(renderer.noDepth)
             var r = SIMD4<Float>(Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height))
             var u = Uniforms(transform: SIMD4(lowHalf: place.turn, highHalf: place.offset), viewport: viewport)

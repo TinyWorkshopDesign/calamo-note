@@ -83,9 +83,13 @@ struct AppFont: RawRepresentable, Hashable, Identifiable {
         var weight: CGFloat
     }
     private static var faces: [FaceKey: String] = [:]
+    /// Text on pages is drawn off the main thread too.
+    private static let facesLock = NSLock()
 
     /// The upright face with the nearest weight: many families have only two.
     private static func face(of family: String, weight: UIFont.Weight) -> String? {
+        facesLock.lock()
+        defer { facesLock.unlock() }
         let key = FaceKey(family: family, weight: weight.rawValue)
         if let known = faces[key] { return known }
         func distance(_ name: String) -> CGFloat {

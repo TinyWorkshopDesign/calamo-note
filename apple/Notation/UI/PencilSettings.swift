@@ -120,48 +120,55 @@ struct PencilSettingsMenu: View {
 
     var body: some View {
         Menu {
-            Picker(selection: $doubleTap) {
-                ForEach(PencilAction.doubleTapChoices) { Label($0.title, systemImage: $0.symbol).tag($0) }
-            } label: {
-                Label("Double Tap", systemImage: "hand.tap")
-                Text(doubleTap.title)
-            }
-            .pickerStyle(.menu)
-            Picker(selection: $squeeze) {
-                ForEach(PencilAction.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-            } label: {
-                Label("Squeeze (Apple Pencil Pro)", systemImage: "hand.pinch")
-                Text(squeeze.title)
-            }
-            .pickerStyle(.menu)
-            Picker(selection: $hand) {
-                ForEach(WritingHand.allCases) { Text($0.title).tag($0.rawValue) }
-            } label: {
-                Label("Writing Hand", systemImage: "hand.raised")
-                Text(WritingHand(rawValue: hand)?.title ?? "")
-            }
-            .pickerStyle(.menu)
-            Divider()
+            if !isMac { gestures }
             Toggle(isOn: $shapes) {
                 Label("Shape Recognition", systemImage: "triangle")
-                Text("Hold the Pencil still to straighten lines and shapes")
+                Text(isMac ? "Hold the pointer still to straighten lines and shapes" : "Hold the Pencil still to straighten lines and shapes")
             }
             Toggle(isOn: $hover) {
                 Label("Hover Preview", systemImage: "circle.dashed")
-                Text("Show the tool tip before the Pencil touches")
+                Text(isMac ? "Show the tool tip under the pointer" : "Show the tool tip before the Pencil touches")
             }
-            Toggle(isOn: $fingerDraws) {
-                Label("Draw with Finger", systemImage: "hand.draw")
-                Text("Scroll and zoom with two fingers")
+            if !isMac {
+                Toggle(isOn: $fingerDraws) {
+                    Label("Draw with Finger", systemImage: "hand.draw")
+                    Text("Scroll and zoom with two fingers")
+                }
             }
             Toggle(isOn: $autoDeselectEraser) {
                 Label("Auto-Deselect Eraser", systemImage: "eraser.line.dashed")
                 Text("Back to the last pen after erasing")
             }
-            Text("Two-finger tap: undo · Three-finger tap: redo")
+            if !isMac { Text("Two-finger tap: undo · Three-finger tap: redo") }
         } label: {
-            Label("Apple Pencil", systemImage: "applepencil")
+            if isMac { Label("Drawing", systemImage: "scribble") } else { Label("Apple Pencil", systemImage: "applepencil") }
         }
+    }
+
+    @ViewBuilder
+    private var gestures: some View {
+        Picker(selection: $doubleTap) {
+            ForEach(PencilAction.doubleTapChoices) { Label($0.title, systemImage: $0.symbol).tag($0) }
+        } label: {
+            Label("Double Tap", systemImage: "hand.tap")
+            Text(doubleTap.title)
+        }
+        .pickerStyle(.menu)
+        Picker(selection: $squeeze) {
+            ForEach(PencilAction.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+        } label: {
+            Label("Squeeze (Apple Pencil Pro)", systemImage: "hand.pinch")
+            Text(squeeze.title)
+        }
+        .pickerStyle(.menu)
+        Picker(selection: $hand) {
+            ForEach(WritingHand.allCases) { Text($0.title).tag($0.rawValue) }
+        } label: {
+            Label("Writing Hand", systemImage: "hand.raised")
+            Text(WritingHand(rawValue: hand)?.title ?? "")
+        }
+        .pickerStyle(.menu)
+        Divider()
     }
 }
 

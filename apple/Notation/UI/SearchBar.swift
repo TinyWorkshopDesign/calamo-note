@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Search in the text of the imported documents: field, count, previous and
+/// Search in the text of the imported documents and the text boxes: field, count, previous and
 /// next, and a list of the results with the text around them.
 struct SearchBar: View {
     @ObservedObject var search: PageSearch
@@ -66,6 +66,7 @@ struct SearchBar: View {
             Button("Done", action: onClose)
                 .keyboardShortcut(.cancelAction)
         }
+        .buttonStyle(.borderless)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .barSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))

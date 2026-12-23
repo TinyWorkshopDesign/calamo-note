@@ -3,10 +3,12 @@ import QuartzCore
 import UIKit
 
 enum ToolKind: String, CaseIterable {
-    case pen, pencil, highlighter, eraser, lasso
+    case pen, pencil, highlighter, eraser, lasso, text
+    /// The arrow of the mouse.
+    case select
 }
 
-/// Strokes copied with the lasso, as core JSON; kept on the system pasteboard
+/// Strokes and text boxes copied with the lasso, as core JSON; kept on the system pasteboard
 /// under a private type so they can be pasted into another notebook.
 enum InkClipboard {
     static let pasteboardType = "design.tinyworkshop.notation.strokes"
@@ -30,6 +32,8 @@ struct ToolSelection: Equatable {
     var eraserPartial: Bool
     /// Eraser radius in screen points (independent of zoom).
     var eraserRadius: CGFloat
+    /// For new text boxes.
+    var textStyle = TextStyle()
 }
 
 @MainActor protocol CanvasViewDelegate: AnyObject {
@@ -51,6 +55,15 @@ struct ToolSelection: Equatable {
     func canvasView(_ canvas: CanvasView, offerPasteAt point: CGPoint?)
     /// Hide Ruler was chosen in the ruler's menu.
     func canvasViewDidHideRuler(_ canvas: CanvasView)
+    /// How the text being written (at the cursor) or selected looks; nil without any.
+    func canvasView(_ canvas: CanvasView, textLookChanged look: TextLook?)
+    /// A text box is being written.
+    func canvasViewDidBeginText(_ canvas: CanvasView)
+    func canvasViewDidEndText(_ canvas: CanvasView)
+    /// A double click with the arrow opens a text box: the text tool is needed.
+    func canvasViewWillWriteWithArrow(_ canvas: CanvasView)
+    /// A right click selects: the arrow is needed.
+    func canvasViewWillSelectWithArrow(_ canvas: CanvasView)
 }
 
 private final class MetalLayerView: UIView {
@@ -94,9 +107,12 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     /// Debug: let finger touches draw (for the simulator, which has no Pencil).
     var fingerDraws: Bool { UserDefaults.standard.bool(forKey: PencilSettings.fingerDrawsKey) }
 
-    /// With finger drawing on, one finger draws and two fingers scroll.
-    @objc private func settingsChanged() {
-        let n = fingerDraws ? 2 : 1
+    /// The mouse of an iPhone touches like a finger: with the arrow it selects.
+    private var fingerSelects: Bool { traitCollection.userInterfaceIdiom == .phone && currentTool().kind == .select }
+
+    /// When one finger draws or selects, two fingers scroll.
+    @objc func settingsChanged() {
+        let n = fingerDraws || fingerSelects ? 2 : 1
         if scrollView.panGestureRecognizer.minimumNumberOfTouches != n {
             scrollView.panGestureRecognizer.minimumNumberOfTouches = n
         }
@@ -117,6 +133,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private var pageFrames: [CGRect] = []
     /// Imported document pages (PDF) under the ink.
     private let documentPages: DocumentPages
+    private let textRasters: TextRasters
     private struct ViewportState: Equatable {
         var scale: CGFloat
         var origin: SIMD2<Float>
@@ -149,16 +166,40 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         case erase(page: Int, last: CGPoint, partial: Bool, radius: CGFloat)
         case lasso(page: Int, points: [CGPoint])
         case transform(page: Int, drag: SelectionDrag, start: CGPoint)
+        /// The text tool: a tap, or a drag of the text box where it started.
+        case text(page: Int, start: CGPoint, box: TextBoxInfo?)
+        /// The arrow from an empty place: an area to select.
+        case area(page: Int, start: CGPoint, end: CGPoint, extends: Bool)
     }
+
+    /// The arrow is down on something: what a click there does, until it moves.
+    private var click: (page: Int, point: CGPoint)?
+    /// Screen points a click can move by.
+    private static let clickSlack: CGFloat = 3
+    /// How far from ink a click still takes it, in screen points.
+    private var clickReach: CGFloat { (isMac ? 4 : 8) / scrollView.zoomScale }
+
+    // Text boxes.
+    private var editor: TextBoxEditor?
+    /// A text box dragged with the text tool, where it is now.
+    private var draggedText: TextBoxInfo?
+    private var textSaveScheduled = false
+    /// Height of the view covered by the keyboard.
+    private var keyboardHeight: CGFloat = 0
 
     // Lasso selection (the strokes live in the core).
     private var selectionPage: Int?
     private var selectionMesh: GPUMesh?
     private var selectionDirty = true
     private var selectionDragging = false
+    private var selectedTexts: Set<String> = []
+    /// Of the selection, until it is committed.
+    private var selectionTransform = CGAffineTransform.identity
     private var lassoPath: (page: Int, points: [CGPoint])?
     /// Hovering Pencil: page and page point.
     private var hoverPoint: (page: Int, point: CGPoint)?
+    /// The same in the view, also outside the pages.
+    private var pointer: CGPoint?
     private weak var activeTouch: UITouch?
     private var gesture: Gesture?
 
@@ -178,6 +219,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         guard let renderer = Renderer() else { fatalError("Metal is not available") }
         self.renderer = renderer
         documentPages = DocumentPages(device: renderer.device)
+        textRasters = TextRasters(device: renderer.device)
         super.init(frame: frame)
         documentPages.onChange = { [weak self] in self?.setNeedsRender() }
         backgroundColor = Self.deskColor
@@ -231,6 +273,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         scrollView.addGestureRecognizer(hover)
 
+        let mouse = UIHoverGestureRecognizer(target: self, action: #selector(mouseMoved(_:)))
+        mouse.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        scrollView.addGestureRecognizer(mouse)
+
         // Two-finger tap undoes, three-finger tap redoes.
         for (count, action) in [(2, #selector(undoTap)), (3, #selector(redoTap))] {
             let tap = UITapGestureRecognizer(target: self, action: action)
@@ -239,8 +285,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             scrollView.addGestureRecognizer(tap)
         }
 
-        let touch = UITapGestureRecognizer(target: self, action: #selector(fingerTapped))
+        let touch = UITapGestureRecognizer(target: self, action: #selector(fingerTapped(_:)))
         touch.cancelsTouchesInView = false
+        // The Pencil and the mouse go to the content view.
+        touch.allowedTouchTypes = fingers
         scrollView.addGestureRecognizer(touch)
 
         // Imported pages are turned with two fingers, or from the menu of a right
@@ -249,6 +297,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let turn = UIRotationGestureRecognizer(target: self, action: #selector(turned(_:)))
         turn.allowedTouchTypes = fingers
         turn.delegate = self
+        // On the Mac only from the menu: a pinch on the trackpad easily turns too.
+        turn.isEnabled = !isMac
         scrollView.addGestureRecognizer(turn)
         let click = UITapGestureRecognizer(target: self, action: #selector(secondaryClick(_:)))
         click.buttonMaskRequired = .secondary
@@ -256,6 +306,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         scrollView.addGestureRecognizer(click)
 
         setUpRuler()
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -266,8 +318,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     func attach(_ session: NotebookSession) {
         self.session = session
+        session.textEditing = self
         pageMeshes.removeAll()
         documentPages.reset()
+        textRasters.removeAll()
         documentChanged()
     }
 
@@ -332,6 +386,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             }
         }
         settleTurnedPages(before, zoom: zoom)
+        checkEditedText()
         let live = Set(pages.map(\.id))
         pageMeshes = pageMeshes.filter { live.contains($0.key) }
         refreshSelection()
@@ -452,6 +507,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         scrollView.zoomScale = start.zoom
         scrollView.contentOffset = start.offset
         clearSelection()
+        finishText()
         turningPage = (pages[i].id, 0)
         turnFeedback.prepare()
     }
@@ -508,7 +564,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         }
     }
 
-    // MARK: - Page menu (mouse)
+    // MARK: - Menu of the right click
 
     /// Anchors the menu shown where the mouse was clicked.
     private lazy var menuAnchor: UIButton = {
@@ -521,11 +577,74 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         return b
     }()
 
-    /// Right click on an imported page.
-    @objc private func secondaryClick(_ g: UITapGestureRecognizer) { showPageMenu(at: g.location(in: self)) }
+    /// The text being written has a menu of its own.
+    @objc private func secondaryClick(_ g: UITapGestureRecognizer) {
+        if let editor, editor.point(inside: g.location(in: editor), with: nil) { return }
+        showMenu(at: g.location(in: self))
+    }
 
-    private func showPageMenu(at point: CGPoint) {
-        guard let i = pageIndex(at: convert(point, to: contentView)), pages[i].background != nil, let session else { return }
+    /// For what is there: a text box or, with the tools that select, a stroke; else
+    /// the page.
+    private func showMenu(at point: CGPoint) {
+        let doc = convert(point, to: contentView)
+        guard let i = pageIndex(at: doc) else { return }
+        finishText()
+        let p = CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y)
+        let text = text(at: p, page: i), selects = [.lasso, .select].contains(currentTool().kind)
+        var groups: [UIMenu] = []
+        if text != nil || selects, takeForMenu(p, page: i, text: text) {
+            groups = selectionMenu(text: text, at: doc)
+        } else {
+            if selects { clearSelection() }
+            if InkClipboard.hasContent {
+                groups.append(UIMenu(options: .displayInline, children: [
+                    UIAction(title: "Paste", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in self?.pasteFromMenu(at: point) }]))
+            }
+            groups += rotationMenus(page: i)
+        }
+        if !groups.isEmpty { showMenu(UIMenu(children: groups), at: point) }
+    }
+
+    /// Selects what is at `p`, unless it is in the selection already.
+    private func takeForMenu(_ p: CGPoint, page: Int, text: TextBoxInfo?) -> Bool {
+        guard let core = session?.core else { return false }
+        if let text, selectionPage == page, selectedTexts.contains(text.id) { return true }
+        if text == nil, selectionPage == page, core.selectionBounds?.contains(p) == true { return true }
+        if text != nil, ![.lasso, .select].contains(currentTool().kind) { delegate?.canvasViewWillSelectWithArrow(self) }
+        clearSelection()
+        guard core.select(at: p, radius: clickReach, page: pages[page].id, extend: false) else { return false }
+        refreshSelection()
+        return true
+    }
+
+    private func pasteFromMenu(at point: CGPoint) {
+        // Only the tools that select show what was pasted, to move it.
+        if ![.lasso, .select].contains(currentTool().kind) { delegate?.canvasViewWillSelectWithArrow(self) }
+        paste(at: point)
+    }
+
+    private func selectionMenu(text: TextBoxInfo?, at doc: CGPoint) -> [UIMenu] {
+        func item(_ title: String, _ symbol: String, _ attributes: UIMenuElement.Attributes = [], _ run: @escaping (CanvasView) -> Void) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: symbol), attributes: attributes) { [weak self] _ in if let self { run(self) } }
+        }
+        let edits = UIMenu(options: .displayInline, children: [
+            item("Cut", "scissors") { $0.cutSelection() }, item("Copy", "doc.on.doc") { $0.copySelection() },
+            item("Duplicate", "plus.square.on.square") { $0.duplicateSelection() },
+            item("Delete", "trash", .destructive) { $0.deleteSelection() }])
+        edits.preferredElementSize = .small
+        var groups = [edits]
+        if text != nil, selectedTexts.count == 1 {
+            groups.append(UIMenu(options: .displayInline, children: [item("Edit Text", "character.cursor.ibeam") { _ = $0.openText(at: doc) }]))
+        }
+        if let look = selectedLook {
+            groups.append(UIMenu(options: .displayInline, children: TextFormatMenu.items(look).map { $0.element { [weak self] in self?.format($0) } }))
+        }
+        return groups
+    }
+
+    /// For imported pages.
+    private func rotationMenus(page i: Int) -> [UIMenu] {
+        guard pages[i].background != nil, let session else { return [] }
         let id = pages[i].id
         func items(whole: Bool) -> [UIAction] {
             [("Rotate Right", "rotate.right", 1), ("Rotate Left", "rotate.left", -1)].map { title, symbol, quarters in
@@ -537,7 +656,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         var groups = [UIMenu(title: "Page \(i + 1)", options: .displayInline, children: items(whole: false))]
         let count = session.documentPageCount(pages[i])
         if count > 1 { groups.append(UIMenu(title: "All \(count) Pages of This PDF", options: .displayInline, children: items(whole: true))) }
-        showMenu(UIMenu(children: groups), at: point)
+        return groups
     }
 
     private func showMenu(_ menu: UIMenu, at point: CGPoint) {
@@ -695,6 +814,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         scrollView.setContentOffset(reachable(CGPoint(x: scrollView.contentOffset.x, y: y)), animated: animated)
     }
 
+    func zoom(by factor: CGFloat) {
+        setZoom(relative: min(max(scrollView.zoomScale / fitZoom * factor, Self.zoomRange.lowerBound), Self.zoomRange.upperBound))
+    }
+
     /// Zoom relative to fit-to-width, keeping the center of the view in place.
     func setZoom(relative: CGFloat) {
         wasMoved = true
@@ -757,7 +880,24 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         delegate?.canvasViewWasTouched(self)
     }
 
-    @objc private func fingerTapped() { delegate?.canvasViewWasTouched(self) }
+    /// Only the Pencil hovers at a distance.
+    @objc private func mouseMoved(_ g: UIHoverGestureRecognizer) {
+        if g.zOffset == 0, g.state == .began || g.state == .changed { PointerDevice.shared.wasUsed() }
+    }
+
+    /// A finger also places text, and selects.
+    @objc private func fingerTapped(_ g: UITapGestureRecognizer) {
+        if let editor, editor.point(inside: g.location(in: editor), with: nil) { return }
+        delegate?.canvasViewWasTouched(self)
+        guard !isMac, !fingerDraws else { return }
+        let p = g.location(in: contentView)
+        switch currentTool().kind {
+        case .text: textTapped(at: p)
+        case .select where !fingerSelects:
+            if let i = pageIndex(at: p) { clicked(CGPoint(x: p.x - pageOrigin(i).x, y: p.y - pageOrigin(i).y), page: i, extends: false) } else { clearSelection() }
+        default: break
+        }
+    }
 
     private func updateContentSize() {
         let z = scrollView.zoomScale
@@ -776,7 +916,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let free = freeSpace
         // A long column of pages does not drift sideways while scrolling.
         scrollView.isDirectionalLockEnabled = free.width > 0 && free.height == 0
-        let inset = UIEdgeInsets(top: max(free.height, topInset), left: free.width, bottom: free.height, right: free.width)
+        let inset = UIEdgeInsets(top: max(free.height, topInset), left: free.width, bottom: max(free.height, keyboardHeight), right: free.width)
         guard scrollView.contentInset != inset else { return }
         scrollView.contentInset = inset
         // Under the fingers the scroll view takes care of the position.
@@ -803,13 +943,14 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         ruler.scale = scrollView.zoomScale
+        editor?.zoom = scrollView.zoomScale
         updateInsets()
-        render()
+        renderInput()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         placeTitle()
-        render()
+        renderInput()
         reportSelectionFrame()
         reportShownPage()
     }
@@ -836,10 +977,19 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         link.add(to: .main, forMode: .common)
         displayLink = link
         setNeedsRender()
+        // Copy, paste and the keys work before the first stroke.
+        if isMac { becomeFirstResponder() }
     }
 
     func setNeedsRender() {
         needsRender = true
+    }
+
+    /// Shows what the input just changed. Touches come once per frame and are drawn at
+    /// once; a mouse sends many events per frame, and drawing each would wait for the
+    /// screen every time and fall behind.
+    private func renderInput() {
+        if isMac { setNeedsRender() } else { render() }
     }
 
     fileprivate func tick() {
@@ -847,6 +997,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         if !viewportAtRest, CACurrentMediaTime() - viewportChangedAt > Self.restDelay {
             viewportAtRest = true
             needsRender = true
+            editor?.sharpen(scrollView.zoomScale * metalView.metalLayer.contentsScale)
         }
         if needsRender { render() }
     }
@@ -916,8 +1067,17 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             if pageMeshes[page.id]?.revision != page.revision {
                 pageMeshes[page.id] = (page.revision, GPUMesh(session.core.pageMesh(page.id), device: renderer.device))
             }
+            // Under the ink, but what is selected goes over the page.
+            for text in page.texts where !selectedTexts.contains(text.id) && text.id != editor?.box.id {
+                draw(draggedText?.id == text.id ? draggedText! : text, in: frame, page: at, turned: turns[page.id] != nil)
+            }
             if let mesh = pageMeshes[page.id]?.mesh {
                 frame.draw(mesh, at: at, ink: true)
+            }
+            if selectionPage == i, !selectedTexts.isEmpty {
+                let t = selectionTransform
+                let moved = at.turned(by: atan2(t.b, t.a), scale: hypot(t.a, t.b), from: .zero, to: CGPoint(x: t.tx, y: t.ty))
+                for text in page.texts where selectedTexts.contains(text.id) { draw(text, in: frame, page: moved, turned: t.b != 0) }
             }
             if activePage == i, let active = activeMesh {
                 frame.draw(active, at: at, ink: true)
@@ -931,6 +1091,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             }
         }
         frame.resetScissor()
+        textRasters.keep(Set(visiblePages.flatMap { pages[$0].texts.map(\.id) }))
+        drawTextOutlines(in: frame, pages: visiblePages, scale: scale, offset: offset)
         if let sp = selectionPage, sp < pages.count,
            let outline = GPUMesh(session.core.selectionOutlineMesh(zoom: z), device: renderer.device) {
             frame.draw(outline, scale: scale, offset: offset(sp), ink: false)
@@ -939,6 +1101,14 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
            let path = GPUMesh(Core.polylineMesh(lasso.points + [lasso.points[0]], width: 1.5 / z, dash: 6 / z, gap: 4 / z,
                                                 color: 0x5A5A5ECC), device: renderer.device) {
             frame.draw(path, scale: scale, offset: offset(lasso.page), ink: false)
+        }
+        if case .area(let page, let start, let end, _) = gesture, page < pages.count {
+            let r = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
+            let c = Self.corners(r)
+            for mesh in [GPUMesh(rects: [(r, 0x0A84FF22)], device: renderer.device),
+                         GPUMesh(Core.polylineMesh(c + [c[0]], width: 1 / z, dash: 0, gap: 0, color: 0x0A84FFCC), device: renderer.device)] {
+                if let mesh { frame.draw(mesh, scale: scale, offset: offset(page), ink: false) }
+            }
         }
         if let h = hoverPoint, gesture == nil, h.page < pages.count, let preview = hoverPreview(at: h.point) {
             frame.draw(preview, scale: scale, offset: offset(h.page), ink: false)
@@ -949,6 +1119,35 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             frame.draw(ring, scale: scale, offset: offset(cursor.page), ink: false)
         }
         frame.commit()
+    }
+
+    /// Draws a text box. `at` is the place of its page (`turned`: not upright now).
+    private func draw(_ text: TextBoxInfo, in frame: Renderer.Frame, page at: PagePlacement, turned: Bool) {
+        let place = at.turned(by: text.angle, from: .zero, to: text.origin)
+        let scale = CGFloat(hypot(place.turn.x, place.turn.y))
+        guard scale > 0 else { return }
+        // The view in points of the box.
+        let toView = CGAffineTransform(a: CGFloat(place.turn.x), b: CGFloat(place.turn.y), c: -CGFloat(place.turn.y), d: CGFloat(place.turn.x),
+                                       tx: CGFloat(place.offset.x), ty: CGFloat(place.offset.y))
+        let visible = CGRect(origin: .zero, size: metalView.metalLayer.drawableSize).applying(toView.inverted())
+        guard visible.intersects(CGRect(origin: .zero, size: text.size).insetBy(dx: -text.style.size, dy: -text.style.size)) else { return }
+        let phase = abs(place.turn.y) < 0.0001 && place.turn.x > 0 ? CGPoint(x: toView.tx, y: toView.ty) : nil
+        for r in textRasters.rasters(text, scale: scale, visible: visible, phase: phase, atRest: viewportAtRest && !turned && gesture == nil) {
+            frame.drawTexture(r.texture, rect: r.rect, at: place, overlay: true)
+        }
+    }
+
+    /// With the text tool the boxes show where they are.
+    private func drawTextOutlines(in frame: Renderer.Frame, pages visible: [Int], scale: Float, offset: (Int) -> SIMD2<Float>) {
+        guard currentTool().kind == .text else { return }
+        let z = scrollView.zoomScale
+        for i in visible {
+            for text in pages[i].texts where text.id != editor?.box.id {
+                let c = (draggedText?.id == text.id ? draggedText! : text).corners
+                let line = Core.polylineMesh(c + [c[0]], width: 1 / z, dash: 4 / z, gap: 3 / z, color: 0x0A84FF99)
+                if let mesh = GPUMesh(line, device: renderer.device) { frame.draw(mesh, scale: scale, offset: offset(i), ink: false) }
+            }
+        }
     }
 
     /// Tells `documentPages` what is in view (and the page on either side).
@@ -999,7 +1198,12 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     // MARK: - Pencil input
 
     private func accepts(_ t: UITouch) -> Bool {
-        t.type == .pencil || (fingerDraws && t.type == .direct)
+        #if targetEnvironment(macCatalyst)
+        // The mouse draws; the trackpad scrolls and zooms with events of its own.
+        return true
+        #else
+        return t.type == .pencil || t.type == .indirectPointer || ((fingerDraws || fingerSelects) && t.type == .direct)
+        #endif
     }
 
     private func pagePoint(_ t: UITouch, page: Int, along guide: InkGuide? = nil) -> CGPoint {
@@ -1020,11 +1224,22 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     }
 
     fileprivate func inputBegan(_ touches: Set<UITouch>, _ event: UIEvent?) {
-        guard activeTouch == nil, let session, let t = touches.first(where: accepts) else { return }
+        if touches.contains(where: { $0.type == .pencil || $0.type == .direct }) { PointerDevice.shared.otherWasUsed() }
+        guard activeTouch == nil, let session, let t = touches.first(where: accepts), event?.buttonMask.contains(.secondary) != true else { return }
+        if let editor, t.view?.isDescendant(of: editor) == true { return }
+        if isMac { becomeFirstResponder() }
         delegate?.canvasViewWasTouched(self)
         let tool = currentTool()
         let core = session.core
-        if tool.kind == .lasso, let drag = selectionDrag(for: t) {
+        let extends = event.map { !$0.modifierFlags.isDisjoint(with: [.shift, .command]) } ?? false
+        click = nil
+        if tool.kind == .select, t.tapCount == 2, !extends, openText(at: t.preciseLocation(in: contentView)) { return }
+        // The arrow on something else takes that, and can move it at once.
+        if tool.kind == .select, !extends, selectionDrag(for: t) == nil, let page = pageIndex(at: t.preciseLocation(in: contentView)) {
+            if core.select(at: pagePoint(t, page: page), radius: clickReach, page: pages[page].id, extend: false) { refreshSelection() }
+        }
+        if tool.kind == .lasso || (tool.kind == .select && !extends), let drag = selectionDrag(for: t) {
+            if tool.kind == .select, case .move = drag.drag { click = (drag.page, drag.start) }
             gesture = .transform(page: drag.page, drag: drag.drag, start: drag.start)
             selectionDragging = true
             delegate?.canvasView(self, selectionFrameChanged: nil)
@@ -1033,10 +1248,11 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             // Ink on the ruler goes to its edge, which can be on another page.
             if inkStyle(tool) != nil, let edge = rulerGuide(at: t.preciseLocation(in: self), clearance: 0) { start = edge.project(start) }
             guard let page = pageIndex(at: start) else {
-                if tool.kind == .lasso { clearSelection() }
+                if tool.kind == .lasso || tool.kind == .select { clearSelection() }
+                if tool.kind == .text { finishText() }
                 return
             }
-            beginGesture(tool, core: core, touch: t, page: page)
+            beginGesture(tool, core: core, touch: t, page: page, extends: extends)
             guard gesture != nil else { return }
         }
         activeTouch = t
@@ -1056,13 +1272,13 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         case .pen: style = tool.penStyle
         case .pencil: style = tool.pencilStyle
         case .highlighter: style = tool.highlighterStyle
-        case .eraser, .lasso: return nil
+        case .eraser, .lasso, .text, .select: return nil
         }
         style.width /= Float(scrollView.zoomScale / fitZoom)
         return style
     }
 
-    private func beginGesture(_ tool: ToolSelection, core: CoreNotebook, touch t: UITouch, page: Int) {
+    private func beginGesture(_ tool: ToolSelection, core: CoreNotebook, touch t: UITouch, page: Int, extends: Bool) {
         delegate?.canvasView(self, offerPasteAt: nil)
         switch tool.kind {
         case .pen, .pencil, .highlighter:
@@ -1083,6 +1299,17 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         case .lasso:
             clearSelection()
             gesture = .lasso(page: page, points: [pagePoint(t, page: page)])
+        case .text:
+            let p = pagePoint(t, page: page)
+            gesture = .text(page: page, start: p, box: editor == nil ? text(at: p, page: page) : nil)
+        case .select:
+            let p = pagePoint(t, page: page)
+            if extends, core.select(at: p, radius: clickReach, page: pages[page].id, extend: true) {
+                refreshSelection()
+                return
+            }
+            if !extends { clearSelection() }
+            gesture = .area(page: page, start: p, end: p, extends: extends)
         }
     }
 
@@ -1120,9 +1347,32 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             }
             refreshSelection()
         case .transform:
-            session.core.commitSelection()
             selectionDragging = false
+            if let click {
+                clicked(click.point, page: click.page, extends: false)
+            } else {
+                commitSelectionTransform()
+            }
+            click = nil
             refreshSelection()
+        case .area(let page, let start, let end, let extends):
+            let r = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
+            if max(r.width, r.height) * scrollView.zoomScale > Self.clickSlack {
+                _ = session.core.selectLasso(page: pages[page].id, points: Self.corners(r), extend: extends)
+            } else if !isMac, !extends, InkClipboard.hasContent {
+                // On the Mac there is the menu, and Command-V.
+                delegate?.canvasView(self, offerPasteAt: t.preciseLocation(in: self))
+            }
+            refreshSelection()
+        case .text(let page, let start, _):
+            if let moved = draggedText {
+                draggedText = nil
+                session.core.updateText(moved)
+            } else if !cancelled {
+                let o = pageOrigin(page)
+                // After the touch is over: the keyboard may come up.
+                DispatchQueue.main.async { [weak self] in self?.textTapped(at: CGPoint(x: start.x + o.x, y: start.y + o.y)) }
+            }
         case nil:
             break
         }
@@ -1182,10 +1432,21 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             lassoPath = (page, points)
         case .transform(let page, let drag, let start):
             let p = pagePoint(coalesced.last ?? t, page: page)
-            session.core.setSelectionTransform(Self.transform(drag, from: start, to: p))
+            if click != nil, hypot(p.x - start.x, p.y - start.y) * scrollView.zoomScale <= Self.clickSlack { return }
+            click = nil
+            selectionTransform = Self.transform(drag, from: start, to: p)
+            session.core.setSelectionTransform(selectionTransform)
             selectionDirty = true
+        case .area(let page, let start, _, let extends):
+            self.gesture = .area(page: page, start: start, end: pagePoint(coalesced.last ?? t, page: page), extends: extends)
+        case .text(let page, let start, let box):
+            let p = pagePoint(coalesced.last ?? t, page: page)
+            let d = CGPoint(x: p.x - start.x, y: p.y - start.y)
+            if let box, draggedText != nil || hypot(d.x, d.y) * scrollView.zoomScale > 5 {
+                draggedText = TextBoxEditor.keep(box.moved(by: d), on: pageSize(page))
+            }
         }
-        render()
+        renderInput()
     }
 
     // MARK: - Hover
@@ -1195,6 +1456,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         switch g.state {
         case .began, .changed:
             var doc = g.location(in: contentView)
+            pointer = g.location(in: self)
             if let style = inkStyle(currentTool()), let edge = rulerGuide(at: g.location(in: self), clearance: CGFloat(style.width) / 2) {
                 doc = edge.project(doc)
             }
@@ -1206,6 +1468,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             }
         default:
             hoverPoint = nil
+            pointer = nil
         }
         setNeedsRender()
     }
@@ -1219,7 +1482,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         case .eraser:
             mesh = Core.ringMesh(x: Float(p.x), y: Float(p.y), radius: Float(tool.eraserRadius / z),
                                  width: Float(1.5 / z), color: 0x5A5A5EFF)
-        case .lasso:
+        case .lasso, .text, .select:
             return nil
         case .pen, .pencil, .highlighter:
             guard let style = inkStyle(tool) else { return nil }
@@ -1251,6 +1514,25 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         return nil
     }
 
+    /// A click with the arrow: takes what is there, or drops the selection.
+    private func clicked(_ p: CGPoint, page: Int, extends: Bool) {
+        guard let core = session?.core else { return }
+        if core.select(at: p, radius: clickReach, page: pages[page].id, extend: extends) { refreshSelection() } else if !extends { clearSelection() }
+    }
+
+    /// Double click with the arrow: writes in the text box there, if there is one.
+    private func openText(at doc: CGPoint) -> Bool {
+        guard let i = pageIndex(at: doc), text(at: CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y), page: i) != nil else { return false }
+        delegate?.canvasViewWillWriteWithArrow(self)
+        // After the touch is over: the keyboard may come up.
+        DispatchQueue.main.async { [weak self] in self?.textTapped(at: doc) }
+        return true
+    }
+
+    private static func corners(_ r: CGRect) -> [CGPoint] {
+        [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
+    }
+
     private static func transform(_ drag: SelectionDrag, from start: CGPoint, to p: CGPoint) -> CGAffineTransform {
         switch drag {
         case .move:
@@ -1278,8 +1560,11 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             pageMeshes.removeValue(forKey: pages[i].id)
         }
         selectionPage = index
+        selectedTexts = index == nil ? [] : session.core.selectedTexts
+        selectionTransform = .identity
         selectionDirty = true
         reportSelectionFrame()
+        reportLook()
         setNeedsRender()
     }
 
@@ -1296,6 +1581,24 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let rect = CGRect(x: (o.x + b.minX) * z + v.x - pad, y: (o.y + b.minY) * z + v.y - pad,
                           width: b.width * z + 2 * pad, height: b.height * z + 2 * pad)
         delegate?.canvasView(self, selectionFrameChanged: rect)
+    }
+
+    /// Moves, turns or scales what is selected for real, in one step to undo.
+    @discardableResult
+    private func commitSelectionTransform() -> Bool {
+        guard let session else { return false }
+        let scales = abs(hypot(selectionTransform.a, selectionTransform.b) - 1) > 0.0001
+        let before = scales ? pages.flatMap(\.texts).filter { selectedTexts.contains($0.id) } : []
+        session.core.beginGroup()
+        let changed = session.core.commitSelection()
+        if changed, !before.isEmpty {
+            let now = session.core.info.pages.flatMap(\.texts)
+            for old in before {
+                if let text = now.first(where: { $0.id == old.id }) { session.core.updateText(text.breakingLines(as: old)) }
+            }
+        }
+        session.core.endGroup()
+        return changed
     }
 
     func clearSelection() {
@@ -1347,10 +1650,219 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         selectionEdited()
     }
 
-    // MARK: - Pencil double tap and squeeze
+    // MARK: - Text
+
+    var isWritingText: Bool { editor != nil }
+    func undoTyping() -> Bool { editor?.undoTyping() ?? false }
+    func redoTyping() -> Bool { editor?.redoTyping() ?? false }
+
+    /// The topmost text box at a point of a page.
+    private func text(at p: CGPoint, page: Int) -> TextBoxInfo? {
+        pages[page].texts.last { $0.contains(p, slack: 6 / scrollView.zoomScale) }
+    }
+
+    /// With the text tool, at a document point: writes in the box there, or in a new
+    /// one. While writing, a tap elsewhere only ends it.
+    private func textTapped(at doc: CGPoint) {
+        guard session != nil else { return }
+        let wasWriting = editor != nil
+        finishText()
+        guard let i = pageIndex(at: doc) else { return }
+        let p = CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y)
+        if let box = text(at: p, page: i) {
+            write(box, page: i)
+        } else if !wasWriting {
+            let style = currentTool().textStyle, height = style.uiFont.lineHeight
+            // The first line is where the page was touched.
+            write(TextBoxInfo(page: pages[i].id, origin: CGPoint(x: p.x, y: p.y - height / 2), size: CGSize(width: 1, height: height),
+                              text: "", style: style), page: i)
+        }
+    }
+
+    /// Opens the editor on a box. What is typed is saved now and then, and is one
+    /// step to undo.
+    private func write(_ box: TextBoxInfo, page i: Int) {
+        guard let session else { return }
+        clearSelection()
+        session.core.beginGroup()
+        let editor = TextBoxEditor(box, paper: pageSize(i), pageOrigin: pageOrigin(i), zoom: scrollView.zoomScale)
+        editor.onChange = { [weak self] in
+            self?.scheduleTextSave()
+            self?.showCursor()
+        }
+        editor.onSelection = { [weak self] in
+            self?.reportLook()
+            self?.showCursor()
+        }
+        editor.onDone = { [weak self] in self?.finishText() }
+        editor.onDelete = { [weak self] in self?.finishText(deleting: true) }
+        contentView.addSubview(editor)
+        editor.sharpen(scrollView.zoomScale * metalView.metalLayer.contentsScale)
+        self.editor = editor
+        delegate?.canvasViewDidBeginText(self)
+        editor.startTyping()
+        reportLook()
+        setNeedsRender()
+        showCursor()
+    }
+
+    /// How all of the selected text boxes look.
+    private var selectedLook: TextLook? {
+        guard let i = selectionPage, pages.indices.contains(i) else { return nil }
+        var out: TextLook?
+        for text in pages[i].texts where selectedTexts.contains(text.id) {
+            let s = text.attributed
+            let look = TextFormatting.look(s, in: NSRange(location: 0, length: s.length)) ?? TextLook(style: text.style)
+            if out == nil { out = look } else { out!.add(look.style) }
+        }
+        return out
+    }
+
+    private func reportLook() { delegate?.canvasView(self, textLookChanged: editor?.look ?? selectedLook) }
+
+    /// Changes the text being written, else the text boxes selected, in one step to
+    /// undo. Returns whether what is written next should look so too.
+    @discardableResult
+    func format(_ format: TextFormat) -> Bool {
+        if let editor {
+            let isNew = editor.isEmpty
+            editor.format(format)
+            return isNew
+        }
+        guard let session, let look = selectedLook, let i = selectionPage else { return true }
+        let on = look.turnsOn(format)
+        session.core.beginGroup()
+        for text in pages[i].texts where selectedTexts.contains(text.id) {
+            session.core.updateText(text.formatted(format, on: on, paper: pageSize(i)))
+        }
+        session.core.endGroup()
+        selectionEdited()
+        return false
+    }
+
+    /// After choosing something for the text in a window of its own.
+    func resumeTyping() { editor?.resumeTyping() }
+
+    private func scheduleTextSave() {
+        guard !textSaveScheduled else { return }
+        textSaveScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.textSaveScheduled = false
+            self?.saveText()
+        }
+    }
+
+    /// Puts what is typed so far in the notebook.
+    func saveText() {
+        guard let editor, let session else { return }
+        let box = editor.box
+        if box.id.isEmpty {
+            guard !box.isBlank, let id = session.core.addText(box) else { return }
+            editor.saved(as: id)
+        } else if box.isBlank || !session.core.updateText(box) {
+            return
+        }
+        session.didEdit()
+        pages = session.info.pages
+    }
+
+    /// Closes the editor; a box left empty is deleted.
+    func finishText(deleting: Bool = false) {
+        guard let session, let editor else { return }
+        if !deleting { saveText() }
+        let box = editor.box
+        self.editor = nil
+        editor.removeFromSuperview()
+        if !box.id.isEmpty, deleting || box.isBlank, session.core.deleteText(box.id) { session.didEdit() }
+        session.core.endGroup()
+        session.refreshInfo()
+        pages = session.info.pages
+        if isMac { becomeFirstResponder() }
+        reportLook()
+        delegate?.canvasViewDidEndText(self)
+        render()
+    }
+
+    /// The box being written may be gone (sync), or its page may have moved.
+    private func checkEditedText() {
+        guard let editor else { return }
+        let box = editor.box
+        guard let i = pages.firstIndex(where: { $0.id == box.page }), box.id.isEmpty || pages[i].texts.contains(where: { $0.id == box.id }) else {
+            self.editor = nil
+            editor.removeFromSuperview()
+            session?.core.endGroup()
+            reportLook()
+            delegate?.canvasViewDidEndText(self)
+            return
+        }
+        editor.pageOrigin = pageOrigin(i)
+    }
+
+    @objc private func keyboardMoved(_ n: Notification) {
+        guard let window, let end = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let frame = convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
+        // A floating keyboard covers only a part, and can be moved.
+        let covers = frame.width >= bounds.width * 0.9 && frame.maxY >= bounds.maxY - 1
+        let height = covers ? max(0, bounds.maxY - frame.minY) : 0
+        guard height != keyboardHeight, editor != nil || height == 0 else { return }
+        keyboardHeight = height
+        updateInsets()
+        showCursor()
+    }
+
+    /// Scrolls as little as needed to have the cursor in view.
+    private func showCursor() {
+        guard let editor, editor.isTyping, !scrollView.isDragging, !scrollView.isZooming, let cursor = editor.cursor else { return }
+        let r = convert(cursor, from: editor)
+        let clear = CGRect(x: 24, y: topInset + BarMetrics.row, width: bounds.width - 48,
+                           height: max(60, bounds.height - keyboardHeight - 24 - topInset - BarMetrics.row))
+        var d = CGPoint.zero
+        if r.maxY > clear.maxY { d.y = r.maxY - clear.maxY } else if r.minY < clear.minY { d.y = r.minY - clear.minY }
+        if r.maxX > clear.maxX { d.x = r.maxX - clear.maxX } else if r.minX < clear.minX { d.x = r.minX - clear.minX }
+        guard d != .zero, r.minX.isFinite, r.minY.isFinite else { return }
+        wasMoved = true
+        let now = scrollView.contentOffset
+        scrollView.setContentOffset(reachable(CGPoint(x: now.x + d.x, y: now.y + d.y)), animated: true)
+    }
+
+    // MARK: - Edit menu (Mac)
+
+    override var canBecomeFirstResponder: Bool { isMac }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        switch action {
+        case #selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:)): return selectionPage != nil
+        case #selector(paste(_:)): return InkClipboard.hasContent
+        case #selector(selectAll(_:)): return [.lasso, .select].contains(currentTool().kind)
+        default: return super.canPerformAction(action, withSender: sender)
+        }
+    }
+
+    override func copy(_ sender: Any?) { copySelection() }
+    override func cut(_ sender: Any?) { cutSelection() }
+    override func delete(_ sender: Any?) { deleteSelection() }
+    /// Everything on the page in view.
+    override func selectAll(_ sender: Any?) {
+        guard let session, pages.indices.contains(shownPage) else { return }
+        let page = CGRect(origin: .zero, size: pageSize(shownPage)).insetBy(dx: -50, dy: -50)
+        _ = session.core.selectLasso(page: pages[shownPage].id, points: Self.corners(page))
+        refreshSelection()
+    }
+    /// Where the pointer is.
+    override func paste(_ sender: Any?) { paste(at: pointer ?? CGPoint(x: bounds.midX, y: bounds.midY)) }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard selectionPage != nil else { return nil }
+        return [UIKeyCommand(input: UIKeyCommand.inputDelete, modifierFlags: [], action: #selector(delete(_:))),
+                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(deselect))]
+    }
+
+    @objc private func deselect() { clearSelection() }
 
     @objc private func undoTap() { session?.undo() }
     @objc private func redoTap() { session?.redo() }
+
+    // MARK: - Pencil double tap and squeeze
 
     /// Pencil Pro haptics (no effect on other Pencils).
     private lazy var feedback = UICanvasFeedbackGenerator(view: self)
@@ -1399,7 +1911,15 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     }
 
     /// The menu of a right click in the middle of the view.
-    func simulateSecondaryClick() { showPageMenu(at: CGPoint(x: bounds.midX, y: bounds.midY)) }
+    func simulateSecondaryClick() { showMenu(at: CGPoint(x: bounds.midX, y: bounds.midY)) }
+
+    /// The right click menu of the n-th text box of the page in view (from 1).
+    func simulateTextMenu(_ n: Int) {
+        guard pages.indices.contains(shownPage), pages[shownPage].texts.indices.contains(n - 1) else { return }
+        let t = pages[shownPage].texts[n - 1], o = pageOrigin(shownPage)
+        let c = CGPoint(x: 12, y: t.size.height / 2).applying(t.toPage)
+        showMenu(at: convert(CGPoint(x: o.x + c.x, y: o.y + c.y), from: contentView))
+    }
 
     /// Shaky strokes with the current tool along both edges of the ruler, and one
     /// too far from it to follow it.
@@ -1426,6 +1946,143 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         }
         session.didEdit()
         documentChanged()
+    }
+
+    /// Milliseconds spent on each movement of the mouse: a stroke, a text box dragged
+    /// with the tool, and one moved with its handle.
+    func measureInput() -> String {
+        guard let session, pages.indices.contains(shownPage) else { return "" }
+        let n = 300
+        func each(_ body: () -> Void) -> String {
+            let start = CACurrentMediaTime()
+            body()
+            return String(format: "%.2f ms", (CACurrentMediaTime() - start) * 1000 / Double(n))
+        }
+        var out: [String] = []
+        let sample = { (i: Int) in
+            InkSample(x: Float(60 + i), y: Float(300 + 40 * sin(Double(i) / 9)), pressure: 0.12, altitude: .pi / 2, azimuth: 0, timestamp: Double(i) / 500)
+        }
+        for draws in [true, false] {
+            _ = session.core.beginStroke(page: pages[shownPage].id, style: InkStyle(tool: .pen, color: 0x1C1C1EFF, width: 2))
+            activePage = shownPage
+            out.append("stroke\(draws ? ", drawn" : ""): " + each {
+                for i in 0..<n {
+                    session.core.addSamples([sample(i)])
+                    activeMesh = GPUMesh(session.core.activeMesh(), device: renderer.device)
+                    if draws { renderInput() }
+                }
+            })
+            session.core.cancelStroke()
+        }
+        (activeMesh, activePage) = (nil, nil)
+        if let box = pages[shownPage].texts.first {
+            out.append("text box, drawn: " + each {
+                for i in 0..<n {
+                    draggedText = box.moved(by: CGPoint(x: i % 60, y: i % 40))
+                    renderInput()
+                }
+            })
+            draggedText = nil
+            write(box, page: shownPage)
+            out.append("handle: " + each { editor?.simulateMove(n) })
+            finishText()
+            // Back where it was.
+            if session.core.undo() { session.didEdit() }
+            documentChanged()
+        }
+        return out.joined(separator: "\n")
+    }
+
+    /// Text boxes in several styles on the page in view.
+    func addSampleTexts() {
+        guard let session, pages.indices.contains(shownPage), pages[shownPage].texts.isEmpty else { return }
+        let long = "A text box wraps at its width, whatever is typed in it. The lines are the same while writing and after, at every zoom and in the exported PDF."
+        let samples: [(String, CGFloat, CGFloat, CGFloat?, CGFloat, TextStyle)] = [
+            ("Lens equation", 60, 60, nil, 0, TextStyle(font: AppFont(rawValue: "Georgia"), size: 28, color: 0x1E4FD8FF, bold: true)),
+            (long, 60, 120, 230, 0, TextStyle(size: 14)),
+            (long, 330, 120, 200, 0, TextStyle(font: .serif, size: 14, align: .center, italic: true)),
+            ("Two lines,\naligned right", 330, 330, 200, 0, TextStyle(font: AppFont(rawValue: "Noteworthy"), size: 18, color: 0xD2281EFF, align: .right)),
+            ("Turned 20°", 80, 330, nil, .pi / 9, TextStyle(font: .monospaced, size: 16, color: 0x1E8C3AFF)),
+        ]
+        for (text, x, y, width, angle, style) in samples {
+            var box = TextBoxInfo(page: pages[shownPage].id, origin: CGPoint(x: x, y: y), size: .zero, angle: angle, text: text, style: style)
+            box.size.width = width ?? box.naturalWidth + 1
+            box.size.height = TextLayout(box).used.height
+            _ = session.core.addText(box)
+        }
+        session.didEdit()
+        documentChanged()
+    }
+
+    /// Clicks with the arrow on the first two text boxes, with Shift on the second,
+    /// and an area being drawn.
+    func simulateClicks() {
+        guard pages.indices.contains(shownPage) else { return }
+        for (i, t) in pages[shownPage].texts.prefix(2).enumerated() {
+            clicked(CGPoint(x: 8, y: t.size.height / 2).applying(t.toPage), page: shownPage, extends: i > 0)
+        }
+        gesture = .area(page: shownPage, start: CGPoint(x: 300, y: 320), end: CGPoint(x: 560, y: 480), extends: true)
+        setNeedsRender()
+    }
+
+    /// The lasso around all of the page in view, then turned by 15° and made smaller.
+    func simulateLasso(lifts: Bool) {
+        guard let session, pages.indices.contains(shownPage) else { return }
+        let size = pageSize(shownPage)
+        let around = [CGPoint(x: -9, y: -9), CGPoint(x: size.width + 9, y: -9), CGPoint(x: size.width + 9, y: size.height + 9), CGPoint(x: -9, y: size.height + 9)]
+        _ = session.core.selectLasso(page: pages[shownPage].id, points: around)
+        refreshSelection()
+        guard let b = session.core.selectionBounds else { return }
+        let c = CGAffineTransform(translationX: b.midX, y: b.midY).rotated(by: .pi / 12).scaledBy(x: 0.6, y: 0.6)
+        selectionTransform = c.translatedBy(x: -b.midX, y: -b.midY)
+        session.core.setSelectionTransform(selectionTransform)
+        if lifts, commitSelectionTransform() { selectionEdited() }
+        selectionDirty = true
+        setNeedsRender()
+    }
+
+    /// Opens the editor as a tap would: on a text box of the page in view (from 1)
+    /// or, with 0, on an empty place, where something is typed.
+    func simulateWriting(_ n: Int) {
+        guard pages.indices.contains(shownPage) else { return }
+        let o = pageOrigin(shownPage), texts = pages[shownPage].texts
+        if texts.indices.contains(n - 1) {
+            let c = CGPoint(x: texts[n - 1].size.width / 2, y: texts[n - 1].size.height / 2).applying(texts[n - 1].toPage)
+            textTapped(at: CGPoint(x: o.x + c.x, y: o.y + c.y))
+        } else {
+            textTapped(at: CGPoint(x: o.x + 120, y: o.y + 480))
+            (UIResponder.edited as? UIKeyInput)?.insertText("Typed here")
+        }
+    }
+
+    /// Writes and formats a new text box as typing and choosing would; returns what
+    /// was not as expected. It stays open.
+    /// `selects`: then it is closed, and formatted as a selected box.
+    func simulateFormatting(selects: Bool) async -> String {
+        guard pages.indices.contains(shownPage) else { return "no page" }
+        let o = pageOrigin(shownPage)
+        // Written the time before.
+        if let old = text(at: CGPoint(x: 90, y: 90), page: shownPage), old.text.hasPrefix("Shopping"), session?.core.deleteText(old.id) == true {
+            session?.didEdit()
+            documentChanged()
+        }
+        textTapped(at: CGPoint(x: o.x + 90, y: o.y + 90))
+        guard let editor else { return "no editor" }
+        var out = await editor.simulateFormatting()
+        guard selects else { return out }
+        delegate?.canvasViewWillSelectWithArrow(self)
+        finishText()
+        func box() -> TextBoxInfo? { pages[shownPage].texts.first { $0.text.hasPrefix("Shopping") } }
+        guard let before = box() else { return out + "\nnot saved" }
+        clicked(CGPoint(x: 12, y: before.size.height / 2).applying(before.toPage), page: shownPage, extends: false)
+        format(.font(AppFont(rawValue: "Noteworthy")))
+        guard let font = box() else { return out + "\nlost" }
+        if font.style.font.rawValue != "Noteworthy" || font.lists != before.lists { out += "\nselected font: \(font)" }
+        format(.align(.right))
+        session?.undo()
+        if box() != font { out += "\nselected undo: \(String(describing: box()))" }
+        format(.align(.center))
+        return out
     }
 
     /// Launch with `-selftest YES`: draws synthetic handwriting-like strokes

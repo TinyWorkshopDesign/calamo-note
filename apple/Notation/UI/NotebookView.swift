@@ -51,7 +51,7 @@ struct NotebookView: View {
                                     titleFont: fonts.interface.font(size: 24, weight: .heavy), showsRuler: tools.showsRuler,
                                     shownPage: $shownPage, scrollRequest: $scrollRequest,
                                     onPencilGesture: handlePencil, onFinishedErasing: finishedErasing, onTitle: rename)
-                    .overlay { SelectionMenu(controller: canvas, top: inset) }
+                    .overlay { SelectionMenu(controller: canvas, tools: tools, top: inset) }
                     .overlay { floatingPalette }
                     .ignoresSafeArea()
                 VStack(spacing: BarMetrics.spacing) {
@@ -72,6 +72,7 @@ struct NotebookView: View {
         // Cleared: the next search starts from the page now in view.
         .onChange(of: search.query) { if search.query.isEmpty { search.startPage = shownPage } }
         .onChange(of: pages.map(\.background)) { search.pagesChanged() }
+        .onChange(of: pages.map(\.texts)) { search.pagesChanged() }
         .onChange(of: search.hits) { canvas.canvas?.showSearch(search.hits, current: search.current) }
         .onChange(of: search.current) {
             canvas.canvas?.showSearch(search.hits, current: search.current)
@@ -97,7 +98,13 @@ struct NotebookView: View {
         }
         .animation(.easeOut(duration: 0.15), value: tools.adjustingSize)
         .background(Color(uiColor: .systemBackground))
+        .onReceive(AppActions.shared.notebook, perform: run)
+        // The mouse is gone, and its tool with it.
+        .onReceive(PointerDevice.shared.$isConnected) { if !$0, tools.kind == .select { tools.returnToInk() } }
+        .onChange(of: title, initial: true) { AppActions.shared.notebookTitle = title }
+        .onDisappear { AppActions.shared.closed(tools) }
         .onAppear {
+            AppActions.shared.opened(tools)
             if let found = session.found, let page = pages.firstIndex(where: { $0.id == found.pageID }) {
                 session.found = nil
                 scrollRequest = ScrollRequest(page: page)
@@ -107,8 +114,8 @@ struct NotebookView: View {
             // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze).
             if UserDefaults.standard.bool(forKey: "showPalette") { paletteAt = CGPoint(x: 420, y: 560) }
             // Debug: `-testTool <kind>` selects a tool, e.g. eraser.
-            if let name = UserDefaults.standard.string(forKey: "testTool"), let slot = tools.slots.first(where: { "\($0.kind)" == name }) {
-                tools.select(id: slot.id)
+            if let name = UserDefaults.standard.string(forKey: "testTool"), let kind = ToolKind(rawValue: name) {
+                tools.select(kind)
             }
             // Debug: `-showOptions YES` opens the options of the tool.
             if UserDefaults.standard.bool(forKey: "showOptions") { tools.showsOptions = true }
@@ -175,7 +182,44 @@ struct NotebookView: View {
                     await canvas.canvas?.simulateTurn(degrees: d.double(forKey: "testTwist"), hold: d.double(forKey: "testHold"))
                 }
                 if d.bool(forKey: "testClick") { canvas.canvas?.simulateSecondaryClick() }
-                // `-testSearch <text>` searches the imported documents.
+                // `-testText YES` adds text boxes in several styles (once); `-testWrite <n>`
+                // opens the editor on the n-th of the page (0: a new one).
+                if d.bool(forKey: "testText") { canvas.canvas?.addSampleTexts() }
+                // `-testSpeed YES` writes how long the canvas takes to follow the mouse in
+                // speed.txt, in the caches folder.
+                if d.bool(forKey: "testSpeed") {
+                    try? await Task.sleep(for: .seconds(1))
+                    let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("speed.txt")
+                    try? canvas.canvas?.measureInput().write(to: file, atomically: true, encoding: .utf8)
+                }
+                // `-testClicks YES` clicks with the arrow on the first two text boxes, with
+                // Shift on the second, then starts an area.
+                if d.bool(forKey: "testClicks") {
+                    tools.select(.select)
+                    canvas.canvas?.simulateClicks()
+                }
+                // `-testLasso drag|done` takes all of the page with the lasso and turns it,
+                // the last touch still down or lifted.
+                if let how = d.string(forKey: "testLasso") {
+                    if tools.kind != .select { tools.select(.lasso) }
+                    canvas.canvas?.simulateLasso(lifts: how == "done")
+                }
+                if d.object(forKey: "testWrite") != nil {
+                    tools.select(.text)
+                    try? await Task.sleep(for: .seconds(1))
+                    canvas.canvas?.simulateWriting(d.integer(forKey: "testWrite"))
+                }
+                // `-testFormat YES` writes and formats a text box, `selected` also as a whole; what went wrong is in
+                // format.txt, in the caches folder. `-testTextMenu <n>` opens the right click
+                // menu of the n-th text box.
+                if let how = d.string(forKey: "testFormat") {
+                    tools.select(.text)
+                    try? await Task.sleep(for: .seconds(1))
+                    let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("format.txt")
+                    try? await canvas.canvas?.simulateFormatting(selects: how == "selected").write(to: file, atomically: true, encoding: .utf8)
+                }
+                if d.integer(forKey: "testTextMenu") > 0 { canvas.canvas?.simulateTextMenu(d.integer(forKey: "testTextMenu")) }
+                // `-testSearch <text>` searches the documents and the text boxes.
                 if let q = d.string(forKey: "testSearch") {
                     try? await Task.sleep(for: .seconds(1))
                     beginSearch()
@@ -239,6 +283,24 @@ struct NotebookView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(session.lastError ?? "")
+        }
+    }
+
+    /// Something chosen in the menu bar or with the keys.
+    private func run(_ action: AppActions.Notebook) {
+        switch action {
+        case .undo: session.undo()
+        case .redo: session.redo()
+        case .close: onClose()
+        case .find: if !searching, pages.contains(where: \.hasSearchableText) { beginSearch() }
+        case .addPage: addPage()
+        case .allPages: showingPages = true
+        case .importPDF: importingPDF = true
+        case .exportPDF: export(.pdf)
+        case .zoomIn: canvas.canvas?.zoom(by: 1.25)
+        case .zoomOut: canvas.canvas?.zoom(by: 0.8)
+        case .fitWidth: canvas.canvas?.setZoom(relative: 1)
+        case .ruler: tools.showsRuler.toggle()
         }
     }
 
@@ -332,12 +394,11 @@ struct NotebookView: View {
             .accessibilityLabel("Notebooks")
             .barSurface(Circle())
 
-            ToolPanel(tools: tools, scale: { canvas.canvas?.fitScale ?? 1.3 }) {
+            ToolPanel(tools: tools, scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() }) {
                 insertMenu
-                // Only imported documents have text to search.
-                if pages.contains(where: { $0.background != nil }) {
+                // Handwriting is not searched.
+                if pages.contains(where: \.hasSearchableText) {
                     Button { searching ? endSearch() : beginSearch() } label: { BarIcon(symbol: "magnifyingglass") }
-                        .keyboardShortcut("f", modifiers: .command)
                         .accessibilityLabel("Search")
                 }
             }
@@ -405,6 +466,7 @@ struct NotebookView: View {
     }
 
     private func export(_ kind: Exporter.Kind) {
+        canvas.canvas?.finishText()
         exporting = true
         Task { @MainActor in
             await Task.yield()
@@ -508,7 +570,7 @@ struct ToolPalette: View {
                     .accessibilityLabel("Color \(i + 1)")
                 }
             }
-            if tools.kind != .lasso {
+            if tools.kind != .lasso, tools.kind != .select {
                 SizeSlider(tools: tools)
             }
         }
@@ -596,7 +658,13 @@ struct SlotStyleItems: View {
                 Text("Partial").tag(true)
                 Text("Whole Strokes").tag(false)
             }
-        case .pencil, .lasso:
+        case .text:
+            // The tool in use: also the text being written.
+            let look = slot.id == tools.selectedID ? tools.shownLook : TextLook(style: slot.textStyle)
+            TextFormatItems(items: TextFormatMenu.items(look)) { format in
+                if slot.id == tools.selectedID { tools.format(format) } else { tools.format(format, on: look.turnsOn(format), slot: slot) }
+            }
+        case .pencil, .lasso, .select:
             EmptyView()
         }
     }
@@ -685,6 +753,7 @@ struct ToolboxEditor: View {
                         Button("Highlighter") { tools.add(.highlighter) }
                         Button("Eraser") { tools.add(.eraser) }
                         Button("Lasso") { tools.add(.lasso) }
+                        Button("Text") { tools.add(.text) }
                         Divider()
                         Button("Reset to Default", role: .destructive) { tools.resetToolbox() }
                     } label: {
@@ -746,10 +815,37 @@ struct CanvasRepresentable: UIViewRepresentable {
         func canvasViewDidTapTitle(_ canvas: CanvasView) { parent.onTitle() }
 
         func canvasViewWasTouched(_ canvas: CanvasView) {
-            if parent.tools.showsOptions { parent.tools.showsOptions = false }
+            if parent.tools.showsOptions, !canvas.isWritingText { parent.tools.showsOptions = false }
         }
 
         func canvasViewDidHideRuler(_ canvas: CanvasView) { parent.tools.showsRuler = false }
+
+        /// The options are about that text.
+        func canvasView(_ canvas: CanvasView, textLookChanged look: TextLook?) {
+            if parent.tools.textLook != look { parent.tools.textLook = look }
+        }
+
+        func canvasViewDidBeginText(_ canvas: CanvasView) {
+            if parent.tools.kind == .text { parent.tools.showsOptions = true }
+        }
+
+        func canvasViewWillSelectWithArrow(_ canvas: CanvasView) { parent.tools.select(.select) }
+
+        func canvasViewDidEndText(_ canvas: CanvasView) {
+            parent.tools.showsOptions = false
+            guard selectsAfterText else { return }
+            selectsAfterText = false
+            // Unless it ended because another tool was chosen.
+            DispatchQueue.main.async { [tools = parent.tools] in if tools.kind == .text { tools.select(.select) } }
+        }
+
+        /// A text box was opened with the arrow, which comes back afterwards.
+        private var selectsAfterText = false
+
+        func canvasViewWillWriteWithArrow(_ canvas: CanvasView) {
+            parent.tools.select(.text)
+            selectsAfterText = parent.tools.kind == .text
+        }
 
         func canvasViewDidFinishErasing(_ canvas: CanvasView) {
             parent.onFinishedErasing()
@@ -771,11 +867,16 @@ struct CanvasRepresentable: UIViewRepresentable {
         controller.canvas = canvas
         // Leaving the lasso drops the selection.
         context.coordinator.toolWatch = tools.$kind.sink { [weak canvas, weak controller] kind in
-            if kind != .lasso {
+            if kind != .lasso, kind != .select {
                 canvas?.clearSelection()
                 controller?.pasteOffer = nil
             }
+            if kind != .text { canvas?.finishText() }
+            canvas?.setNeedsRender()
+            // Published before it changes.
+            DispatchQueue.main.async { canvas?.settingsChanged() }
         }
+        tools.onFormat = { [weak canvas] in canvas?.format($0) ?? true }
         session.onExternalChange = { [weak canvas] in canvas?.documentChanged() }
         if UserDefaults.standard.bool(forKey: "selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak canvas] in canvas?.drawSelfTest() }
@@ -809,6 +910,7 @@ final class CanvasController: ObservableObject {
 /// Floating actions above a lasso selection, or a Paste button after a tap.
 struct SelectionMenu: View {
     @ObservedObject var controller: CanvasController
+    @ObservedObject var tools: ToolState
     /// Height covered by the bars.
     var top: CGFloat
 
@@ -832,6 +934,7 @@ struct SelectionMenu: View {
                 .position(x: p.x, y: max(p.y - 40, top + 24))
             }
         }
+        .buttonStyle(.borderless)
     }
 
     private var bar: some View {
@@ -848,6 +951,16 @@ struct SelectionMenu: View {
                     Circle().fill(Color(rgba: rgba)).frame(width: 20, height: 20)
                 }
                 .accessibilityLabel("Recolor")
+            }
+            // Text boxes are selected.
+            if let look = tools.textLook {
+                Divider().frame(height: 20)
+                Menu {
+                    TextFormatItems(items: TextFormatMenu.items(look), run: tools.format)
+                } label: {
+                    Image(systemName: "textformat")
+                }
+                .accessibilityLabel("Text Format")
             }
         }
         .font(.body)
@@ -910,7 +1023,9 @@ struct SizeSlider: View {
         let diameter = tools.kind == .eraser ? width * 2 : width
         HStack(spacing: 6) {
             ZStack {
-                if tools.kind == .eraser {
+                if tools.kind == .text {
+                    Text("A").font(.system(size: min(max(width, 9), 26)))
+                } else if tools.kind == .eraser {
                     Circle().stroke(Color.primary.opacity(0.7), lineWidth: 1.2)
                         .frame(width: min(diameter, 26), height: min(diameter, 26))
                 } else {
@@ -950,11 +1065,19 @@ struct SizePreview: View {
         }
     }
 
+    private var sampleFont: UIFont {
+        var style = tools.current.textStyle
+        style.size *= scale
+        return style.uiFont
+    }
+
     private var sample: some View {
         let width = tools.width(tools.kind)
         return VStack(spacing: 6) {
             ZStack {
-                if tools.kind == .eraser {
+                if tools.kind == .text {
+                    Text("Aa").font(Font(sampleFont)).foregroundStyle(.primary).fixedSize()
+                } else if tools.kind == .eraser {
                     Circle()
                         .stroke(Color.primary.opacity(0.7), lineWidth: 1.5)
                         .frame(width: width * 2, height: width * 2)

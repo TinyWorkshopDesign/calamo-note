@@ -59,7 +59,14 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation
         PRODUCT_NAME: Notation
-        TARGETED_DEVICE_FAMILY: "2"
+        # iPad, and the Mac with its own controls (Mac Catalyst).
+        TARGETED_DEVICE_FAMILY: "2,6"
+        SUPPORTS_MACCATALYST: YES
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        # The Rust core is built for Apple silicon only.
+        "ARCHS[sdk=macosx*]": arm64
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Notation/Notation-Mac.entitlements
+        "LIBRARY_SEARCH_PATHS[sdk=macosx*]": $(NOTATION_BUILD_DIR)/lib/maccatalyst
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic

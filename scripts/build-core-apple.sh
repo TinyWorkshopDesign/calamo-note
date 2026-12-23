@@ -3,11 +3,13 @@
 #
 #   scripts/build-core-apple.sh ios          device (aarch64-apple-ios)
 #   scripts/build-core-apple.sh ios-sim      simulator (aarch64-apple-ios-sim)
-#   scripts/build-core-apple.sh xcframework  both, packaged as NotationCore.xcframework (default)
+#   scripts/build-core-apple.sh mac          Mac app (aarch64-apple-ios-macabi, Mac Catalyst)
+#   scripts/build-core-apple.sh xcframework  the first two, packaged as NotationCore.xcframework (default)
 #
 # Output (outside the repo): $NOTATION_BUILD_DIR (default ~/.cache/build/notation)
 #   lib/iphoneos/libnotation_ffi.a
 #   lib/iphonesimulator/libnotation_ffi.a
+#   lib/maccatalyst/libnotation_ffi.a
 #   NotationCore.xcframework
 # Cargo's own output goes to $CARGO_TARGET_DIR (default $NOTATION_BUILD_DIR/cargo).
 set -eu
@@ -37,6 +39,7 @@ build_one() { # $1 rust target, $2 platform dir name
 case "${1:-xcframework}" in
     ios) build_one aarch64-apple-ios iphoneos ;;
     ios-sim) build_one aarch64-apple-ios-sim iphonesimulator ;;
+    mac) build_one aarch64-apple-ios-macabi maccatalyst ;;
     xcframework)
         build_one aarch64-apple-ios iphoneos
         build_one aarch64-apple-ios-sim iphonesimulator
@@ -47,5 +50,5 @@ case "${1:-xcframework}" in
             -output "$BUILD_DIR/NotationCore.xcframework"
         echo "$BUILD_DIR/NotationCore.xcframework"
         ;;
-    *) echo "usage: $0 [ios|ios-sim|xcframework]" >&2; exit 2 ;;
+    *) echo "usage: $0 [ios|ios-sim|mac|xcframework]" >&2; exit 2 ;;
 esac
