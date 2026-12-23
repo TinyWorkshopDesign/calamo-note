@@ -348,6 +348,8 @@ pub fn tessellate_ribbon(input: &[(f32, f32, f32, u32)]) -> Mesh {
 pub const TEMPLATE_LINE_COLOR: Color = Color(0xc5d0dcff);
 pub const TEMPLATE_GRID_COLOR: Color = Color(0xd6dee6ff);
 pub const TEMPLATE_DOT_COLOR: Color = Color(0xa9b4c0ff);
+/// Reddish brown of printed manuscript and letter paper.
+pub const TEMPLATE_JAPANESE_COLOR: Color = Color(0xd6a08cff);
 pub const PAGE_COLOR: Color = Color(0xffffffff);
 pub const PAGE_EDGE_COLOR: Color = Color(0x00000022);
 
@@ -355,6 +357,7 @@ pub const PAGE_EDGE_COLOR: Color = Color(0x00000022);
 pub const LINE_SPACING: f32 = 26.0;
 pub const GRID_SPACING: f32 = 20.0;
 pub const DOT_SPACING: f32 = 20.0;
+pub const VERTICAL_SPACING: f32 = 34.0;
 
 /// Page background on white paper with the default spacing.
 pub fn template_mesh(template: PageTemplate, width: f32, height: f32) -> Mesh {
@@ -422,8 +425,78 @@ pub fn paper_mesh(template: PageTemplate, paper: &crate::model::Paper) -> Mesh {
                 y += dot_spacing;
             }
         }
+        PageTemplate::Genkoyoshi => genkoyoshi(&mut m, width, height, paper.spacing),
+        PageTemplate::Vertical => {
+            let c = TEMPLATE_JAPANESE_COLOR.packed_le();
+            let pitch = spacing(VERTICAL_SPACING);
+            let columns = (((width - 60.0) / pitch).floor()).max(1.0);
+            let (w, top, bottom) = (columns * pitch, 56.0_f32.min(height * 0.2), height - 44.0_f32.min(height * 0.1));
+            let left = (width - w) / 2.0;
+            for i in 1..columns as usize {
+                let x = left + i as f32 * pitch;
+                m.rect(x - lw / 2.0, top, x + lw / 2.0, bottom, c);
+            }
+            frame(&mut m, left, top, left + w, bottom, lw, c);
+            frame(&mut m, left - 4.0, top - 4.0, left + w + 4.0, bottom + 4.0, 1.6, c);
+        }
     }
     m
+}
+
+/// Outline of a rectangle, `w` wide, centred on its sides.
+fn frame(m: &mut Mesh, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: u32) {
+    let h = w / 2.0;
+    m.rect(x0 - h, y0 - h, x1 + h, y0 + h, c);
+    m.rect(x0 - h, y1 - h, x1 + h, y1 + h, c);
+    m.rect(x0 - h, y0 + h, x0 + h, y1 - h, c);
+    m.rect(x1 - h, y0 + h, x1 + h, y1 - h, c);
+}
+
+/// Manuscript paper: columns of squares, each with a narrow strip on its right
+/// for readings. By default 20 squares a column, in 10 columns upright (half a
+/// sheet) or 20 sideways, with the fold and its mark in the middle; with a set
+/// square size, as many as fit.
+fn genkoyoshi(m: &mut Mesh, width: f32, height: f32, square: f32) {
+    let c = TEMPLATE_JAPANESE_COLOR.packed_le();
+    let lw = 0.6;
+    let fold = width > height;
+    const STRIP: f32 = 0.36;
+    let (room_x, room_y) = ((width - 48.0).max(20.0), (height - 84.0).max(20.0));
+    let gutter = |s: f32| if fold { s * 1.3 } else { 0.0 };
+    let (s, columns, rows) = if square > 0.0 {
+        let n = ((room_x - gutter(square)) / (square * (1.0 + STRIP))).floor().max(1.0);
+        (square, if fold { ((n / 2.0).floor() * 2.0).max(2.0) } else { n }, (room_y / square).floor().max(1.0))
+    } else {
+        let n: f32 = if fold { 20.0 } else { 10.0 };
+        ((room_y / 20.0).min(room_x / (n * (1.0 + STRIP) + gutter(1.0))), n, 20.0)
+    };
+    let pitch = s * (1.0 + STRIP);
+    let (w, h) = (columns * pitch + gutter(s), rows * s);
+    let (left, top) = ((width - w) / 2.0, (height - h) / 2.0 + 6.0);
+    for i in 0..columns as usize {
+        let x = left + i as f32 * pitch + if fold && i as f32 >= columns / 2.0 { gutter(s) } else { 0.0 };
+        for edge in [x, x + s, x + pitch] {
+            m.rect(edge - lw / 2.0, top, edge + lw / 2.0, top + h, c);
+        }
+        for j in 1..rows as usize {
+            let y = top + j as f32 * s;
+            m.rect(x, y - lw / 2.0, x + s, y + lw / 2.0, c);
+        }
+    }
+    if fold {
+        // The "fish tail" that guides the fold.
+        let (x0, x1, y) = (left + columns / 2.0 * pitch, left + columns / 2.0 * pitch + gutter(s), top + h * 0.24);
+        let first = m.vertices.len() as u32;
+        let (mid, d) = ((x0 + x1) / 2.0, gutter(s) * 0.45);
+        for (x, y) in [(x0, y), (x1, y), (x1, y + d * 2.0), (mid, y + d), (x0, y + d * 2.0)] {
+            m.push(x, y, c);
+        }
+        m.tri(first, first + 1, first + 3);
+        m.tri(first + 1, first + 2, first + 3);
+        m.tri(first, first + 3, first + 4);
+        m.rect(x0, y - 5.0, x1, y - 4.2, c);
+    }
+    frame(m, left, top, left + w, top + h, 1.4, c);
 }
 
 #[cfg(test)]
@@ -483,9 +556,19 @@ mod tests {
 
     #[test]
     fn templates() {
-        for t in [PageTemplate::Blank, PageTemplate::Lined, PageTemplate::Grid, PageTemplate::Dotted] {
-            let m = template_mesh(t, 595.0, 842.0);
-            assert!(valid(&m));
+        for i in 0..6 {
+            let t = PageTemplate::from_index(i);
+            assert_eq!(t.index(), i);
+            // Upright, sideways and the extremes of paper and spacing.
+            for (width, height) in [(595.0, 842.0), (842.0, 595.0), (100.0, 100.0), (4000.0, 100.0)] {
+                for spacing in [0.0, 8.0, 200.0] {
+                    let m = paper_mesh(t, &crate::model::Paper { width, height, spacing, ..Default::default() });
+                    assert!(valid(&m));
+                    let inside = |v: &Vertex| v.x >= -1.0 && v.y >= -1.0 && v.x <= width + 1.0 && v.y <= height + 1.0;
+                    // One square or column larger than the paper may stick out.
+                    assert!(spacing > 100.0 || m.vertices.iter().all(inside), "{t:?} {width}x{height} {spacing}");
+                }
+            }
         }
         assert!(template_mesh(PageTemplate::Dotted, 595.0, 842.0).indices.len() > template_mesh(PageTemplate::Lined, 595.0, 842.0).indices.len());
     }

@@ -229,6 +229,10 @@ pub enum PageTemplate {
     Lined,
     Grid,
     Dotted,
+    /// Japanese manuscript paper: columns of squares with room for readings.
+    Genkoyoshi,
+    /// Lines for vertical writing, in a frame.
+    Vertical,
 }
 
 impl PageTemplate {
@@ -237,6 +241,8 @@ impl PageTemplate {
             1 => PageTemplate::Lined,
             2 => PageTemplate::Grid,
             3 => PageTemplate::Dotted,
+            4 => PageTemplate::Genkoyoshi,
+            5 => PageTemplate::Vertical,
             _ => PageTemplate::Blank,
         }
     }
@@ -246,6 +252,8 @@ impl PageTemplate {
             PageTemplate::Lined => 1,
             PageTemplate::Grid => 2,
             PageTemplate::Dotted => 3,
+            PageTemplate::Genkoyoshi => 4,
+            PageTemplate::Vertical => 5,
         }
     }
 }

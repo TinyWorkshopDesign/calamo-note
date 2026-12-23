@@ -20,7 +20,14 @@ extern "C" {
 typedef struct NtNotebook NtNotebook;
 
 // Page templates.
-enum { NT_TEMPLATE_BLANK = 0, NT_TEMPLATE_LINED = 1, NT_TEMPLATE_GRID = 2, NT_TEMPLATE_DOTTED = 3 };
+enum {
+    NT_TEMPLATE_BLANK = 0,
+    NT_TEMPLATE_LINED = 1,
+    NT_TEMPLATE_GRID = 2,
+    NT_TEMPLATE_DOTTED = 3,
+    NT_TEMPLATE_GENKOYOSHI = 4,  // Japanese manuscript paper
+    NT_TEMPLATE_VERTICAL = 5,    // lines for vertical writing
+};
 // Tools.
 enum {
     NT_TOOL_PEN = 0,          // felt-tip pen
@@ -95,6 +102,7 @@ char *nt_notebook_info_json(const NtNotebook *nb);
 // Edits.
 void nt_notebook_set_title(NtNotebook *nb, const char *title);
 void nt_notebook_set_folder(NtNotebook *nb, const char *folder);  // "" = none
+bool nt_notebook_set_cover(NtNotebook *nb, const char *cover);    // JSON, see nt_cover_render
 char *nt_notebook_add_page(NtNotebook *nb, uint32_t tmpl);
 // Inserts a page after `after` (NULL: first); tmpl < 0 copies the previous page's template.
 char *nt_notebook_add_page_after(NtNotebook *nb, const char *after, int32_t tmpl);
@@ -119,6 +127,57 @@ bool nt_notebook_can_redo(const NtNotebook *nb);
 void nt_notebook_begin_group(NtNotebook *nb);
 void nt_notebook_end_group(NtNotebook *nb);
 bool nt_notebook_erase(NtNotebook *nb, const char *page, float ax, float ay, float bx, float by, float radius, bool partial);
+
+// Covers. A cover is JSON: {"design":"seigaiha","color":"#1f3f68","label":"slip"};
+// designs, colors and default labels are in the catalog. Labels: slip, plate,
+// label, band, plain, none; the first three also with rounded corners, as in
+// "slip-round". Design "photo" has "asset", a picture in the package.
+// An empty design means the first page.
+
+// Where to write the title, as fractions of the cover (zero size: nowhere).
+typedef struct {
+    float x;
+    float y;
+    float width;
+    float height;
+    bool vertical;   // lines run down, from right to left
+    bool centered;
+    uint32_t color;  // 0xRRGGBBAA
+} NtTitleArea;
+
+typedef struct {
+    size_t width;
+    size_t height;
+    const uint8_t *pixels;  // opaque RGBA, rows from the top, no padding
+    NtTitleArea title;
+} NtCoverImage;
+
+// Room for the title, as fractions of the cover: before its label gets larger,
+// and at most.
+typedef struct {
+    float usual_width;
+    float usual_height;
+    float max_width;
+    float max_height;
+    bool vertical;
+} NtTitleRoom;
+
+// Size of a laid out title, as fractions of the cover; zero: not known.
+typedef struct {
+    float width;
+    float height;
+} NtTitleSize;
+
+char *nt_cover_catalog_json(void);
+// The shell lays out the title in its room, then the label is drawn around it.
+// False: no title, or a design this version does not know.
+bool nt_cover_title_room(const char *cover, NtTitleRoom *out);
+// These two can be called from any thread, like the one above. `notebook`: id that varies the paper
+// (NULL: sample). NULL is returned for a design this version does not know.
+NtCoverImage *nt_cover_render(const char *cover, const char *notebook, size_t width, NtTitleSize title);
+NtCoverImage *nt_cover_render_photo(const char *cover, const uint8_t *pixels, size_t width, size_t height,
+                                    NtTitleSize title);
+void nt_cover_image_free(NtCoverImage *image);
 
 // Live stroke.
 bool nt_stroke_begin(NtNotebook *nb, const char *page, NtStyle style);

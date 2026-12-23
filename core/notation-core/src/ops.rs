@@ -1,5 +1,6 @@
 //! Operations: the unit of the append-only log, and their JSON encoding.
 
+use crate::cover::Cover;
 use crate::model::{Background, InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -80,6 +81,8 @@ pub enum Change {
     SetTitle { title: String },
     /// Folder the notebook is listed in ("" = none).
     SetFolder { folder: String },
+    /// Cover shown in the list; an empty design shows the first page.
+    SetCover { cover: Cover },
     AddPage {
         page: String,
         template: PageTemplate,

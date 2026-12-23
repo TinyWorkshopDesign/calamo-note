@@ -40,7 +40,7 @@ struct NotebookListView: View {
     @State private var folderFor: NotebookSummary?
     @State private var renamedFolder: String?
     @State private var deletedFolder: String?
-    @State private var creating = false
+    @State private var creating = UserDefaults.standard.bool(forKey: "showNew")
     @State private var importing = false
     @State private var scanning = false
     /// A PDF is being imported.
@@ -48,6 +48,7 @@ struct NotebookListView: View {
     @State private var renameTarget: NotebookSummary?
     @State private var renameText = ""
     @State private var deleteTarget: NotebookSummary?
+    @State private var coverTarget: NotebookSummary?
     @State private var choosingIcon = UserDefaults.standard.bool(forKey: "showIcons")
 
     private let columns = [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 28)]
@@ -150,6 +151,12 @@ struct NotebookListView: View {
                 .disabled(store.location == nil)
             }
         }
+        .onReceive(store.$notebooks) { list in
+            // Launch argument for screenshots: the cover of the notebook with that title.
+            if folder == nil, coverTarget == nil, let title = UserDefaults.standard.string(forKey: "showCover") {
+                coverTarget = list.first { $0.title == title }
+            }
+        }
         .refreshable { store.refresh() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
             switch result {
@@ -177,9 +184,12 @@ struct NotebookListView: View {
         }
         .sheet(isPresented: $choosingIcon) { AppIconSheet() }
         .sheet(isPresented: $creating) {
-            NewNotebookSheet { title, template in
-                if let url = store.create(title: title, template: template, folder: folder ?? "") { open(url) }
+            NewNotebookSheet { title, template, cover in
+                if let url = store.create(title: title, template: template, cover: cover, folder: folder ?? "") { open(url) }
             }
+        }
+        .sheet(item: $coverTarget) { nb in
+            CoverSheet(notebook: nb) { store.setCover($0, of: nb) }
         }
         .alert("New Folder", isPresented: $addingFolder) {
             TextField("Name", text: $folderName)
@@ -268,6 +278,11 @@ struct NotebookListView: View {
         } label: {
             Label("Rename", systemImage: "pencil")
         }
+        Button {
+            coverTarget = nb
+        } label: {
+            Label("Cover…", systemImage: "book.closed")
+        }
         Menu {
             ForEach(store.folders.filter { $0 != nb.info.folder }, id: \.self) { f in
                 Button(f) { store.move([nb], to: f) }
@@ -304,17 +319,25 @@ private struct NotebookCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Group {
-                if let image = notebook.thumbnail {
-                    Image(uiImage: image).resizable()
-                } else {
-                    TemplatePreview(template: notebook.info.pages.first?.template ?? .blank)
+            if notebook.showsCover, let image = notebook.thumbnail {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(Covers.aspectRatio, contentMode: .fit)
+                    .clipShape(CoverShape(size: 200))
+                    .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
+            } else {
+                Group {
+                    if let image = notebook.thumbnail {
+                        Image(uiImage: image).resizable()
+                    } else {
+                        TemplatePreview(template: notebook.info.pages.first?.template ?? .blank)
+                    }
                 }
-            }
                 .aspectRatio((notebook.info.pages.first?.paper.width ?? 595) / (notebook.info.pages.first?.paper.height ?? 842), contentMode: .fit)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+            }
             Text(notebook.title)
                 .font(.headline)
                 .lineLimit(1)
@@ -364,41 +387,67 @@ struct TemplatePreview: View {
                     }
                     y += 20 * s
                 }
+            case .genkoyoshi, .vertical:
+                let ruling = Self.ruling[template] ?? Path()
+                ctx.fill(ruling.applying(CGAffineTransform(scaleX: s, y: s)), with: .color(Color(red: 0.84, green: 0.63, blue: 0.55)))
             }
+        }
+    }
+
+    /// Rulings too intricate to repeat here, taken from the page's own mesh (A4).
+    private static let ruling: [PageTemplate: Path] = {
+        var out: [PageTemplate: Path] = [:]
+        for t in [PageTemplate.genkoyoshi, .vertical] { out[t] = Core.paperMesh(t, .a4).rulingPath }
+        return out
+    }()
+}
+
+/// Row of page templates to choose from.
+struct TemplateChooser: View {
+    @Binding var template: PageTemplate
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 18) {
+                ForEach(PageTemplate.allCases) { t in
+                    Button {
+                        template = t
+                    } label: {
+                        VStack(spacing: 6) {
+                            TemplatePreview(template: t)
+                                .frame(width: 78, height: 110)
+                                .background(Color.white)
+                                .overlay(RoundedRectangle(cornerRadius: 4)
+                                    .stroke(template == t ? Color.accentColor : Color.gray.opacity(0.3), lineWidth: template == t ? 3 : 1))
+                            Text(t.title).font(.caption).fixedSize()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(template == t ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 4)
         }
     }
 }
 
 private struct NewNotebookSheet: View {
-    var create: (String, PageTemplate) -> Void
+    var create: (String, PageTemplate, CoverDraft) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var template: PageTemplate = .lined
+    @State private var cover = CoverDraft.next
 
     var body: some View {
         NavigationStack {
             Form {
                 TextField("Title", text: $title)
+                Section("Cover") {
+                    CoverChooser(draft: $cover, title: name)
+                }
                 Section("Paper") {
-                    HStack(spacing: 18) {
-                        ForEach(PageTemplate.allCases) { t in
-                            Button {
-                                template = t
-                            } label: {
-                                VStack(spacing: 6) {
-                                    TemplatePreview(template: t)
-                                        .aspectRatio(595.0 / 842.0, contentMode: .fit)
-                                        .frame(height: 110)
-                                        .background(Color.white)
-                                        .overlay(RoundedRectangle(cornerRadius: 4)
-                                            .stroke(template == t ? Color.accentColor : Color.gray.opacity(0.3), lineWidth: template == t ? 3 : 1))
-                                    Text(t.title).font(.caption)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 8)
+                    TemplateChooser(template: $template)
                 }
             }
             .navigationTitle("New Notebook")
@@ -407,13 +456,17 @@ private struct NewNotebookSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
-                        let t = title.trimmingCharacters(in: .whitespaces)
                         dismiss()
-                        create(t.isEmpty ? "Untitled" : t, template)
+                        CoverDraft.advance()
+                        create(name, template, cover)
                     }
                 }
             }
         }
-        .presentationDetents([.medium])
+    }
+
+    private var name: String {
+        let t = title.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? "Untitled" : t
     }
 }

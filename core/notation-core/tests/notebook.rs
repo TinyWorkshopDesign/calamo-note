@@ -165,6 +165,27 @@ fn folder_merges_and_does_not_count_as_a_modification() {
 }
 
 #[test]
+fn cover_is_kept_and_does_not_count_as_a_modification() {
+    let dir = temp_dir("cover");
+    let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Genkoyoshi).unwrap();
+    assert_eq!(a.info().cover, Cover::default());
+    let modified = a.info().modified;
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let cover = Cover { design: "seigaiha".into(), color: "#1f3f68".into(), ..Default::default() };
+    a.set_cover(cover.clone());
+    a.flush().unwrap();
+    let mut b = Notebook::open(&dir, "bbbb").unwrap();
+    assert_eq!(b.info().cover, cover);
+    assert_eq!(b.info().modified, modified);
+    assert_eq!(b.info().pages[0].template, PageTemplate::Genkoyoshi);
+    assert!(!a.can_undo());
+    // Back to the first page.
+    b.set_cover(Cover::default());
+    b.flush().unwrap();
+    assert_eq!(Notebook::open(&dir, "cccc").unwrap().info().cover, Cover::default());
+}
+
+#[test]
 fn torn_log_line_is_ignored_and_repaired() {
     let dir = temp_dir("torn");
     let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Blank).unwrap();

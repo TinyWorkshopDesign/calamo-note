@@ -14,10 +14,35 @@ final class Thumbnails: @unchecked Sendable {
     private let renderer = Renderer()
     private var backgrounds: [String: GPUMesh] = [:]
 
-    /// Changes whenever the first page can look different.
+    /// Changes whenever the picture in the list can look different.
     static func key(_ info: NotebookInfo) -> String {
+        if !info.cover.isFirstPage { return "cover|\(info.cover.json)|\(info.title)" }
         guard let p = info.pages.first else { return "empty" }
         return "\(p.id)|\(p.template.rawValue)|\(p.strokeCount)|\(info.modified)|\(info.pages.count)|\(p.paper.width)x\(p.paper.height)|\(p.paper.color)"
+    }
+
+    /// Picture of a notebook for the list: its cover, or the first page.
+    /// `complete` is false while a file it needs is not there. Thread safe; call off the main thread.
+    func picture(_ nb: CoreNotebook, info: NotebookInfo, package: URL) -> (image: UIImage?, isCover: Bool, complete: Bool) {
+        var complete = true
+        if !info.cover.isFirstPage {
+            let photo = info.cover.asset.map { package.appendingPathComponent($0) }
+            let title = info.title.isEmpty ? "Untitled" : info.title
+            if let cg = Covers.image(info.cover, title: title, notebook: info.id, photo: photo, width: Self.pixelWidth) {
+                return (UIImage(cgImage: cg, scale: 2, orientation: .up), true, true)
+            }
+            // A design of a newer version, or a photo not downloaded yet: the first page meanwhile.
+            complete = !info.cover.isPhoto
+        }
+        // Document not downloaded yet: draw it again at the next refresh.
+        if let bg = info.pages.first?.background, PdfAssets.page(package: package, background: bg) == nil { complete = false }
+        return (render(nb, info: info, package: package), false, complete)
+    }
+
+    /// First page of a notebook that is not open.
+    func firstPage(of package: URL) -> UIImage? {
+        guard let nb = try? CoreNotebook.open(at: package, device: Self.readerDevice) else { return nil }
+        return render(nb, info: nb.info, package: package)
     }
 
     /// First page of a notebook, for the list. Thread safe; call off the main thread.

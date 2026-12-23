@@ -17,6 +17,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
+| `Notation/Canvas/Covers.swift`, `Notation/UI/CoverPicker.swift`, `Notation/UI/CoverZoom.swift` | notebook covers: title over the core's drawing, choice |
 | `Notation/Canvas/Renderer.swift` | Metal: `CAMetalLayer`, 4x MSAA, depth test per stroke, shader compiled at runtime |
 | `Notation/UI/` | notebook list, tool bar, tool presets, choice of the app icon |
 | `Notation/Assets.xcassets` | app icons, written by `scripts/render-app-icons.swift`: do not edit by hand |
@@ -93,6 +94,9 @@ To enable it:
 | `-testTwist <degrees>`, `-testHold <s>` | turn it as two fingers would, holding before they lift |
 | `-testClick YES` | open the right click menu |
 | `-testSearch <text>` | search the imported documents |
+| `-showNew YES` | open the sheet for a new notebook |
+| `-showCover <title>` | open the cover of the notebook with that title |
+| `-coverDemo YES` | make a folder with a notebook for every cover design |
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
@@ -152,6 +156,23 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   empty folders are only remembered on the device.
 - Sort menu: last modified, date created or title. Moving a notebook to a
   folder does not count as a modification.
+
+## Covers
+
+- Chosen in the New Notebook sheet or with Cover… in a notebook's menu: a
+  design (Simple, Papers, Patterns), its color, how the title is shown (label,
+  framed plate, vertical slip, band, on the cover, none) and, for pasted
+  labels, square or rounded corners. Or a photo, or the first page.
+- While choosing, a long press or a right click on a cover shows it large; a
+  tap, a click or Esc closes it.
+- New notebooks get a plain cover, a different color each time; imported and
+  scanned ones, and those from before covers, show their first page.
+- The core draws the covers (`core/notation-core/src/cover.rs`), so other shells
+  get the same ones; `Canvas/Covers.swift` lays out the title and the label
+  is drawn around it: short titles get large letters, long ones a larger label
+  and, at its limit, smaller letters. On slips it runs down, and Japanese or
+  Chinese titles are set vertically. Nothing is stored but the choice; the paper
+  of each notebook is slightly different.
 
 ## App icon
 

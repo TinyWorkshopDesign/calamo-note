@@ -1,10 +1,11 @@
 import Foundation
 import NotationCoreFFI
+import SwiftUI
 
 // Swift wrapper over the Rust core's C ABI (core/notation-ffi/include/notation_core.h).
 
 enum PageTemplate: String, Codable, CaseIterable, Identifiable {
-    case blank, lined, grid, dotted
+    case blank, lined, grid, dotted, genkoyoshi, vertical
     var id: String { rawValue }
     var index: UInt32 {
         switch self {
@@ -12,6 +13,8 @@ enum PageTemplate: String, Codable, CaseIterable, Identifiable {
         case .lined: return UInt32(NT_TEMPLATE_LINED)
         case .grid: return UInt32(NT_TEMPLATE_GRID)
         case .dotted: return UInt32(NT_TEMPLATE_DOTTED)
+        case .genkoyoshi: return UInt32(NT_TEMPLATE_GENKOYOSHI)
+        case .vertical: return UInt32(NT_TEMPLATE_VERTICAL)
         }
     }
     var title: String {
@@ -20,6 +23,8 @@ enum PageTemplate: String, Codable, CaseIterable, Identifiable {
         case .lined: return "Lined"
         case .grid: return "Grid"
         case .dotted: return "Dotted"
+        case .genkoyoshi: return "Genkō Yōshi"
+        case .vertical: return "Vertical Lines"
         }
     }
     var symbol: String {
@@ -28,6 +33,8 @@ enum PageTemplate: String, Codable, CaseIterable, Identifiable {
         case .lined: return "line.3.horizontal"
         case .grid: return "squareshape.split.3x3"
         case .dotted: return "circle.grid.3x3"
+        case .genkoyoshi: return "rectangle.split.3x3"
+        case .vertical: return "rectangle.split.3x1"
         }
     }
 }
@@ -102,6 +109,7 @@ struct NotebookInfo: Decodable, Equatable {
     var title: String
     /// Folder the notebook is listed in ("" = none).
     var folder: String
+    var cover: CoverInfo
     var created: Int64
     var modified: Int64
     var pages: [PageInfo]
@@ -254,6 +262,19 @@ final class CoreMesh {
     var vertexBytes: UnsafeRawPointer? { UnsafeRawPointer(raw.pointee.vertices) }
     var indexBytes: UnsafeRawPointer? { UnsafeRawPointer(raw.pointee.indices) }
     static let vertexStride = MemoryLayout<NtVertex>.stride
+
+    /// Triangles of a paper mesh after its first three rectangles (edge and paper).
+    var rulingPath: Path {
+        var path = Path()
+        let v = raw.pointee.vertices, i = raw.pointee.indices
+        guard let v, let i else { return path }
+        func point(_ k: Int) -> CGPoint { CGPoint(x: CGFloat(v[Int(i[k])].x), y: CGFloat(v[Int(i[k])].y)) }
+        for t in stride(from: 18, to: indexCount - 2, by: 3) {
+            path.addLines([point(t), point(t + 1), point(t + 2)])
+            path.closeSubpath()
+        }
+        return path
+    }
 }
 
 /// An open notebook in the core. Not thread safe: use from the main thread.
@@ -299,6 +320,7 @@ final class CoreNotebook {
 
     func setTitle(_ title: String) { nt_notebook_set_title(raw, title) }
     func setFolder(_ folder: String) { nt_notebook_set_folder(raw, folder) }
+    func setCover(_ cover: CoverInfo) { _ = nt_notebook_set_cover(raw, cover.json) }
 
     @discardableResult
     func addPage(_ template: PageTemplate) -> String? { Core.takeString(nt_notebook_add_page(raw, template.index)) }
