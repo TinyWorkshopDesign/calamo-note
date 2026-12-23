@@ -92,13 +92,23 @@ pub enum Change {
         /// Imported document page drawn under the ink (fixed for the page's life).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<Background>,
+        /// As in `SetPageRotation` (copies of turned pages); absent: 0.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        rotation: u32,
     },
     SetPagePosition { page: String, position: f64 },
+    /// Size before turning the page, like the strokes' coordinates.
     SetPagePaper { page: String, paper: Paper },
+    /// Clockwise degrees (0, 90, 180, 270) the page is shown turned by.
+    SetPageRotation { page: String, rotation: u32 },
     SetPageTemplate { page: String, template: PageTemplate },
     SetPageVisible { page: String, visible: bool },
     AddStroke { stroke: StrokeRecord },
     SetStrokeVisible { stroke: String, visible: bool },
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
 }
 
 /// One line of a device log.

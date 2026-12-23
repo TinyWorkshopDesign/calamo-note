@@ -102,6 +102,10 @@ bool nt_notebook_move_page(NtNotebook *nb, const char *page, size_t index);
 char *nt_notebook_duplicate_page(NtNotebook *nb, const char *page);
 // Paper of a page (NULL page: all pages); color 0xRRGGBBAA; spacing 0 = template default.
 bool nt_notebook_set_paper(NtNotebook *nb, const char *page, float width, float height, uint32_t color, float spacing);
+// Turns a page with its ink by clockwise quarter turns (negative: counter-
+// clockwise); whole_document: all pages of the imported document it comes from.
+// Page sizes and coordinates are always those of the page as shown.
+bool nt_notebook_rotate_page(NtNotebook *nb, const char *page, int32_t quarter_turns, bool whole_document);
 // One page per document page (sizes: count w,h pairs), background asset path
 // relative to the package. Returns the first new page id.
 char *nt_notebook_insert_document_pages(NtNotebook *nb, const char *after, const char *asset, const float *sizes, size_t count);

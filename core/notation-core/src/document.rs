@@ -6,6 +6,7 @@
 
 use crate::model::{Background, PageTemplate, Paper, Stroke};
 use crate::ops::{Change, Op, OpId};
+use crate::placement::{turned_paper, Placement};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
@@ -37,7 +38,10 @@ pub struct Page {
     pub visible: Register<bool>,
     /// Explicit sort key; None = creation rank.
     pub position: Register<Option<f64>>,
+    /// Paper before turning the page (see `shown_paper`).
     pub paper: Register<Paper>,
+    /// Clockwise quarter turns, 0...3.
+    pub turns: Register<u8>,
     pub background: Option<Background>,
     /// Stroke ids in creation order.
     pub strokes: Vec<String>,
@@ -45,9 +49,27 @@ pub struct Page {
     pub revision: u64,
 }
 
+impl Page {
+    pub fn placement(&self) -> Placement {
+        Placement::new(self.turns.value, &self.paper.value)
+    }
+
+    /// Paper as shown, with width and height swapped if the page is on its side.
+    pub fn shown_paper(&self) -> Paper {
+        turned_paper(self.paper.value, self.turns.value)
+    }
+}
+
+fn turns(rotation: u32) -> u8 {
+    (rotation / 90 % 4) as u8
+}
+
 #[derive(Clone, Debug)]
 pub struct StrokeEntry {
+    /// As shown on its page.
     pub stroke: Stroke,
+    /// Placement of the page `stroke` was converted for.
+    pub placement: Placement,
     pub created: OpId,
     pub visible: Register<bool>,
 }
@@ -89,6 +111,18 @@ impl Document {
 
     pub fn revision_counter(&self) -> u64 {
         self.revision_counter
+    }
+
+    /// Converts the strokes of page `i` after its rotation or paper changed.
+    fn place_strokes(&mut self, i: usize) {
+        let to = self.pages[i].placement();
+        for id in &self.pages[i].strokes {
+            let Some(e) = self.strokes.get_mut(id) else { continue };
+            if e.placement != to {
+                e.stroke = to.show(e.placement.store(e.stroke.clone()));
+                e.placement = to;
+            }
+        }
     }
 
     fn touch_page(&mut self, page: &str) {
@@ -151,7 +185,7 @@ impl Document {
             Change::SetFolder { folder } => {
                 self.folder.set(folder.clone(), id);
             }
-            Change::AddPage { page, template, position, paper, background } => {
+            Change::AddPage { page, template, position, paper, background, rotation } => {
                 if self.page_index.contains_key(page) {
                     return;
                 }
@@ -162,6 +196,7 @@ impl Document {
                     visible: Register::new(true, id.clone()),
                     position: Register::new(*position, id.clone()),
                     paper: Register::new(paper.map(Paper::clamped).unwrap_or_default(), id.clone()),
+                    turns: Register::new(turns(*rotation), id.clone()),
                     background: background.clone(),
                     strokes: Vec::new(),
                     revision: 0,
@@ -196,6 +231,15 @@ impl Document {
             Change::SetPagePaper { page, paper } => {
                 if let Some(&i) = self.page_index.get(page) {
                     if self.pages[i].paper.set(paper.clamped(), id) {
+                        self.place_strokes(i);
+                        self.touch_page(page);
+                    }
+                }
+            }
+            Change::SetPageRotation { page, rotation } => {
+                if let Some(&i) = self.page_index.get(page) {
+                    if self.pages[i].turns.set(turns(*rotation), id) {
+                        self.place_strokes(i);
                         self.touch_page(page);
                     }
                 }
@@ -211,17 +255,19 @@ impl Document {
                 if self.strokes.contains_key(&stroke.id) {
                     return;
                 }
-                let s = stroke.to_stroke();
+                let placement = self.page(&stroke.page).map(Page::placement).unwrap_or_default();
+                let s = placement.show(stroke.to_stroke());
                 let page = s.page.clone();
                 let sid = s.id.clone();
                 self.strokes.insert(
                     sid.clone(),
-                    StrokeEntry { stroke: s, created: id.clone(), visible: Register::new(true, id.clone()) },
+                    StrokeEntry { stroke: s, placement, created: id.clone(), visible: Register::new(true, id.clone()) },
                 );
                 if let Some(&i) = self.page_index.get(&page) {
                     let strokes = &self.pages[i].strokes;
+                    // After the strokes of the same operation: they keep its order.
                     let pos = strokes.partition_point(|other| {
-                        self.strokes.get(other).map(|e| e.created < *id).unwrap_or(true)
+                        self.strokes.get(other).map(|e| e.created <= *id).unwrap_or(true)
                     });
                     self.pages[i].strokes.insert(pos, sid);
                     self.touch_page(&page);
@@ -261,6 +307,9 @@ impl Document {
                 Change::SetPagePaper { page, .. } => self
                     .page(page)
                     .map(|p| Change::SetPagePaper { page: page.clone(), paper: p.paper.value }),
+                Change::SetPageRotation { page, .. } => self
+                    .page(page)
+                    .map(|p| Change::SetPageRotation { page: page.clone(), rotation: p.turns.value as u32 * 90 }),
                 Change::AddStroke { stroke } => {
                     Some(Change::SetStrokeVisible { stroke: stroke.id.clone(), visible: false })
                 }

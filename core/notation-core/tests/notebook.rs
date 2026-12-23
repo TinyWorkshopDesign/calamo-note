@@ -319,6 +319,181 @@ fn concurrent_page_moves_converge() {
     assert_eq!(a.page_ids().len(), 4);
 }
 
+/// Points of the visible strokes on a page, as shown.
+fn shown(nb: &Notebook, page: &str) -> Vec<Vec<InkPoint>> {
+    let d = nb.document();
+    d.page_strokes(d.page(page).unwrap()).map(|s| s.points.clone()).collect()
+}
+
+fn rotations(nb: &Notebook) -> Vec<u32> {
+    nb.info().pages.iter().map(|p| p.rotation).collect()
+}
+
+fn mesh_bounds(m: &Mesh) -> notation_core::geometry::Rect {
+    let mut r = notation_core::geometry::Rect::empty();
+    for v in &m.vertices {
+        r.include(v.x, v.y);
+    }
+    r
+}
+
+fn mesh_area(m: &Mesh) -> f32 {
+    m.indices
+        .chunks_exact(3)
+        .map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);
+            ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)).abs() * 0.5
+        })
+        .sum()
+}
+
+#[test]
+fn turning_a_page_keeps_the_shape_of_fountain_pen_strokes() {
+    let dir = temp_dir("rotatenib");
+    let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Blank).unwrap();
+    let p = nb.page_ids()[0].clone();
+    // Along the nib's edge: the thinnest line this pen makes.
+    let line = |nb: &mut Notebook, angle: f32| {
+        assert!(nb.begin_stroke(&p, StrokeStyle::new(Tool::Fountain, Color(0xff), 3.0)));
+        let samples: Vec<RawSample> = (0..60)
+            .map(|i| RawSample { x: 200.0 + angle.cos() * i as f32 * 2.0, y: 300.0 + angle.sin() * i as f32 * 2.0, pressure: 0.15, altitude: 1.2, azimuth: 0.3, timestamp: i as f64 / 240.0 })
+            .collect();
+        nb.add_samples(&samples);
+        let live = mesh_area(&nb.active_mesh());
+        nb.end_stroke().unwrap();
+        live
+    };
+    let nib = notation_core::ink::NIB_ANGLE;
+    let thin = line(&mut nb, nib);
+    let close = |a: f32, b: f32| (a / b - 1.0).abs() < 0.02;
+    for _ in 0..4 {
+        assert!(nb.rotate_page(&p, 1, false));
+        let m = mesh_area(&nb.page_mesh(&p));
+        assert!(close(m, thin), "{m} {thin}");
+    }
+    // Writing on a turned page: the nib is held as usual, before and after saving.
+    nb.rotate_page(&p, 1, false);
+    let live = line(&mut nb, nib);
+    assert!(close(live, thin));
+    let both = mesh_area(&nb.page_mesh(&p));
+    assert!(close(both, 2.0 * thin), "{both} {thin}");
+    nb.flush().unwrap();
+    let again = mesh_area(&Notebook::open(&dir, "dev").unwrap().page_mesh(&p));
+    assert!(close(again, both));
+}
+
+#[test]
+fn turning_a_page_turns_its_ink() {
+    let dir = temp_dir("rotate");
+    let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Blank).unwrap();
+    let first = nb.page_ids()[0].clone();
+    let ids = nb.insert_document_pages(Some(&first), "assets/doc.pdf", &[(612.0, 792.0), (300.0, 400.0)]);
+    let p = ids[1].clone();
+    draw(&mut nb, &p, 100.0);
+    let before = shown(&nb, &p);
+    let upright = nb.page_mesh(&p);
+
+    assert!(nb.rotate_page(&p, 1, false));
+    assert_eq!(rotations(&nb), vec![0, 0, 90]);
+    let paper = nb.info().pages[2].paper;
+    assert_eq!((paper.width, paper.height), (400.0, 300.0));
+    let after = shown(&nb, &p);
+    assert!((after[0][0].x - (400.0 - before[0][0].y)).abs() < 1e-3 && (after[0][0].y - before[0][0].x).abs() < 1e-3);
+    // The mesh is not the one cached before turning, and has the same shape.
+    let turned = nb.page_mesh(&p);
+    let (a, b) = (mesh_bounds(&upright), mesh_bounds(&turned));
+    for (was, is) in [(400.0 - a.max_y, b.min_x), (400.0 - a.min_y, b.max_x), (a.min_x, b.min_y), (a.max_x, b.max_y)] {
+        assert!((was - is).abs() < 0.05, "{a:?} {b:?}");
+    }
+    assert!((mesh_area(&turned) / mesh_area(&upright) - 1.0).abs() < 0.01);
+
+    // Writing, selecting and erasing on the turned page use its shown coordinates.
+    let s = draw(&mut nb, &p, 250.0);
+    assert!((nb.document().strokes[&s].stroke.points[0].y - 250.0).abs() < 0.01);
+    assert_eq!(nb.select_lasso(&p, &[(40.0, 240.0), (240.0, 240.0), (240.0, 260.0), (40.0, 260.0)]), 1);
+    nb.set_selection_transform(notation_core::geometry::Affine::translation(10.0, 5.0));
+    assert!(nb.commit_selection_transform());
+    assert!((shown(&nb, &p)[1][0].y - 255.0).abs() < 0.01);
+    nb.clear_selection();
+    assert!(nb.erase(&p, Eraser { a: (150.0, 250.0), b: (150.0, 260.0), radius: 5.0 }, true));
+    assert_eq!(shown(&nb, &p).len(), 3);
+
+    // A copy looks the same; the file gives the same page back.
+    let copy = nb.duplicate_page(&p).unwrap();
+    assert_eq!(shown(&nb, &copy), shown(&nb, &p));
+    assert_eq!(rotations(&nb), vec![0, 0, 90, 90]);
+    nb.flush().unwrap();
+    let again = Notebook::open(&dir, "dev").unwrap();
+    assert_eq!(rotations(&again), rotations(&nb));
+    assert_eq!(visible_strokes(&again), visible_strokes(&nb));
+
+    // Four quarter turns are none; undo turns back.
+    let start = shown(&nb, &p);
+    for _ in 0..4 {
+        assert!(nb.rotate_page(&p, 1, false));
+    }
+    assert_eq!(shown(&nb, &p), start);
+    assert!(nb.undo());
+    assert_eq!(rotations(&nb)[2], 0);
+    assert_eq!(shown(&nb, &p)[0], before[0]);
+}
+
+#[test]
+fn turning_a_whole_document_and_paper_of_turned_pages() {
+    let dir = temp_dir("rotatedoc");
+    let mut nb = Notebook::create(&dir, "dev", "nb", "T", PageTemplate::Blank).unwrap();
+    let first = nb.page_ids()[0].clone();
+    let a = nb.insert_document_pages(Some(&first), "assets/a.pdf", &[(300.0, 400.0), (300.0, 400.0)]);
+    let b = nb.insert_document_pages(Some(&a[1]), "assets/b.pdf", &[(300.0, 400.0)]);
+    nb.rotate_page(&a[1], 2, false);
+    // Each page turns from where it is; other documents and pages stay.
+    assert!(nb.rotate_page(&a[0], -1, true));
+    assert_eq!(rotations(&nb), vec![0, 270, 90, 0]);
+    assert!(nb.undo());
+    assert_eq!(rotations(&nb), vec![0, 0, 180, 0]);
+    assert!(nb.redo());
+    // Without a document only the page itself turns.
+    assert!(nb.rotate_page(&first, 1, true));
+    assert_eq!(rotations(&nb), vec![90, 270, 90, 0]);
+    assert!(!nb.rotate_page(&b[0], 4, false));
+    // Paper is given as shown.
+    let wide = Paper { width: 842.0, height: 595.0, ..Paper::default() };
+    assert!(nb.set_paper(None, wide));
+    assert!(nb.info().pages.iter().all(|p| p.paper == wide));
+    assert!(!nb.set_paper(None, wide));
+    // A page added after a turned one has the paper seen there.
+    let new = nb.add_page_after(Some(&a[0]), None);
+    let info = nb.info();
+    let new = info.pages.iter().find(|p| p.id == new).unwrap();
+    assert_eq!((new.paper, new.rotation), (wide, 0));
+}
+
+#[test]
+fn ink_and_turns_from_two_devices_merge() {
+    let dir = temp_dir("rotatemerge");
+    let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Blank).unwrap();
+    let first = a.page_ids()[0].clone();
+    let p = a.insert_document_pages(Some(&first), "assets/a.pdf", &[(300.0, 400.0)])[0].clone();
+    a.flush().unwrap();
+    let mut b = Notebook::open(&dir, "bbbb").unwrap();
+    // One writes on the upright page while the other turns it (and writes too).
+    draw(&mut b, &p, 100.0);
+    let upright = shown(&b, &p)[0][0];
+    a.rotate_page(&p, 1, false);
+    draw(&mut a, &p, 200.0);
+    let turned = shown(&a, &p)[0][0];
+    a.flush().unwrap();
+    b.flush().unwrap();
+    a.reload().unwrap();
+    b.reload().unwrap();
+    assert_eq!(visible_strokes(&a), visible_strokes(&b));
+    // Both strokes are where they were written on the document.
+    let all = shown(&a, &p);
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().any(|s| (s[0].x - (400.0 - upright.y)).abs() < 1e-3 && (s[0].y - upright.x).abs() < 1e-3));
+    assert!(all.iter().any(|s| s[0] == turned));
+}
+
 #[test]
 fn document_pages_keep_their_background() {
     let dir = temp_dir("pdfpages");

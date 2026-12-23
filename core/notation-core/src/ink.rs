@@ -128,7 +128,8 @@ pub fn profile(points: &[InkPoint], style: &StrokeStyle) -> Vec<(f32, f32, f32, 
         points.iter().map(|p| (p.x, p.y, 0.5 * base_width(style, p), opacity(style, p))).collect();
     match style.tool {
         Tool::Fountain if n > 1 => {
-            let (nx, ny) = (NIB_ANGLE.cos(), NIB_ANGLE.sin());
+            let angle = if style.nib_turned { NIB_ANGLE + FRAC_PI_2 } else { NIB_ANGLE };
+            let (nx, ny) = (angle.cos(), angle.sin());
             for i in 0..n {
                 // Direction over a few neighbours, so jitter does not flicker the width.
                 let a = &points[i.saturating_sub(2)];

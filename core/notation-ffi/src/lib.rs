@@ -101,6 +101,7 @@ fn style(s: NtStyle) -> StrokeStyle {
         width: s.width.clamp(0.1, 200.0),
         dash: Dash::from_index(s.dash),
         pressure: s.flags & 1 != 0,
+        nib_turned: false,
     }
 }
 
@@ -333,6 +334,18 @@ pub unsafe extern "C" fn nt_notebook_insert_document_pages(
         Some(id) => out_string(id),
         None => ptr::null_mut(),
     }
+}
+
+/// Turns a page with its ink by clockwise quarter turns (negative:
+/// counterclockwise), or every page of the imported document it comes from.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_rotate_page(
+    nb: *mut NtNotebook,
+    page: *const c_char,
+    quarter_turns: i32,
+    whole_document: bool,
+) -> bool {
+    str_arg(page).is_some_and(|p| (*nb).nb.rotate_page(p, quarter_turns, whole_document))
 }
 
 /// Page background for a paper.
