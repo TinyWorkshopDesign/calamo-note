@@ -64,12 +64,19 @@ struct PaperInfo: Decodable, Equatable, Hashable {
     }
 }
 
+/// Imported document page under the ink: package-relative path, 0-based page.
+struct BackgroundInfo: Decodable, Equatable, Hashable {
+    var asset: String
+    var page: Int
+}
+
 struct PageInfo: Decodable, Identifiable, Equatable {
     var id: String
     var template: PageTemplate
     var revision: UInt64
     var strokeCount: Int
     var paper: PaperInfo
+    var background: BackgroundInfo?
 }
 
 struct NotebookInfo: Decodable, Equatable {
@@ -278,6 +285,15 @@ final class CoreNotebook {
     @discardableResult
     func addPage(after: String?, template: PageTemplate?) -> String? {
         Core.takeString(nt_notebook_add_page_after(raw, after, template.map { Int32($0.index) } ?? -1))
+    }
+
+    /// One page per document page after `after` (nil: first); returns the first new page id.
+    @discardableResult
+    func insertDocumentPages(after: String?, asset: String, sizes: [CGSize]) -> String? {
+        let flat = sizes.flatMap { [Float($0.width), Float($0.height)] }
+        return flat.withUnsafeBufferPointer {
+            Core.takeString(nt_notebook_insert_document_pages(raw, after, asset, $0.baseAddress, sizes.count))
+        }
     }
 
     @discardableResult

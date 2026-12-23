@@ -11,6 +11,8 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Core/CoreNotebook.swift` | Swift wrapper over the C ABI (`core/notation-ffi/include/notation_core.h`, imported as module `NotationCoreFFI`) |
 | `Notation/Storage/NotebookStore.swift` | notebooks folder (iCloud Drive container or local Documents), list, create, rename, delete |
 | `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
+| `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
+| `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
 | `Notation/Canvas/Renderer.swift` | Metal: `CAMetalLayer`, 4x MSAA, depth test per stroke, shader compiled at runtime |
 | `Notation/UI/` | notebook list, tool bar, tool presets |
@@ -78,6 +80,10 @@ To enable it:
 | `-toolboxDemo YES` | add a blue copy of the pen to the toolbox |
 | `-selftestPages YES` | with `-selftest`: add an A5 landscape cream grid copy of page 1 |
 | `-showPages YES` | open the page manager |
+| `-importNotebook <path>` | make a notebook from that PDF and open it |
+| `-importTestPDF <path>` | insert that PDF after the first page and draw on it (once per notebook) |
+| `-testPage <n>` | go to page n (from 1) |
+| `-testZoom <x>` | zoom, relative to fit-to-width |
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
@@ -130,9 +136,20 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   (template, ruling spacing, size A4/A5/Letter/Legal/Square, orientation,
   paper color; Apply to All Pages), template shortcuts, Add Page After,
   Duplicate Page, Delete Page. Pages of different sizes stack centered.
-- Export button: PDF of all pages (each page at its paper size, rendered at
-  250 dpi with the canvas renderer) or the current page as PNG, through the
-  share sheet (Files, AirDrop, Mail, print...).
+- PDF import: the + menu of the notebook list makes a notebook from a PDF; the
+  page menu inserts one after the current page (one undo step). The file is
+  stored once in the package (`assets/`), each document page becomes a page of
+  its size, and ink goes on top. If the paper size is changed, the document is
+  fitted and centered. Password-protected files are refused.
+- Imported pages on screen: one texture per page in or next to the view, at
+  fit-to-width resolution (6 Mpixel at most); zoomed in, once the view rests,
+  the visible part is redrawn at the exact screen resolution. Memory depends on
+  the screen, not on the zoom or the number of pages. A file that is not
+  downloaded yet is looked for again every few seconds.
+- Export button: PDF of all pages (each page at its paper size; ink and own
+  paper rendered at 250 dpi with the canvas renderer, imported pages kept as
+  vectors with their text) or the current page as PNG, through the share sheet
+  (Files, AirDrop, Mail, print...).
 
 ## Input
 

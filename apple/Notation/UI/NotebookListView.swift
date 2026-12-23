@@ -5,6 +5,9 @@ struct NotebookListView: View {
     var open: (URL) -> Void
 
     @State private var creating = false
+    @State private var importing = false
+    /// A PDF is being imported.
+    @State private var busy = false
     @State private var renameTarget: NotebookSummary?
     @State private var renameText = ""
     @State private var deleteTarget: NotebookSummary?
@@ -25,10 +28,11 @@ struct NotebookListView: View {
                 ContentUnavailableView {
                     Label("No Notebooks", systemImage: "book.closed")
                 } description: {
-                    Text("Create a notebook to start writing.")
+                    Text("Create a notebook to start writing, or import a PDF to write on.")
                 } actions: {
                     Button("New Notebook") { creating = true }
                         .buttonStyle(.borderedProminent)
+                    Button("Import PDF…") { importing = true }
                 }
                 .padding(.top, 120)
             }
@@ -60,15 +64,45 @@ struct NotebookListView: View {
         .navigationTitle("Notebooks")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    creating = true
+                Menu {
+                    Button {
+                        creating = true
+                    } label: {
+                        Label("New Notebook", systemImage: "book.closed")
+                    }
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Import PDF…", systemImage: "doc.richtext")
+                    }
                 } label: {
-                    Label("New Notebook", systemImage: "plus")
+                    Label("Add", systemImage: "plus")
                 }
                 .disabled(store.location == nil)
             }
         }
         .refreshable { store.refresh() }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
+            switch result {
+            case .success(let url):
+                busy = true
+                Task {
+                    let nb = await store.importPDF(url)
+                    busy = false
+                    if let nb { open(nb) }
+                }
+            case .failure(let error):
+                store.lastError = error.localizedDescription
+            }
+        }
+        .disabled(busy)
+        .overlay {
+            if busy {
+                ProgressView("Importing…")
+                    .padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
         .sheet(isPresented: $creating) {
             NewNotebookSheet { title, template in
                 if let url = store.create(title: title, template: template) { open(url) }

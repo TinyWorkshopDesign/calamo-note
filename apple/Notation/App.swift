@@ -17,6 +17,7 @@ extension NotebookSession: Identifiable {}
 
 /// Launch arguments (also settable in the Xcode scheme):
 ///   -openFirst YES    open the most recent notebook (creates one if there is none)
+///   -importNotebook <path>  make a notebook from that PDF and open it
 ///   -selftest YES     draw synthetic strokes into the opened notebook
 ///   -fingerDraws YES  fingers draw too (simulator has no Pencil); scrolling then needs two fingers
 struct RootView: View {
@@ -47,7 +48,13 @@ struct RootView: View {
             Text(openError ?? "")
         }
         .onReceive(store.$notebooks.dropFirst()) { list in
-            guard !autoOpened, UserDefaults.standard.bool(forKey: "openFirst") else { return }
+            guard !autoOpened else { return }
+            if let path = UserDefaults.standard.string(forKey: "importNotebook") {
+                autoOpened = true
+                Task { if let url = await store.importPDF(URL(fileURLWithPath: path)) { open(url) } }
+                return
+            }
+            guard UserDefaults.standard.bool(forKey: "openFirst") else { return }
             autoOpened = true
             if let first = list.first {
                 open(first.url)

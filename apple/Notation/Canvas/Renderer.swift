@@ -44,6 +44,26 @@ vertex VertexOut mesh_vertex(VertexIn in [[stage_in]], constant Uniforms &u [[bu
     return o;
 }
 
+// Textured quad (imported document pages): `rect` = x, y, width, height in page points.
+struct QuadOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex QuadOut quad_vertex(uint vid [[vertex_id]], constant float4 &rect [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+    float2 uv = float2(float(vid & 1), float(vid >> 1));
+    float2 px = (rect.xy + uv * rect.zw) * u.transform.xy + u.transform.zw;
+    QuadOut o;
+    o.position = float4(px.x / u.viewport.x * 2.0 - 1.0, 1.0 - px.y / u.viewport.y * 2.0, 0.9999, 1.0);
+    o.uv = uv;
+    return o;
+}
+
+fragment float4 quad_fragment(QuadOut in [[stage_in]], texture2d<float> image [[texture(0)]]) {
+    constexpr sampler s(address::clamp_to_edge, filter::linear);
+    return image.sample(s, in.uv);
+}
+
 // Page points covered by one tile of the paper texture.
 constant float PAPER_TILE = 192.0;
 
@@ -104,6 +124,7 @@ final class Renderer {
     let sampleCount: Int
     private let flatPipeline: MTLRenderPipelineState
     private let inkPipeline: MTLRenderPipelineState
+    private let quadPipeline: MTLRenderPipelineState
     private let noDepth: MTLDepthStencilState
     private let depthLess: MTLDepthStencilState
     /// Paper tooth heights for the pencil (see `PaperTexture`).
@@ -159,6 +180,14 @@ final class Renderer {
         guard let flat = pipeline(), let ink = pipeline() else { return nil }
         flatPipeline = flat
         inkPipeline = ink
+        let qd = MTLRenderPipelineDescriptor()
+        qd.vertexFunction = library.makeFunction(name: "quad_vertex")
+        qd.fragmentFunction = library.makeFunction(name: "quad_fragment")
+        qd.rasterSampleCount = samples
+        qd.depthAttachmentPixelFormat = Renderer.depthFormat
+        qd.colorAttachments[0].pixelFormat = Renderer.colorFormat
+        guard let quad = try? device.makeRenderPipelineState(descriptor: qd) else { return nil }
+        quadPipeline = quad
 
         let nd = MTLDepthStencilDescriptor()
         nd.depthCompareFunction = .always
@@ -266,6 +295,18 @@ final class Renderer {
             encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
             encoder.setFragmentTexture(renderer.paper, index: 0)
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32, indexBuffer: mesh.indices, indexBufferOffset: 0)
+        }
+
+        /// Draws a texture over `rect` (page points).
+        func drawTexture(_ texture: MTLTexture, rect: CGRect, scale: Float, offset: SIMD2<Float>) {
+            encoder.setRenderPipelineState(renderer.quadPipeline)
+            encoder.setDepthStencilState(renderer.noDepth)
+            var r = SIMD4<Float>(Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height))
+            var u = Uniforms(transform: SIMD4(scale, scale, offset.x, offset.y), viewport: viewport)
+            encoder.setVertexBytes(&r, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+            encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+            encoder.setFragmentTexture(texture, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
 
         func commit() {
