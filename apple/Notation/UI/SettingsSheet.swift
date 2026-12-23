@@ -35,7 +35,7 @@ struct SettingsSheet: View {
                 Section {
                     NavigationLink(value: Screen.assistants) { Text("Assistants") }
                 } footer: {
-                    Text("Siri, Spotlight, Shortcuts\(isMac ? " and AI apps" : "").").appFont(.footnote)
+                    Text(isMac ? "Siri, Spotlight, Shortcuts, AI apps, and search that is always ready." : "Siri, Spotlight, Shortcuts.").appFont(.footnote)
                 }
                 Section {
                     sample

@@ -1,0 +1,200 @@
+#if targetEnvironment(macCatalyst)
+import Combine
+import Foundation
+import notify
+import ServiceManagement
+
+/// Search that is always ready on the Mac: this same program, started by the system
+/// with `-service` and without windows, so that it has the folder, the texts and the key
+/// of the app. It reads what was written or scanned as it comes from other devices, and
+/// answers the AI apps in place of the app. In the logs of the notebooks it is a device
+/// of its own: the app and it never write to the same file.
+@MainActor
+final class SearchService: ObservableObject {
+    static let shared = SearchService()
+
+    /// Between the app and the service; the settings themselves are in the preferences of both.
+    enum Signal: String {
+        /// The service has to look at the settings again.
+        case settings
+        /// The service has to start again: the folder or the program changed.
+        case restart
+        /// The service has something new to say of itself.
+        case report
+
+        private var name: String { "design.tinyworkshop.notation.service.\(rawValue)" }
+        func send() { notify_post(name) }
+        func receive(_ action: @escaping @MainActor () -> Void) {
+            var token: Int32 = 0
+            notify_register_dispatch(name, &token, .main) { _ in MainActor.assumeIsolated(action) }
+        }
+    }
+
+    /// What the service last said.
+    struct Report {
+        /// Which build of the program it is.
+        var program: Double
+        /// "on", empty when off, or why the AI apps can not reach it.
+        var server: String
+        /// Pages it is reading are in this many notebooks.
+        var reading: Int
+
+        private static let key = "notation.service.report"
+
+        static var last: Report? {
+            guard let d = UserDefaults.standard.dictionary(forKey: key) else { return nil }
+            return Report(program: d["program"] as? Double ?? 0, server: d["server"] as? String ?? "", reading: d["reading"] as? Int ?? 0)
+        }
+
+        func save() {
+            UserDefaults.standard.set(["program": program, "server": server, "reading": reading] as [String: Any], forKey: Self.key)
+            Signal.report.send()
+        }
+
+        static func forget() { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    /// When the program was built: a service of before an update has to start again.
+    static let program = (Bundle.main.executableURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } ?? .distantPast)
+        .timeIntervalSinceReferenceDate
+
+    private let agent = SMAppService.agent(plistName: "design.tinyworkshop.notation.search.plist")
+    /// It was turned on, though the person may still have to allow it.
+    @Published private(set) var isOn = false
+    @Published private(set) var needsApproval = false
+    @Published private(set) var report: Report?
+    @Published private(set) var error: String?
+
+    private init() {
+        look()
+        guard !isService else { return }
+        Signal.report.receive { [weak self] in self?.look() }
+    }
+
+    /// It can have been turned off, or allowed, in the settings of the system.
+    func look() {
+        let status = agent.status
+        (isOn, needsApproval) = (status == .enabled || status == .requiresApproval, status == .requiresApproval)
+        report = isOn && !needsApproval ? Report.last : nil
+    }
+
+    func set(_ on: Bool) {
+        error = nil
+        do {
+            if on {
+                // Before it starts: both use the same port.
+                AssistantServer.shared.stop()
+                Report.forget()
+                try agent.register()
+            } else {
+                try agent.unregister()
+            }
+        } catch {
+            // Waiting to be allowed is no failure.
+            if agent.status != .requiresApproval { self.error = error.localizedDescription }
+        }
+        look()
+        AssistantServer.shared.update()
+    }
+
+    func openSystemSettings() { SMAppService.openSystemSettingsLoginItems() }
+
+    /// The app was started: a service of another build is replaced.
+    func appStarted() {
+        if isOn, let report, report.program != Self.program { Signal.restart.send() }
+    }
+}
+
+/// What the program does when it is the service.
+@MainActor
+final class ServiceProgram {
+    private static var running: ServiceProgram?
+
+    nonisolated static func run() -> Never {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                running = ServiceProgram()
+                running?.start()
+            }
+        }
+        // Something to wait for, whatever else comes and goes.
+        RunLoop.main.add(NSMachPort(), forMode: .default)
+        while true { RunLoop.main.run(mode: .default, before: .distantFuture) }
+    }
+
+    private let store = NotebookStore.shared
+    private var watching: Set<AnyCancellable> = []
+    private var reading: Task<Void, Never>?
+    private var forgetting: Task<Void, Never>?
+    /// Date of the last change of the notebooks that were read, by id.
+    private var read: [String: Int64] = [:]
+    /// Long enough for who is writing on another device to stop.
+    private static let pause = Duration.seconds(20)
+
+    private func start() {
+        let server = AssistantServer.shared
+        SearchService.Signal.settings.receive { server.reload() }
+        SearchService.Signal.restart.receive { exit(0) }
+        server.answered = { [weak self] in self?.forgetSoon() }
+        server.$state.removeDuplicates().sink { [weak self] state in
+            self?.report(server: state)
+            // The app that had the port may be about to leave it.
+            if case .failed = state { DispatchQueue.main.asyncAfter(deadline: .now() + 10) { server.update() } }
+        }.store(in: &watching)
+        store.$notebooks.dropFirst().sink { [weak self] in self?.readSoon($0) }.store(in: &watching)
+        store.start()
+        server.update()
+    }
+
+    private func report(server state: AssistantServer.State? = nil, reading: Int? = nil) {
+        var said = SearchService.Report.last ?? .init(program: 0, server: "", reading: 0)
+        said.program = SearchService.program
+        if let state {
+            switch state {
+            case .on: said.server = "on"
+            case .failed(let why): said.server = why
+            case .off, .starting: said.server = ""
+            }
+        }
+        said.reading = reading ?? (self.reading == nil ? 0 : said.reading)
+        said.save()
+    }
+
+    /// Reads the pages that were not read yet, so that a search finds them at once.
+    private func readSoon(_ notebooks: [NotebookSummary]) {
+        let new = notebooks.filter { read[$0.info.id] != $0.info.modified }
+        guard !new.isEmpty else { return }
+        reading?.cancel()
+        reading = Task(priority: .background) {
+            try? await Task.sleep(for: Self.pause)
+            var missing = false
+            for (n, nb) in new.enumerated() {
+                guard !Task.isCancelled else { return }
+                let (found, isComplete) = await DocumentIndex.shared.prepare(nb) { self.report(reading: new.count - n) }
+                guard !Task.isCancelled else { return }
+                if isComplete { read[nb.info.id] = nb.info.modified } else { missing = true }
+                if found { SpotlightIndex.shared.textChanged(nb.info.id, in: store.notebooks) }
+            }
+            NSLog("Search is ready: %d notebooks looked at%@", new.count, missing ? ", some documents are not here yet" : "")
+            reading = nil
+            report(reading: 0)
+            forgetSoon()
+            // Documents that were not downloaded yet.
+            guard missing else { return }
+            try? await Task.sleep(for: .seconds(600))
+            if reading == nil { readSoon(store.notebooks) }
+        }
+    }
+
+    /// Texts are on disk: they are in memory only while they are used.
+    private func forgetSoon() {
+        forgetting?.cancel()
+        forgetting = Task {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            await HandwritingReader.shared.forgetMemory()
+            await DocumentIndex.shared.forgetMemory()
+        }
+    }
+}
+#endif

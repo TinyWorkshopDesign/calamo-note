@@ -5,7 +5,8 @@ import UIKit
 /// Random id of this installation; names this device's log in every notebook.
 enum DeviceIdentity {
     static let id: String = {
-        let key = "notation.deviceID"
+        // Two programs can not share a log: the service of the Mac app has its own.
+        let key = isService ? "notation.serviceID" : "notation.deviceID"
         if let id = UserDefaults.standard.string(forKey: key), !id.isEmpty { return id }
         var rng = SystemRandomNumberGenerator()
         let id = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &rng)) }.joined()
@@ -148,7 +149,14 @@ final class NotebookStore: ObservableObject {
             show(nil, nil)
             missingFolder = folder.name
         }
-        watch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        startWatch()
+    }
+
+    private func startWatch() {
+        let timer = Timer.scheduledTimer(withTimeInterval: isService ? 30 : 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        // Together with what else wakes the computer.
+        if isService { timer.tolerance = 15 }
+        watch = timer
     }
 
     private func show(_ root: URL?, _ location: StorageLocation?, _ access: LibraryFolder.Access? = nil) {
@@ -162,14 +170,19 @@ final class NotebookStore: ObservableObject {
         (rootURL, self.location, isLoaded) = (root, location, false)
         self.access = access
         guard let root else { return }
-        rootPresenter = FolderPresenter(url: root) { [weak self] in self?.scheduleRefresh() }
+        if isService {
+            // Not at every stroke written in the app: now and then, and before an answer.
+            startWatch()
+        } else {
+            rootPresenter = FolderPresenter(url: root) { [weak self] in self?.scheduleRefresh() }
+        }
         if location == .iCloud { startMetadataQuery() }
         refresh()
     }
 
     /// Whether something changed in the chosen folder, or it came back or went away.
     private func look() {
-        guard !isLooking, moving == nil, UIApplication.shared.applicationState != .background else { return }
+        guard !isLooking, moving == nil, isService || UIApplication.shared.applicationState != .background else { return }
         isLooking = true
         let root = rootURL, known = watched
         Task.detached(priority: .utility) {
@@ -179,16 +192,26 @@ final class NotebookStore: ObservableObject {
             let (found, access) = (now, back)
             await MainActor.run {
                 self.isLooking = false
-                guard self.rootURL == root, self.moving == nil, let folder = LibraryFolder.saved else { return }
+                guard self.rootURL == root, self.moving == nil else { return }
                 if root == nil {
-                    if let access { self.show(folder, access) }
+                    if let access, let folder = LibraryFolder.saved { self.show(folder, access) }
                 } else if found == nil {
-                    self.show(folder, nil)
+                    if let folder = LibraryFolder.saved { self.show(folder, nil) }
                 } else if found != known, self.watched == known {
                     self.refresh()
                 }
             }
         }
+    }
+
+    /// Reads the notebooks again if something changed, and waits for them.
+    func catchUp() async {
+        guard let root = rootURL else { return }
+        let now = await Task.detached { LibraryWatch.library(root) }.value
+        guard rootURL == root, now != watched else { return }
+        refresh()
+        let number = lastRefresh
+        for _ in 0..<200 where appliedRefresh < number { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     // MARK: - Choosing the folder
@@ -226,6 +249,7 @@ final class NotebookStore: ObservableObject {
         if takes { await take(to: choice.access.root) }
         choice.folder.save()
         show(choice.folder, choice.access)
+        folderChanged()
     }
 
     func useOwnFolder(takes: Bool) async {
@@ -233,6 +257,13 @@ final class NotebookStore: ObservableObject {
         if takes { await take(to: ownRoot) }
         LibraryFolder.forget()
         show(ownRoot, ownLocation)
+        folderChanged()
+    }
+
+    private func folderChanged() {
+        #if targetEnvironment(macCatalyst)
+        SearchService.Signal.restart.send()
+        #endif
     }
 
     private func take(to root: URL) async {
@@ -319,7 +350,10 @@ final class NotebookStore: ObservableObject {
                     let info = nb.info
                     func add(_ nb: NotebookSummary) { if vault == nil { found.append(nb) } else { secure.append(nb) } }
                     let key = Thumbnails.key(info)
-                    if let ready = cached[packageURL], ready.key == key {
+                    if isService {
+                        // Nobody looks at it.
+                        add(NotebookSummary(url: packageURL, info: info))
+                    } else if let ready = cached[packageURL], ready.key == key {
                         rendered[packageURL] = ready
                         add(NotebookSummary(url: packageURL, info: info, thumbnail: ready.image, showsCover: ready.isCover))
                     } else {
@@ -329,12 +363,15 @@ final class NotebookStore: ObservableObject {
                     }
                 }
             }
-            for nb in found + secure {
-                PackageConflicts.resolve(nb.url)
-                if isLocal { Self.date(nb) }
+            // The app keeps the library in order, not its service.
+            if !isService {
+                for nb in found + secure {
+                    PackageConflicts.resolve(nb.url)
+                    if isLocal { Self.date(nb) }
+                }
+                for nb in locked { PackageConflicts.resolve(nb.url) }
+                for nb in secure { Self.updateLock(nb.url) }
             }
-            for nb in locked { PackageConflicts.resolve(nb.url) }
-            for nb in secure { Self.updateLock(nb.url) }
             found.sort { $0.info.modified > $1.info.modified }
             let result = found.filter { !$0.info.isDeleted }
             let deleted = found.filter(\.info.isDeleted).sorted { $0.info.deleted > $1.info.deleted }
@@ -354,6 +391,7 @@ final class NotebookStore: ObservableObject {
                 self.notebooks = result
                 SpotlightIndex.shared.update(result)
                 self.isLoaded = true
+                if isService { return }
                 // Only from a complete reading of the folder.
                 if error == nil { self.removeExpired() }
                 if folders != nil { self.adoptOldFolders() }
@@ -799,7 +837,7 @@ final class NotebookStore: ObservableObject {
 
     /// A folder was shown, made or given something.
     func noteUsed(folder path: String) {
-        guard !path.isEmpty else { return }
+        guard !path.isEmpty, !isService else { return }
         setOpenedFolders(openedFolders.merging([path: Date.now.timeIntervalSince1970]) { $1 })
     }
 

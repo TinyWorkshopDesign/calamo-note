@@ -100,6 +100,13 @@ targets:
       - path: Notation
         excludes:
           - "*.entitlements"
+      # The service that keeps search ready, only on the Mac (Assist/SearchService.swift).
+      - path: LaunchAgents
+        destinationFilters: [macCatalyst]
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchAgents
     dependencies:
       - target: NotationCore
       - target: NotationThumbnails

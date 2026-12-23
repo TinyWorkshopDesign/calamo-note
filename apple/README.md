@@ -23,6 +23,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/Handwriting.swift` | on-device text recognition of handwriting, its cache and search |
 | `Notation/Core/CoreVault.swift`, `Notation/Storage/SecureNotes.swift`, `Notation/UI/SecureNotesView.swift` | secure notes: encryption by the core, keychain, automatic lock, screens |
 | `Notation/Assist/`, `Notation/UI/AssistantSettings.swift` | what Siri, Spotlight and AI apps can do, and how they are let in |
+| `Notation/Assist/SearchService.swift`, `LaunchAgents/` | the service of the Mac that keeps search ready with the app closed |
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
@@ -153,9 +154,18 @@ delete.
   handshake from 2025-03-26. Tools: `list_notebooks`, `search_notes`,
   `read_notebook`, `view_page`, `create_notebook`, `add_text`.
 
+- **Always ready** (`SearchService.swift`): on the Mac, a launch agent that runs this
+  same program with `-service`, without windows. It reads new handwriting and scans
+  20 seconds after they stop changing, one page at a time, not while the Mac is hot or
+  saves its battery; looks for changes every 30 seconds and before each answer; and has
+  the server in place of the app. In the logs of the notebooks it is a device of its own
+  (`notation.serviceID`), so the app and it never write to the same file. It does not
+  tidy the library, and never opens secure notebooks. Texts leave its memory after a
+  minute. The app and it tell each other of changes with Darwin notifications.
+
 ### A signed build for the Mac
 
-Touch ID needs the keychain, and that a signature:
+Touch ID needs the keychain, and that a signature; the service should have one too:
 
 ```sh
 xcodebuild -project Notation.xcodeproj -scheme Notation -configuration Release \
@@ -163,6 +173,7 @@ xcodebuild -project Notation.xcodeproj -scheme Notation -configuration Release \
   DEVELOPMENT_TEAM=<team> NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed -allowProvisioningUpdates build
 ```
 
+Put it in Applications before turning the service on: macOS starts it from where it is.
 Once a signed build has run, macOS keeps the data of the app from other programs, and
 from builds with another signature.
 
@@ -257,6 +268,7 @@ opens a preview.
 | `-openSecure YES` | open the first one |
 | `-closeAfter <n>`, `-leaveAfter <n>` | close the open notebook, show the main list |
 | `-lockAfter <n>` | lock after n seconds |
+| `-testService YES` | start the service with the test library, say in the log how it goes, and stop it |
 | `-testSpotlight YES` | give a test library to Spotlight too |
 | `-notation.sidebar NO` | hide the sidebar |
 | `-findText <text>` | search the library; with `-openFound <n>`, open the last place found after n seconds |

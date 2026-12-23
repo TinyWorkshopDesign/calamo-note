@@ -177,9 +177,21 @@ final class SpotlightIndex {
             // Several changes together.
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
+            load()
             Assistant.allowsSiri ? await give(notebooks) : await clear()
         }
     }
+
+    /// More of the text of a notebook is known, though it did not change.
+    func textChanged(_ id: String, in notebooks: [NotebookSummary]) {
+        load()
+        guard known.removeValue(forKey: id) != nil else { return }
+        save()
+        update(notebooks)
+    }
+
+    /// The app and its service both give notebooks: each goes on from what the other did.
+    private func load() { known = UserDefaults.standard.dictionary(forKey: Self.knownKey) as? [String: Int64] ?? [:] }
 
     private func give(_ notebooks: [NotebookSummary]) async {
         let index = CSSearchableIndex.default()
@@ -201,7 +213,7 @@ final class SpotlightIndex {
             known[nb.info.id] = nb.info.modified
             save()
         }
-        NotationShortcuts.updateAppShortcutParameters()
+        if !isService { NotationShortcuts.updateAppShortcutParameters() }
     }
 
     /// Typed text and what was read before; nothing is recognized just for this.
