@@ -1,8 +1,8 @@
 //! Notation core: stroke model, smoothing, tessellation, eraser hit-testing,
 //! undo/redo, document model and the notebook file format.
 //!
-//! Platform independent; the Apple app uses it through `notation-ffi`, and a
-//! future Linux shell can draw the same meshes with wgpu.
+//! Platform independent; the Apple app uses it through `notation-ffi`, and
+//! `desktop/` draws the same meshes with wgpu.
 
 pub mod cover;
 pub mod document;
