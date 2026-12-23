@@ -74,9 +74,11 @@ struct FolderIcon: View {
     }
 }
 
-/// What is dragged in the list: the id of a notebook, or a folder.
+/// What is dragged in the list: the ids of one or more notebooks, or a folder.
 enum ListDrag {
     private static let prefix = "folder:"
+    static func notebooks(_ list: [NotebookSummary]) -> String { list.map(\.info.id).joined(separator: "\n") }
+    static func notebooks(in item: String) -> [String] { folder(in: item) == nil ? item.split(separator: "\n").map(String.init) : [] }
     static func folder(_ path: String) -> String { prefix + path }
     static func folder(in item: String) -> String? { item.hasPrefix(prefix) ? String(item.dropFirst(prefix.count)) : nil }
 }
@@ -272,8 +274,8 @@ struct FolderEdit: Identifiable {
     var folder: NotebookFolder?
     /// Where a new one is proposed.
     var parent = ""
-    /// Goes into the new folder.
-    var notebook: NotebookSummary?
+    /// Go into the new folder.
+    var notebooks: [NotebookSummary] = []
 }
 
 /// Makes a folder, or changes its name, place, color and symbol.
@@ -389,7 +391,7 @@ struct FolderSheet: View {
             store.change(folder, name: name, parent: parent, color: color, symbol: symbol)
         } else {
             let path = store.addFolder(name, in: parent, color: color, symbol: symbol)
-            if let path, let nb = edit.notebook { store.move([nb], to: path) }
+            if let path, !edit.notebooks.isEmpty { store.move(edit.notebooks, to: path) }
         }
     }
 }

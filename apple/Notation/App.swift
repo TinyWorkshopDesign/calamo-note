@@ -24,6 +24,8 @@ extension NotebookSession: Identifiable {}
 ///   -showFolder <path>  open that folder in the list, e.g. School/Physics
 ///   -showPlace <place>  open recents, favorites or deleted
 ///   -notation.sidebar NO  hide the sidebar
+///   -findText <text>  search the library; -openFound <n> opens the last place found after n seconds
+///   -selectFirst <n>  select the first notebooks of the list
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
@@ -157,7 +159,7 @@ struct RootView: View {
         if place == .deleted {
             RecentlyDeletedView()
         } else {
-            NotebookListView(place: place, open: open, go: show)
+            NotebookListView(place: place, open: open, openFound: { open($0, at: $1) }, go: show)
         }
     }
 
@@ -206,9 +208,13 @@ struct RootView: View {
         show(folder)
     }
 
-    private func open(_ url: URL) {
+    private func open(_ url: URL) { open(url, at: nil) }
+
+    private func open(_ url: URL, at found: FoundText?) {
         do {
-            session = try NotebookSession.open(url: url)
+            let opened = try NotebookSession.open(url: url)
+            opened.found = found
+            session = opened
             store.noteOpened(url)
         } catch {
             openError = error.localizedDescription

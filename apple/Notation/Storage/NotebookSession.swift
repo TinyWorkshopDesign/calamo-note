@@ -14,6 +14,8 @@ final class NotebookSession: NSObject, ObservableObject {
     /// Called after the document changed for a reason other than a local edit
     /// made through the canvas (sync, undo from the toolbar...).
     var onExternalChange: (() -> Void)?
+    /// Text to show when the notebook opens, found from the library.
+    var found: FoundText?
 
     private var flushScheduled = false
     private var reloadScheduled = false

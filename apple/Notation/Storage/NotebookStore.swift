@@ -517,7 +517,7 @@ final class NotebookStore: ObservableObject {
 
     /// The notebooks among dragged items (see `ListDrag`).
     func notebooks(in items: [String]) -> [NotebookSummary] {
-        let ids = Set(items)
+        let ids = Set(items.flatMap(ListDrag.notebooks(in:)))
         return notebooks.filter { ids.contains($0.info.id) }
     }
 
@@ -585,7 +585,10 @@ final class NotebookStore: ObservableObject {
         }
         if let error { lastError = error.localizedDescription }
         if !FileManager.default.fileExists(atPath: notebook.url.path) {
-            for asset in Set(notebook.info.pages.compactMap(\.background?.asset)) { ScanReader.forget(asset: asset) }
+            for asset in Set(notebook.info.pages.compactMap(\.background?.asset)) {
+                ScanReader.forget(asset: asset)
+                DocumentIndex.forget(asset: asset)
+            }
         }
         deleted.removeAll { $0.url == notebook.url }
     }

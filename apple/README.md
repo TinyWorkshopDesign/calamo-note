@@ -14,6 +14,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
 | `Notation/Storage/DocumentSearch.swift` | text search in imported documents |
 | `Notation/Storage/ScanDocument.swift`, `Notation/UI/DocumentCamera.swift` | document camera, photos to PDF |
+| `Notation/Storage/LibrarySearch.swift`, `Notation/UI/LibraryResults.swift` | search of the whole library: titles and documents |
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
@@ -107,6 +108,8 @@ To enable it:
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
 | `-showPlace <place>` | open `recents`, `favorites` or `deleted` |
 | `-notation.sidebar NO` | hide the sidebar |
+| `-findText <text>` | search the library; with `-openFound <n>`, open the last place found after n seconds |
+| `-selectFirst <n>` | select the first notebooks of the list |
 | `-showFolder <path>` | open that folder in the list, e.g. `School/Physics` |
 | `-folderDemo YES` | make some folders with colors and symbols |
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
@@ -203,6 +206,8 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   recovered, in the folder it was in, or removed at once. It is a mark in the
   notebook's log, so it syncs; the rules for removing expired packages are in
   `docs/file-format.md`.
+- Select (the check mark) to move, favorite or delete several notebooks at once,
+  or to drag them together onto a folder or the sidebar.
 - Sort menu: last modified, date created or title. Moving a notebook to a
   folder does not count as a modification.
 
@@ -248,6 +253,17 @@ swiftc -O scripts/render-app-icons.swift -o ~/.cache/build/notation/render-app-i
 ```
 
 ## Search
+
+In the library, the field at the top searches every place but Recently Deleted:
+
+- Names of folders and titles of notebooks that have all the words, at once; then
+  the text of the imported documents, notebook by notebook, at most 100 results
+  each. A result opens the notebook there, with its own search open.
+- The text of each PDF is read once per device and kept in the app's caches;
+  scanned pages not read yet are recognized last, as below. Handwriting is not
+  searched.
+
+In a notebook:
 
 - The magnifying glass (Cmd-F), shown when a notebook has imported pages,
   searches their text ignoring case, accents and line breaks. It starts from the

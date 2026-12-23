@@ -38,6 +38,8 @@ struct NotebookListView: View {
     @EnvironmentObject private var store: NotebookStore
     var place = ListRoute.main
     var open: (URL) -> Void
+    /// Opens a notebook where a text was found.
+    var openFound: (URL, FoundText) -> Void = { _, _ in }
     /// Shows another folder ("" = the main list).
     var go: (String) -> Void = { _ in }
 
@@ -54,6 +56,12 @@ struct NotebookListView: View {
     @State private var renameText = ""
     @State private var coverTarget: NotebookSummary?
     @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
+
+    @StateObject private var search = LibrarySearch()
+    @State private var testedLibrary = false
+    @State private var searchShown = false
+    /// Ids of the notebooks selected; nil when not selecting.
+    @State private var selection: Set<String>?
 
     /// Path of the folder, if it is one.
     private var folder: String? { if case .folder(let path) = place { path } else { nil } }
@@ -72,7 +80,12 @@ struct NotebookListView: View {
         }
     }
 
+    private var selected: [NotebookSummary] { notebooks.filter { selection?.contains($0.info.id) == true } }
+
     private var title: String {
+        if let selection { return selection.isEmpty ? "Select Notebooks" : "\(selection.count) Selected" }
+        // The search field closes to a button and hides its text.
+        if search.isActive { return "\"\(search.text)\"" }
         switch place {
         case .recents: return "Recents"
         case .favorites: return "Favorites"
@@ -81,6 +94,95 @@ struct NotebookListView: View {
     }
 
     var body: some View {
+        Group {
+            if search.isActive { results } else { content }
+        }
+        .searchable(text: $search.query, isPresented: $searchShown, prompt: "Titles and documents")
+        .onChange(of: search.query) {
+            if search.isActive { selection = nil }
+            search.start(in: store.notebooks)
+        }
+        .onAppear { search.resume(in: store.notebooks) }
+        .onDisappear { search.pause() }
+        .onChange(of: notebooks.map(\.info.id)) { _, ids in
+            // Those that left, dragged away or changed elsewhere.
+            guard let old = selection, !old.isEmpty else { return }
+            let still = old.intersection(ids)
+            selection = still.isEmpty ? nil : still
+        }
+        .navigationTitle(title)
+        .barTitleFont(folder == nil || search.isActive ? .interface : .folders)
+        .navigationBarBackButtonHidden(selection != nil)
+        .toolbar {
+            if selection == nil { tools } else { selectionTools }
+        }
+        .safeAreaInset(edge: .bottom) { if selection != nil { selectionBar } }
+        .onReceive(store.$notebooks) { list in
+            // Launch argument for screenshots: the cover of the notebook with that title.
+            if place == .main, coverTarget == nil, let title = UserDefaults.standard.string(forKey: "showCover") {
+                coverTarget = list.first { $0.title == title }
+            }
+            // `-findText <text>` searches the library, `-selectFirst <n>` selects notebooks.
+            guard place == .main, !list.isEmpty, !testedLibrary else { return }
+            testedLibrary = true
+            let d = UserDefaults.standard
+            Task {
+                // The published list is set after this call.
+                if let text = d.string(forKey: "findText") { search.query = text }
+                // `-openFound <n>` opens the last place found after n seconds.
+                if d.integer(forKey: "openFound") > 0 {
+                    try? await Task.sleep(for: .seconds(d.integer(forKey: "openFound")))
+                    if let f = search.found.last, let m = f.matches.last { openFound(f.url, FoundText(query: search.text, pageID: m.pageID, hit: m.id)) }
+                }
+                if d.integer(forKey: "selectFirst") > 0 { selection = Set(notebooks.prefix(d.integer(forKey: "selectFirst")).map(\.info.id)) }
+            }
+        }
+        .refreshable { store.refresh() }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
+            switch result {
+            case .success(let url):
+                busy = true
+                Task {
+                    let nb = await store.importPDF(url, folder: folder ?? "")
+                    busy = false
+                    if let nb { open(nb) }
+                }
+            case .failure(let error):
+                store.lastError = error.localizedDescription
+            }
+        }
+        .documentCamera(isPresented: $scanning, busy: $busy, onError: { store.lastError = $0 }) { pdf in
+            if let nb = await store.importPDF(pdf, folder: folder ?? "") { open(nb) }
+        }
+        .disabled(busy)
+        .overlay {
+            if busy {
+                ProgressView("Importing…")
+                    .padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .sheet(isPresented: $showingSettings) { SettingsSheet(screen: Self.settingsScreen) }
+        .sheet(isPresented: $creating) {
+            NewNotebookSheet { title, template, cover in
+                if let url = store.create(title: title, template: template, cover: cover, folder: folder ?? "") { open(url) }
+            }
+        }
+        .sheet(item: $coverTarget) { nb in
+            CoverSheet(notebook: nb) { store.setCover($0, of: nb) }
+        }
+        .folderEditing($folderEdit, deleting: $deletedFolder)
+        .alert("Rename Notebook", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
+            TextField("Title", text: $renameText)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                if let t = renameTarget { store.rename(t, to: renameText.trimmingCharacters(in: .whitespaces)) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         let folders = folders, notebooks = notebooks
         ScrollView {
             if place == .main, let location = store.location {
@@ -130,122 +232,205 @@ struct NotebookListView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(folders) { folderCard($0) }
                 }
+                // Only notebooks are selected.
+                .disabled(selection != nil)
+                .opacity(selection == nil ? 1 : 0.4)
                 .padding(.horizontal, 28)
                 .padding(.top, place == .main ? 2 : 16)
             }
-            LazyVGrid(columns: NotebookCard.columns, alignment: .leading, spacing: 32) {
-                ForEach(notebooks) { nb in
-                    Button {
-                        open(nb.url)
-                    } label: {
-                        NotebookCard(notebook: nb, detail: detail(nb), showsCreated: sort == .created)
+            grid(notebooks).padding(28)
+        }
+    }
+
+    private func grid(_ list: [NotebookSummary], isMixed: Bool = false) -> some View {
+        LazyVGrid(columns: NotebookCard.columns, alignment: .leading, spacing: 32) {
+            ForEach(list) { nb in
+                let isSelected = selection.map { $0.contains(nb.info.id) }
+                // A selected one takes the others with it.
+                let dragged = isSelected == true ? selected : [nb]
+                Button {
+                    if let isSelected { select(nb, !isSelected) } else { open(nb.url) }
+                } label: {
+                    NotebookCard(notebook: nb, detail: detail(nb, isMixed: isMixed || self.isMixed), showsCreated: sort == .created, isSelected: isSelected)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected == true ? .isSelected : [])
+                .draggable(ListDrag.notebooks(dragged)) { DraggedNotebooks(notebooks: dragged) }
+                .contextMenu { if selection == nil { notebookMenu(nb) } }
+            }
+        }
+    }
+
+    /// Everything found for the text in the search field, in any place.
+    private var results: some View {
+        let folders = store.folders.filter { search.matches($0.name) }
+        let titles = store.notebooks.filter { search.matches($0.title) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !folders.isEmpty {
+                    resultsTitle("Folders")
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16)], alignment: .leading, spacing: 16) {
+                        ForEach(folders) { folderCard($0) }
                     }
-                    .buttonStyle(.plain)
-                    .draggable(nb.info.id)
-                    .contextMenu { notebookMenu(nb) }
+                    .padding(.bottom, 14)
+                }
+                if !titles.isEmpty {
+                    resultsTitle("Notebooks")
+                    grid(titles, isMixed: true).padding(.bottom, 14)
+                }
+                if !search.found.isEmpty {
+                    resultsTitle("In Documents")
+                    DocumentResults(search: search, open: openFound)
+                }
+                if search.isSearching {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(search.scanning.map { "Reading scans \($0.done + 1) of \($0.total)…" } ?? "Searching documents…")
+                            .appFont(.subheadline, digits: true)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                } else if folders.isEmpty, titles.isEmpty, search.found.isEmpty {
+                    ContentUnavailableView("No Results for \"\(search.text)\"", systemImage: "magnifyingglass",
+                                           description: Text("Titles and the text of PDFs and scans are searched, not handwriting."))
+                        .padding(.top, 100)
                 }
             }
             .padding(28)
         }
-        .navigationTitle(title)
-        .barTitleFont(folder == nil ? .interface : .folders)
-        .toolbar {
-            if place == .main {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-                }
-            }
-            if place != .recents {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Picker("Sort By", selection: $sort) {
-                            ForEach(NotebookSort.allCases) { Text($0.name).tag($0) }
-                        }
+    }
+
+    private func resultsTitle(_ title: String) -> some View {
+        Text(title).appFont(.subheadline, weight: .semibold).foregroundStyle(.secondary)
+    }
+
+    private func select(_ nb: NotebookSummary, _ on: Bool) {
+        if on { selection?.insert(nb.info.id) } else { selection?.remove(nb.info.id) }
+    }
+
+    /// Does something to the notebooks selected and ends the selection.
+    private func actOnSelected(_ action: ([NotebookSummary]) -> Void) {
+        action(selected)
+        selection = nil
+    }
+
+    @ToolbarContentBuilder
+    private var selectionTools: some ToolbarContent {
+        let all = Set(notebooks.map(\.info.id))
+        ToolbarItem(placement: .topBarLeading) {
+            Button(selection == all ? "Deselect All" : "Select All") { selection = selection == all ? [] : all }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Done") { selection = nil }
+        }
+    }
+
+    /// What can be done to the notebooks selected, over the bottom of the list.
+    private var selectionBar: some View {
+        let items = selected
+        let areFavorites = !items.isEmpty && items.allSatisfy(\.info.favorite)
+        return HStack(spacing: 0) {
+            Menu {
+                FolderMenuItems(store: store, current: folder ?? "") { path in actOnSelected { store.move($0, to: path) } }
+                if place != .main {
+                    Button {
+                        actOnSelected { store.move($0, to: "") }
                     } label: {
-                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                        Label("No Folder", systemImage: "tray")
                     }
                 }
+                Button {
+                    askFolder(for: items)
+                } label: {
+                    Label("New Folder…", systemImage: "folder.badge.plus")
+                }
+            } label: {
+                barItem("Move", icon: "folder")
             }
-            if !isMixed {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button {
-                            creating = true
-                        } label: {
-                            Label("New Notebook", systemImage: "book.closed")
-                        }
-                        Button {
-                            importing = true
-                        } label: {
-                            Label("Import PDF…", systemImage: "doc.richtext")
-                        }
-                        if DocumentCamera.isSupported {
-                            Button {
-                                scanning = true
-                            } label: {
-                                Label("Scan Document…", systemImage: "doc.viewfinder")
-                            }
-                        }
-                        if canAddFolder {
-                            Button {
-                                askFolder(for: nil)
-                            } label: {
-                                Label("New Folder…", systemImage: "folder.badge.plus")
-                            }
-                        }
-                    } label: {
-                        Label("Add", systemImage: "plus")
+            Button {
+                actOnSelected { store.setFavorite($0, !areFavorites) }
+            } label: {
+                barItem(areFavorites ? "Unfavorite" : "Favorite", icon: areFavorites ? "star.slash" : "star")
+            }
+            Button(role: .destructive) {
+                // Without asking: they can be recovered.
+                actOnSelected(store.delete)
+            } label: {
+                barItem("Delete", icon: "trash").foregroundStyle(.red)
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .barSurface(Capsule())
+        .disabled(items.isEmpty)
+        .opacity(items.isEmpty ? 0.5 : 1)
+        .padding(.bottom, 12)
+    }
+
+    private func barItem(_ name: String, icon: String) -> some View {
+        Label(name, systemImage: icon)
+            .appFont(.body)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+    }
+
+    @ToolbarContentBuilder
+    private var tools: some ToolbarContent {
+        if place == .main {
+            ToolbarItem(placement: .primaryAction) {
+                Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+            }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button { selection = [] } label: { Label("Select", systemImage: "checkmark.circle") }
+                .disabled(search.isActive || notebooks.isEmpty)
+        }
+        if place != .recents {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("Sort By", selection: $sort) {
+                        ForEach(NotebookSort.allCases) { Text($0.name).tag($0) }
                     }
-                    .disabled(store.location == nil)
+                } label: {
+                    Label("Sort", systemImage: "arrow.up.arrow.down")
                 }
             }
         }
-        .onReceive(store.$notebooks) { list in
-            // Launch argument for screenshots: the cover of the notebook with that title.
-            if place == .main, coverTarget == nil, let title = UserDefaults.standard.string(forKey: "showCover") {
-                coverTarget = list.first { $0.title == title }
-            }
-        }
-        .refreshable { store.refresh() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
-            switch result {
-            case .success(let url):
-                busy = true
-                Task {
-                    let nb = await store.importPDF(url, folder: folder ?? "")
-                    busy = false
-                    if let nb { open(nb) }
+        if !isMixed {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button {
+                        creating = true
+                    } label: {
+                        Label("New Notebook", systemImage: "book.closed")
+                    }
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Import PDF…", systemImage: "doc.richtext")
+                    }
+                    if DocumentCamera.isSupported {
+                        Button {
+                            scanning = true
+                        } label: {
+                            Label("Scan Document…", systemImage: "doc.viewfinder")
+                        }
+                    }
+                    if canAddFolder {
+                        Button {
+                            askFolder(for: [])
+                        } label: {
+                            Label("New Folder…", systemImage: "folder.badge.plus")
+                        }
+                    }
+                } label: {
+                    Label("Add", systemImage: "plus")
                 }
-            case .failure(let error):
-                store.lastError = error.localizedDescription
-            }
-        }
-        .documentCamera(isPresented: $scanning, busy: $busy, onError: { store.lastError = $0 }) { pdf in
-            if let nb = await store.importPDF(pdf, folder: folder ?? "") { open(nb) }
-        }
-        .disabled(busy)
-        .overlay {
-            if busy {
-                ProgressView("Importing…")
-                    .padding(24)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            }
-        }
-        .sheet(isPresented: $showingSettings) { SettingsSheet(screen: Self.settingsScreen) }
-        .sheet(isPresented: $creating) {
-            NewNotebookSheet { title, template, cover in
-                if let url = store.create(title: title, template: template, cover: cover, folder: folder ?? "") { open(url) }
-            }
-        }
-        .sheet(item: $coverTarget) { nb in
-            CoverSheet(notebook: nb) { store.setCover($0, of: nb) }
-        }
-        .folderEditing($folderEdit, deleting: $deletedFolder)
-        .alert("Rename Notebook", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
-            TextField("Title", text: $renameText)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                if let t = renameTarget { store.rename(t, to: renameText.trimmingCharacters(in: .whitespaces)) }
+                .disabled(store.location == nil)
             }
         }
     }
@@ -257,13 +442,13 @@ struct NotebookListView: View {
     }
 
     /// Where it is, among notebooks from any folder.
-    private func detail(_ nb: NotebookSummary) -> String? {
+    private func detail(_ nb: NotebookSummary, isMixed: Bool) -> String? {
         guard isMixed, !nb.info.folder.isEmpty else { return nil }
         return "\(nb.info.folder) · \((sort == .created && place != .recents ? nb.info.createdDate : nb.info.modifiedDate).formatted(date: .abbreviated, time: .omitted))"
     }
 
-    private func askFolder(for notebook: NotebookSummary?) {
-        folderEdit = FolderEdit(parent: canAddFolder ? folder ?? "" : NotebookFolder.parent(folder ?? ""), notebook: notebook)
+    private func askFolder(for notebooks: [NotebookSummary]) {
+        folderEdit = FolderEdit(parent: canAddFolder ? folder ?? "" : NotebookFolder.parent(folder ?? ""), notebooks: notebooks)
     }
 
     private func folderCard(_ f: NotebookFolder) -> some View {
@@ -300,7 +485,7 @@ struct NotebookListView: View {
                 }
             }
             Button {
-                askFolder(for: nb)
+                askFolder(for: [nb])
             } label: {
                 Label("New Folder…", systemImage: "folder.badge.plus")
             }
@@ -324,30 +509,25 @@ struct NotebookCard: View {
     var detail: String?
     /// Shows the creation date instead of the last change.
     var showsCreated = false
+    /// nil when not selecting.
+    var isSelected: Bool?
 
     private var date: Date { showsCreated ? notebook.info.createdDate : notebook.info.modifiedDate }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if notebook.showsCover, let image = notebook.thumbnail {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(Covers.aspectRatio, contentMode: .fit)
-                    .clipShape(CoverShape(size: 200))
-                    .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
-            } else {
-                Group {
-                    if let image = notebook.thumbnail {
-                        Image(uiImage: image).resizable()
-                    } else {
-                        TemplatePreview(template: notebook.info.pages.first?.template ?? .blank)
+            picture
+                .overlay(alignment: .bottomTrailing) {
+                    if let isSelected {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.title2)
+                            .foregroundStyle(.white, isSelected ? Color.accentColor : .clear)
+                            .background(.black.opacity(isSelected ? 0 : 0.25), in: Circle())
+                            .shadow(color: .black.opacity(0.4), radius: 2)
+                            .padding(10)
                     }
                 }
-                .aspectRatio((notebook.info.pages.first?.paper.width ?? 595) / (notebook.info.pages.first?.paper.height ?? 842), contentMode: .fit)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
-            }
+                .opacity(isSelected == false ? 0.8 : 1)
             HStack(spacing: 5) {
                 Text(notebook.title)
                     .appFont(.headline)
@@ -362,6 +542,29 @@ struct NotebookCard: View {
             Text(detail ?? "\(notebook.info.pages.count) \(notebook.info.pages.count == 1 ? "page" : "pages") · \(date.formatted(date: .abbreviated, time: .shortened))")
                 .appFont(.caption1)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        if notebook.showsCover, let image = notebook.thumbnail {
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(Covers.aspectRatio, contentMode: .fit)
+                .clipShape(CoverShape(size: 200))
+                .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
+        } else {
+            Group {
+                if let image = notebook.thumbnail {
+                    Image(uiImage: image).resizable()
+                } else {
+                    TemplatePreview(template: notebook.info.pages.first?.template ?? .blank)
+                }
+            }
+            .aspectRatio((notebook.info.pages.first?.paper.width ?? 595) / (notebook.info.pages.first?.paper.height ?? 842), contentMode: .fit)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
         }
     }
 }
