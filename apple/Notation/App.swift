@@ -21,6 +21,8 @@ extension NotebookSession: Identifiable {}
 ///   -openFirst YES    open the most recent notebook (creates one if there is none)
 ///   -testLibrary <name>  use a library of its own, in the caches folder
 ///   -chooseLibrary <path>  choose that folder for the notebooks and move them there; "own": go back
+///   -testDrop <paths>  add files as if dropped on the list, separated by commas; -testDropInto <folder>
+///   -testInsert <paths>  add PDFs as if dropped on the first page of the open notebook
 ///   -importNotebook <path>  make a notebook from that PDF and open it
 ///   -importPhoto <path>  the same from a photo, as if scanned with the camera
 ///   -fileFirst <name>  move the most recent notebook outside folders into that folder
@@ -43,6 +45,10 @@ struct RootView: View {
     @State private var session: NotebookSession?
     @State private var openError: String?
     @State private var autoOpened = false
+    /// Given by the system to open, until it can be done.
+    @State private var toOpen: [OpenedFile] = []
+    /// A notebook that is somewhere else, to be added or not.
+    @State private var outside: OutsideNotebook?
     /// What is beside the sidebar: any place but a folder, and the folders shown over it.
     @State private var root = ListRoute.main
     @State private var path: [ListRoute] = []
@@ -79,7 +85,7 @@ struct RootView: View {
                 path.removeSubrange(gone...)
             }
         }
-        .alert("Storage error", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
+        .alert("Notebooks", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(store.lastError ?? "")
@@ -93,6 +99,21 @@ struct RootView: View {
                 session = nil
                 store.refresh()
             }
+        }
+        .onOpenURL { if $0.isFileURL { toOpen.append(OpenedFile($0)) } }
+        .task(id: canOpen ? toOpen.count : 0) {
+            guard canOpen, !toOpen.isEmpty else { return }
+            let files = toOpen
+            toOpen = []
+            // Not stopped by the next one.
+            Task { await openFiles(files) }
+        }
+        .alert("Add “\(outside?.title ?? "")” to Your Notebooks?", isPresented: Binding(get: { outside != nil }, set: { if !$0 { outside = nil } }), presenting: outside) { nb in
+            Button("Add and Open") { Task { if let url = await store.add([nb.file.url], to: nil).first { open(url) } } }
+            Button("Cancel", role: .cancel) {}
+        } message: { nb in
+            Text(nb.isKnown ? "You have this notebook already: what is only in the other copy is added to it. The other copy is not changed."
+                 : "It is not in your notebooks folder. A copy is added; the original is not changed.")
         }
         .alert("Could not open notebook", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -218,6 +239,53 @@ struct RootView: View {
                              cover: CoverDraft(cover: cover), folder: folder)
         }
         show(folder)
+    }
+
+    // MARK: - Files opened from Finder, Files and other apps
+
+    private struct OutsideNotebook {
+        var file: OpenedFile
+        var title: String
+        var isKnown: Bool
+    }
+
+    private var canOpen: Bool { !askHand && store.moving == nil && !store.isAdding && (store.isLoaded || store.missingFolder != nil) }
+
+    /// Notebooks of the library are opened, others can be added; PDFs become notebooks.
+    private func openFiles(_ files: [OpenedFile]) async {
+        if files.count == 1, let own = store.own(files[0].url), own == session?.url { return }
+        await clearScreen()
+        guard store.missingFolder == nil else {
+            openError = "The folder of your notebooks is not available now."
+            return
+        }
+        var ready: [URL] = []
+        for file in files {
+            if file.url.pathExtension.lowercased() != Core.packageExtension {
+                ready += await store.add([file.url], to: nil)
+            } else if let own = store.own(file.url) {
+                store.recover(store.deleted.filter { $0.url == own })
+                ready.append(own)
+            } else if let (title, isKnown) = await store.outside(file.url) {
+                outside = OutsideNotebook(file: file, title: title, isKnown: isKnown)
+            } else {
+                openError = "“\(file.url.lastPathComponent)” is not a readable notebook."
+            }
+        }
+        // Several are left in the list.
+        if ready.count == 1, outside == nil { open(ready[0]) }
+    }
+
+    /// Closes the open notebook and what is over the list, and waits until it is gone.
+    private func clearScreen() async {
+        if let open = session {
+            open.close()
+            session = nil
+            store.refresh()
+        }
+        AppActions.shared.library.send(.closeSheets)
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        repeat { try? await Task.sleep(for: .milliseconds(100)) } while windows.contains { $0.rootViewController?.presentedViewController != nil }
     }
 
     private func open(_ url: URL) { open(url, at: nil) }

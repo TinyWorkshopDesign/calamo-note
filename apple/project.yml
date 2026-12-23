@@ -47,6 +47,19 @@ targets:
             NSUbiquitousContainerIsDocumentScopePublic: true
             NSUbiquitousContainerName: Notation
             NSUbiquitousContainerSupportedFolderLevels: Any
+        # Notebooks open with a double click; PDFs with "Open With" and from the share sheet.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Notation Notebook
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSTypeIsPackage: true
+            LSItemContentTypes:
+              - design.tinyworkshop.notation.notebook
+          - CFBundleTypeName: PDF
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: design.tinyworkshop.notation.notebook
             UTTypeDescription: Notation Notebook
