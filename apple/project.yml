@@ -26,7 +26,8 @@ targetTemplates:
       - path: Notation/Core/CoreNotebook.swift
       - path: Notation/Core/CoreVault.swift
       - path: Notation/Storage/PdfAssets.swift
-      - path: Notation/UI/AppFonts.swift
+      - path: Notation/Core/Platform.swift
+      - path: Notation/Canvas/AppFont.swift
       - path: Notation/Canvas/Covers.swift
       - path: Notation/Canvas/Exporter.swift
       - path: Notation/Canvas/PaperTexture.swift
@@ -63,7 +64,51 @@ aggregateTargets:
         SUPPORTED_PLATFORMS: iphoneos iphonesimulator
         SUPPORTS_MACCATALYST: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+  # The same for the service of the Mac app, that is a program of the Mac.
+  NotationCoreMac:
+    buildScripts:
+      - name: Build Rust core
+        script: '"${SRCROOT}/../scripts/build-core-apple.sh" mac-service'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        SUPPORTED_PLATFORMS: macosx
+        SDKROOT: macosx
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
 targets:
+  # The service that keeps search ready on the Mac: files of the app, without its screens
+  # and without UIKit (see Notation/Assist/SearchService.swift).
+  NotationSearch:
+    type: tool
+    platform: macOS
+    deploymentTarget: "15.0"
+    dependencies:
+      - target: NotationCoreMac
+    sources:
+      - path: SearchService
+      - path: Notation/Core
+      - path: Notation/Storage
+        excludes: [LeavingWatch.swift, ScanDocument.swift]
+      - path: Notation/Canvas
+        includes: [AppFont.swift, Covers.swift, PaperTexture.swift, Renderer.swift, TextBoxes.swift, TextFormatting.swift, Thumbnails.swift]
+      - path: Notation/Assist
+        excludes: [SiriIntents.swift]
+    settings:
+      base:
+        # The identifier of the app: it is what gives it the folder and the preferences of the app.
+        PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation
+        PRODUCT_NAME: NotationSearch
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        ARCHS: arm64
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Notation/Notation-Mac.entitlements
+        SKIP_INSTALL: YES
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/../core/notation-ffi/include
+        LIBRARY_SEARCH_PATHS: $(NOTATION_BUILD_DIR)/lib/macosx
+        OTHER_LDFLAGS: -lnotation_ffi
   NotationThumbnails:
     templates: [QuickLook]
     templateAttributes:
@@ -118,6 +163,12 @@ targets:
       - target: NotationCore
       - target: NotationThumbnails
       - target: NotationPreview
+      - target: NotationSearch
+        destinationFilters: [macCatalyst]
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
     info:
       path: Notation/Info.plist
       properties:

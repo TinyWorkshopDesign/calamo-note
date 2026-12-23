@@ -1,14 +1,18 @@
-#if targetEnvironment(macCatalyst)
+#if targetEnvironment(macCatalyst) || os(macOS)
 import Combine
 import Foundation
 import notify
 import ServiceManagement
 
-/// Search that is always ready on the Mac: this same program, started by the system
-/// with `-service` and without windows, so that it has the folder, the texts and the key
-/// of the app. It reads what was written or scanned as it comes from other devices, and
-/// answers the AI apps in place of the app. In the logs of the notebooks it is a device
-/// of its own: the app and it never write to the same file.
+/// Search that is always ready on the Mac: a program inside the app, started by the system
+/// and without windows. It reads what was written or scanned as it comes from other
+/// devices, and answers the AI apps in place of the app. In the logs of the notebooks it is
+/// a device of its own: the app and it never write to the same file.
+///
+/// It is made of the same files as the app, but it is a program of the Mac, without UIKit:
+/// one with UIKit is an app for the system, that suspends it as soon as it has read
+/// something, as it does with apps in the background. It is signed with the identifier of
+/// the app, and so has its folder, its preferences and its texts.
 @MainActor
 final class SearchService: ObservableObject {
     static let shared = SearchService()
@@ -17,7 +21,7 @@ final class SearchService: ObservableObject {
     enum Signal: String {
         /// The service has to look at the settings again.
         case settings
-        /// The service has to start again: the folder or the program changed.
+        /// The service has to start again: the folder changed.
         case restart
         /// The service has something new to say of itself.
         case report
@@ -54,8 +58,9 @@ final class SearchService: ObservableObject {
         static func forget() { UserDefaults.standard.removeObject(forKey: key) }
     }
 
-    /// When the program was built: a service of before an update has to start again.
-    static let program = (Bundle.main.executableURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } ?? .distantPast)
+    /// When the service was built: after an update it has to be the new one.
+    static let program = (Bundle.main.url(forAuxiliaryExecutable: "NotationSearch")
+        .flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } ?? .distantPast)
         .timeIntervalSinceReferenceDate
 
     private let agent = SMAppService.agent(plistName: "design.tinyworkshop.notation.search.plist")
@@ -99,12 +104,29 @@ final class SearchService: ObservableObject {
 
     func openSystemSettings() { SMAppService.openSystemSettingsLoginItems() }
 
-    /// The app was started: a service of another build is replaced.
+    /// The app was started: a service of another build is replaced, also when it does not
+    /// answer any more or was started in another way.
     func appStarted() {
-        if isOn, let report, report.program != Self.program { Signal.restart.send() }
+        // Not by a build that is being tested.
+        guard isOn, !needsApproval, report?.program != Self.program, UserDefaults.standard.string(forKey: "testLibrary") == nil else { return }
+        Task {
+            try? await agent.unregister()
+            // The system takes a moment to let it go.
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(500))
+                do {
+                    try agent.register()
+                    error = nil
+                    break
+                } catch { self.error = error.localizedDescription }
+            }
+            look()
+            AssistantServer.shared.update()
+        }
     }
 }
 
+#if os(macOS)
 /// What the program does when it is the service.
 @MainActor
 final class ServiceProgram {
@@ -197,4 +219,5 @@ final class ServiceProgram {
         }
     }
 }
+#endif
 #endif

@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// What assistants can do with the notebooks, the same for Siri and for the AI apps of
 /// the Mac: find, read, make new ones and add text. Nothing that is there is changed or

@@ -99,15 +99,6 @@ struct FolderIcon: View {
     }
 }
 
-/// What is dragged in the list: the ids of one or more notebooks, or a folder.
-enum ListDrag {
-    private static let prefix = "folder:"
-    static func notebooks(_ list: [NotebookSummary]) -> String { list.map(\.info.id).joined(separator: "\n") }
-    static func notebooks(in item: String) -> [String] { folder(in: item) == nil ? item.split(separator: "\n").map(String.init) : [] }
-    static func folder(_ path: String) -> String { prefix + path }
-    static func folder(in item: String) -> String? { item.hasPrefix(prefix) ? String(item.dropFirst(prefix.count)) : nil }
-}
-
 struct FolderCard: View {
     @EnvironmentObject private var store: NotebookStore
     var folder: NotebookFolder

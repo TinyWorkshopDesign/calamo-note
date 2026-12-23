@@ -5,11 +5,10 @@
 	<key>Label</key>
 	<string>design.tinyworkshop.notation.search</string>
 	<key>BundleProgram</key>
-	<string>Contents/MacOS/Notation</string>
+	<string>Contents/MacOS/NotationSearch</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>Notation</string>
-		<string>-service</string>
+		<string>NotationSearch</string>
 	</array>
 	<key>AssociatedBundleIdentifiers</key>
 	<string>design.tinyworkshop.notation</string>

@@ -1,25 +1,6 @@
 import PhotosUI
 import SwiftUI
 
-/// A cover being chosen, with the new picture if it is a photo.
-struct CoverDraft: Equatable {
-    var cover = CoverInfo.firstPage
-    /// Temporary file, copied into the notebook when it is saved.
-    var photo: URL?
-
-    private static let nextKey = "notation.nextCover"
-    /// Cover proposed for a new notebook: plain, a different color each time.
-    static var next: CoverDraft {
-        guard let plain = Covers.catalog.first, !plain.variants.isEmpty else { return CoverDraft() }
-        let i = UserDefaults.standard.integer(forKey: nextKey)
-        return CoverDraft(cover: CoverInfo(design: plain.id, color: plain.variants[i % plain.variants.count].color))
-    }
-
-    static func advance() {
-        UserDefaults.standard.set((UserDefaults.standard.integer(forKey: nextKey) + 1) % 1000, forKey: nextKey)
-    }
-}
-
 /// A cover drawn in the background.
 struct CoverView: View {
     var cover: CoverInfo

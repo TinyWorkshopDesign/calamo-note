@@ -4,7 +4,8 @@ import SwiftUI
 enum Program {
     static func main() {
         #if targetEnvironment(macCatalyst)
-        if isService { ServiceProgram.run() }
+        // As the service was before it was a program of its own: the app replaces it.
+        if CommandLine.arguments.contains("-service") { exit(0) }
         #endif
         NotationApp.main()
     }
@@ -48,6 +49,7 @@ extension NotebookSession: Identifiable {}
 ///   -newPassword <password>  then change it; -unprotectFirst YES takes the protection of the first one away
 ///   -testKey YES      then keep the key for Face ID or Touch ID, and say whether it could
 ///   -testService YES  start the service with the test library, say how it goes and stop it
+///   -testPort <n>     answer the AI apps on that port (the service, NotationSearch, has it too)
 ///   -lockAfter <n>    then lock after n seconds; -closeAfter <n> closes the open notebook, -leaveAfter <n> shows the main list
 ///   -notation.sidebar NO  hide the sidebar
 ///   -findText <text>  search the library; -openFound <n> opens the last place found after n seconds
