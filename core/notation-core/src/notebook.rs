@@ -1,7 +1,7 @@
 //! An open notebook: merged state of all device logs, local edits, undo/redo,
 //! the stroke being drawn and render meshes.
 
-use crate::document::{redo_form, Document};
+use crate::document::{redo_form, Document, Page, StrokeEntry};
 use crate::erase::{self, Eraser};
 use crate::ink::{RawSample, StrokeBuilder};
 use crate::mesh::{self, Mesh, Vertex};
@@ -10,6 +10,7 @@ use crate::geometry::{point_in_polygon, Affine, Rect, V2};
 use crate::model::Color;
 use crate::shapes;
 use crate::ops::{Change, Op, OpId, StrokeRecord};
+use crate::placement::{turned_paper, Placement};
 use crate::store::{self, Manifest};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -46,7 +47,10 @@ pub struct PageInfo {
     pub template: PageTemplate,
     pub revision: u64,
     pub stroke_count: usize,
+    /// Paper as shown (width and height swapped if the page is on its side).
     pub paper: Paper,
+    /// Clockwise degrees the page is turned by: 0, 90, 180 or 270.
+    pub rotation: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
 }
@@ -83,7 +87,8 @@ pub struct Notebook {
     group: Option<UndoEntry>,
     active: Option<ActiveStroke>,
     selection: Option<Selection>,
-    stroke_meshes: HashMap<String, Mesh>,
+    /// With the placement of the page they were made for.
+    stroke_meshes: HashMap<String, (Placement, Mesh)>,
     revision: u64,
 }
 
@@ -92,6 +97,21 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// The change adding a stroke given as shown on its page.
+fn add_stroke(placement: Placement, s: Stroke) -> Change {
+    Change::AddStroke { stroke: StrokeRecord::from(&placement.store(s)) }
+}
+
+/// Mesh of a stroke, made again if its page was turned since.
+fn stroke_mesh<'a>(cache: &'a mut HashMap<String, (Placement, Mesh)>, e: &StrokeEntry) -> &'a Mesh {
+    let make = || (e.placement, mesh::tessellate_stroke(&e.stroke.points, &e.stroke.style));
+    let cached = cache.entry(e.stroke.id.clone()).or_insert_with(make);
+    if cached.0 != e.placement {
+        *cached = make();
+    }
+    &cached.1
 }
 
 fn invalid(msg: &str) -> io::Error {
@@ -116,7 +136,7 @@ impl Notebook {
         store::write_manifest(dir, &manifest)?;
         let mut nb = Notebook::empty(dir, device, manifest);
         let page = nb.next_id().entity(0);
-        nb.commit(vec![Change::SetTitle { title: title.into() }, Change::AddPage { page, template, position: None, paper: None, background: None }]);
+        nb.commit(vec![Change::SetTitle { title: title.into() }, Change::AddPage { page, template, position: None, paper: None, background: None, rotation: 0 }]);
         nb.flush()?;
         Ok(nb)
     }
@@ -320,10 +340,10 @@ impl Notebook {
         let index = after.and_then(|a| list.iter().position(|p| p.0 == a)).map(|i| i + 1).unwrap_or(0);
         let position = Self::position_at(&list, index);
         let source = after.and_then(|a| self.doc.page(a)).or_else(|| self.doc.visible_pages().next());
-        let paper = source.map(|p| p.paper.value);
+        let paper = source.map(|p| p.shown_paper());
         let template = template.or(source.map(|p| p.template.value)).unwrap_or_default();
         let page = self.next_id().entity(0);
-        self.perform(vec![Change::AddPage { page: page.clone(), template, position: Some(position), paper, background: None }]);
+        self.perform(vec![Change::AddPage { page: page.clone(), template, position: Some(position), paper, background: None, rotation: 0 }]);
         page
     }
 
@@ -345,6 +365,7 @@ impl Notebook {
     pub fn duplicate_page(&mut self, page: &str) -> Option<String> {
         let p = self.doc.page(page)?;
         let (template, paper, background) = (p.template.value, p.paper.value, p.background.clone());
+        let (rotation, placement) = (p.turns.value as u32 * 90, p.placement());
         let strokes: Vec<Stroke> = self.doc.page_strokes(p).cloned().collect();
         let list = self.ordered_visible();
         let index = list.iter().position(|q| q.0 == page)? + 1;
@@ -352,10 +373,10 @@ impl Notebook {
         let next = self.next_id();
         let new_page = next.entity(0);
         let mut changes =
-            vec![Change::AddPage { page: new_page.clone(), template, position: Some(position), paper: Some(paper), background }];
+            vec![Change::AddPage { page: new_page.clone(), template, position: Some(position), paper: Some(paper), background, rotation }];
         for (n, s) in strokes.into_iter().enumerate() {
             let copy = Stroke { id: next.entity(n + 1), page: new_page.clone(), ..s };
-            changes.push(Change::AddStroke { stroke: StrokeRecord::from(&copy) });
+            changes.push(add_stroke(placement, copy));
         }
         self.perform(changes);
         Some(new_page)
@@ -392,6 +413,7 @@ impl Notebook {
                     position: Some(position),
                     paper: Some(Paper { width: w, height: h, ..Paper::default() }.clamped()),
                     background: Some(Background { asset: asset.into(), page: i as u32 }),
+                    rotation: 0,
                 }
             })
             .collect();
@@ -399,7 +421,35 @@ impl Notebook {
         ids
     }
 
-    /// Sets the paper of one page, or of every page when `page` is None (one undo step).
+    /// Turns a page with everything on it by clockwise quarter turns (negative:
+    /// counterclockwise); with `whole_document` all pages of the imported document
+    /// it comes from. One undo step.
+    pub fn rotate_page(&mut self, page: &str, quarter_turns: i32, whole_document: bool) -> bool {
+        let by = quarter_turns.rem_euclid(4) as u32;
+        let Some(asset) = self.doc.page(page).map(|p| p.background.as_ref().map(|b| &b.asset)) else { return false };
+        if by == 0 {
+            return false;
+        }
+        let whole_document = whole_document && asset.is_some();
+        let changes: Vec<Change> = self
+            .doc
+            .visible_pages()
+            .filter(|p| if whole_document { p.background.as_ref().map(|b| &b.asset) == asset } else { p.id == page })
+            .map(|p| Change::SetPageRotation { page: p.id.clone(), rotation: (p.turns.value as u32 + by) % 4 * 90 })
+            .collect();
+        if changes.is_empty() {
+            return false;
+        }
+        self.selection = None;
+        self.perform(changes);
+        true
+    }
+
+    fn placement(&self, page: &str) -> Placement {
+        self.doc.page(page).map(Page::placement).unwrap_or_default()
+    }
+
+    /// Sets the paper (as shown) of one page, or of every page when `page` is None (one undo step).
     pub fn set_paper(&mut self, page: Option<&str>, paper: Paper) -> bool {
         let paper = paper.clamped();
         let targets: Vec<String> = match page {
@@ -408,8 +458,9 @@ impl Notebook {
         };
         let changes: Vec<Change> = targets
             .into_iter()
-            .filter(|id| self.doc.page(id).is_some_and(|p| p.paper.value != paper))
-            .map(|id| Change::SetPagePaper { page: id, paper })
+            .filter_map(|id| self.doc.page(&id))
+            .filter(|p| p.shown_paper() != paper)
+            .map(|p| Change::SetPagePaper { page: p.id.clone(), paper: turned_paper(paper, p.turns.value) })
             .collect();
         if changes.is_empty() {
             return false;
@@ -506,7 +557,7 @@ impl Notebook {
         }
         let id = self.next_id().entity(0);
         let stroke = Stroke { id: id.clone(), page: a.page, style: a.style, points };
-        self.perform(vec![Change::AddStroke { stroke: StrokeRecord::from(&stroke) }]);
+        self.perform(vec![add_stroke(self.placement(&stroke.page), stroke)]);
         Some(id)
     }
 
@@ -544,7 +595,7 @@ impl Notebook {
                     for points in pieces {
                         let piece = Stroke { id: next.entity(n), page: page.into(), style: stroke.style, points };
                         n += 1;
-                        changes.push(Change::AddStroke { stroke: StrokeRecord::from(&piece) });
+                        changes.push(add_stroke(p.placement(), piece));
                     }
                 }
             } else if erase::hits(stroke, &eraser) {
@@ -571,15 +622,15 @@ impl Notebook {
         };
         let strokes: Vec<&Stroke> = self.doc.page_strokes(p).filter(|s| !hidden.contains(&s.id)).collect();
         for s in &strokes {
-            if !self.stroke_meshes.contains_key(&s.id) {
-                self.stroke_meshes.insert(s.id.clone(), mesh::tessellate_stroke(&s.points, &s.style));
+            if let Some(e) = self.doc.strokes.get(&s.id) {
+                stroke_mesh(&mut self.stroke_meshes, e);
             }
         }
         let (mut hl, mut pen) = (mesh::LAYER_HIGHLIGHTER, mesh::LAYER_PEN);
         for highlighters in [true, false] {
             for s in strokes.iter().filter(|s| s.style.tool.is_highlighter() == highlighters) {
                 let ordinal = if highlighters { &mut hl } else { &mut pen };
-                out.append(&self.stroke_meshes[&s.id], mesh::layer_depth(*ordinal));
+                out.append(&self.stroke_meshes[&s.id].1,mesh::layer_depth(*ordinal));
                 *ordinal += 1;
             }
         }
@@ -605,7 +656,8 @@ impl Notebook {
                 .map(|p| PageInfo {
                     id: p.id.clone(),
                     template: p.template.value,
-                    paper: p.paper.value,
+                    paper: p.shown_paper(),
+                    rotation: p.turns.value as u32 * 90,
                     background: p.background.clone(),
                     revision: p.revision,
                     stroke_count: self.doc.page_strokes(p).count(),
@@ -683,10 +735,7 @@ impl Notebook {
         let ids = sel.ids.clone();
         for id in &ids {
             let Some(e) = self.doc.strokes.get(id) else { continue };
-            let m = self
-                .stroke_meshes
-                .entry(id.clone())
-                .or_insert_with(|| mesh::tessellate_stroke(&e.stroke.points, &e.stroke.style));
+            let m = stroke_mesh(&mut self.stroke_meshes, e);
             let base = out.vertices.len() as u32;
             let z = mesh::layer_depth(if e.stroke.style.tool.is_highlighter() { mesh::LAYER_ACTIVE_HIGHLIGHTER } else { mesh::LAYER_ACTIVE_PEN });
             out.vertices.extend(m.vertices.iter().map(|v| {
@@ -740,6 +789,7 @@ impl Notebook {
         }
         let t = sel.transform;
         let page = sel.page.clone();
+        let placement = self.placement(&page);
         let scale = t.scale();
         let next = self.next_id();
         let mut changes = Vec::new();
@@ -758,7 +808,7 @@ impl Notebook {
             style.width = (style.width * scale).clamp(0.1, 200.0);
             let id = next.entity(n);
             new_ids.push(id.clone());
-            changes.push(Change::AddStroke { stroke: StrokeRecord::from(&Stroke { id, page: page.clone(), style, points }) });
+            changes.push(add_stroke(placement, Stroke { id, page: page.clone(), style, points }));
         }
         self.perform(changes);
         self.selection = Some(Selection { page, ids: new_ids, transform: Affine::IDENTITY });
@@ -777,6 +827,7 @@ impl Notebook {
         self.commit_selection_transform();
         let Some(sel) = &self.selection else { return false };
         let page = sel.page.clone();
+        let placement = self.placement(&page);
         let next = self.next_id();
         let mut changes = Vec::new();
         let mut new_ids = Vec::new();
@@ -790,7 +841,7 @@ impl Notebook {
             changes.push(Change::SetStrokeVisible { stroke: s.id.clone(), visible: false });
             let id = next.entity(n);
             new_ids.push(id.clone());
-            changes.push(Change::AddStroke { stroke: StrokeRecord::from(&Stroke { id, page: page.clone(), style, points: s.points.clone() }) });
+            changes.push(add_stroke(placement, Stroke { id, page: page.clone(), style, points: s.points.clone() }));
         }
         if changes.is_empty() {
             return false;
@@ -835,6 +886,7 @@ impl Notebook {
         if self.doc.page(page).is_none() || records.is_empty() {
             return 0;
         }
+        let placement = self.placement(page);
         let next = self.next_id();
         let mut ids = Vec::new();
         let changes: Vec<Change> = records
@@ -845,7 +897,7 @@ impl Notebook {
                 let id = next.entity(n);
                 ids.push(id.clone());
                 let points = s.points.iter().map(|p| InkPoint { x: p.x + at.0, y: p.y + at.1, ..*p }.quantized()).collect();
-                Change::AddStroke { stroke: StrokeRecord::from(&Stroke { id, page: page.into(), style: s.style, points }) }
+                add_stroke(placement, Stroke { id, page: page.into(), style: s.style, points })
             })
             .collect();
         self.perform(changes);

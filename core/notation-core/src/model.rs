@@ -130,11 +130,16 @@ pub struct StrokeStyle {
     /// Highlighter only: width follows pressure (pens always do).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pressure: bool,
+    /// Fountain pen only: the nib is held a quarter turn from its usual angle.
+    /// Set for strokes on pages turned after (or before) writing, so that
+    /// turning a page does not change the shape of its ink.
+    #[serde(rename = "nibTurned", default, skip_serializing_if = "std::ops::Not::not")]
+    pub nib_turned: bool,
 }
 
 impl StrokeStyle {
     pub const fn new(tool: Tool, color: Color, width: f32) -> StrokeStyle {
-        StrokeStyle { tool, color, width, dash: Dash::Solid, pressure: false }
+        StrokeStyle { tool, color, width, dash: Dash::Solid, pressure: false, nib_turned: false }
     }
 }
 

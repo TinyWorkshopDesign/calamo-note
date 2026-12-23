@@ -94,9 +94,10 @@ Pages and strokes are named after the operation that created them:
 | --- | --- | --- |
 | `setTitle` | `title` | sets the notebook title (register) |
 | `setFolder` | `folder` | lists the notebook in a folder, `""` for none (register) |
-| `addPage` | `page`, `template`, optional `position`, `paper`, `background` | creates a page, visible, with a template |
+| `addPage` | `page`, `template`, optional `position`, `paper`, `background`, `rotation` | creates a page, visible, with a template |
 | `setPagePosition` | `page`, `position` | moves a page (register) |
 | `setPagePaper` | `page`, `paper` | sets size, color and ruling spacing (register) |
+| `setPageRotation` | `page`, `rotation` | shows the page turned clockwise by 0, 90, 180 or 270 degrees (register) |
 | `setPageTemplate` | `page`, `template` | sets the page template (register) |
 | `setPageVisible` | `page`, `visible` | hides (deletes) or restores a page (register) |
 | `addStroke` | `stroke` | creates a stroke, visible |
@@ -117,11 +118,21 @@ page size in points, paper color, and the spacing of the ruling in points
 (0 = the template's default: 26 lined, 20 grid and dotted). Absent: A4
 portrait, white.
 
+`rotation` turns the page as a whole: imported document and ink. Nothing else
+changes in the log: the paper size, and the coordinates of all strokes, also
+those written later, are the ones of the page before turning. So a stroke
+written on one device while another turns the page ends up where it was written.
+On a page `w` × `h` turned by 90 degrees the stored point `(x, y)` is shown at
+`(h − y, x)`, by 180 at `(w − x, h − y)`, by 270 at `(y, w − x)`; azimuths
+grow by 1571, 3142 and 4712. Only the ruling is not turned: it is drawn
+horizontally on the page as shown.
+
 Pages are ordered by their position (a number; a page without one uses its
 creation rank among all pages, which is how files from before page reordering
 read), ties broken by the id of the creating operation. Moving or inserting a
 page gives it a position between its new neighbours. Strokes on a
-page are drawn in the order of the operations that created them, with all
+page are drawn in the order of the operations that created them (those of one
+operation in its order), with all
 highlighter strokes under all pen strokes.
 
 Nothing is ever deleted from a log. Erasing hides a stroke. Erasing part of a
@@ -149,10 +160,11 @@ operation. Undo and redo are ordinary operations that set registers back
 | `width` | nominal width in points; for the pen the width at normal writing pressure |
 | `dash` | optional: `dashed` or `dotted` (omitted when solid) |
 | `pressure` | optional, highlighter only: `true` if the width follows pressure (omitted when false) |
+| `nibTurned` | optional, fountain only: `true` if the nib is a quarter turn from its usual angle in stored coordinates, as when writing on a page turned by 90 or 270 degrees (omitted when false) |
 | `points` | flat integer list, 6 integers per point (below) |
 
 Coordinates are page points (1/72 inch), origin at the top-left corner of the
-page. Pages are 595 × 842 points (A4 portrait).
+page before turning it (see `rotation`).
 
 Point fields, in order:
 

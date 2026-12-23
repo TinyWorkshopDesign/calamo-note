@@ -12,6 +12,7 @@ pub mod mesh;
 pub mod model;
 pub mod notebook;
 pub mod ops;
+pub mod placement;
 pub mod shapes;
 pub mod store;
 
