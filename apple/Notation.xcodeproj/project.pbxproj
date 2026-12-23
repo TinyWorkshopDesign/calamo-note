@@ -805,7 +805,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = Notation/Notation.entitlements;
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Notation/Notation-Mac.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -820,6 +820,7 @@
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
 				MARKETING_VERSION = 0.1;
+				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation;
 				PRODUCT_NAME = Notation;
@@ -837,7 +838,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = Notation/Notation.entitlements;
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Notation/Notation-Mac.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -852,6 +853,7 @@
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
 				MARKETING_VERSION = 0.1;
+				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation;
 				PRODUCT_NAME = Notation;

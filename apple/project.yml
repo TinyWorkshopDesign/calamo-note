@@ -162,7 +162,10 @@ targets:
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         # The Rust core is built for Apple silicon only.
         "ARCHS[sdk=macosx*]": arm64
-        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Notation/Notation-Mac.entitlements
+        # Touch ID needs a keychain, that only builds signed by a developer can have: for
+        # those pass NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed (see apple/README.md).
+        NOTATION_MAC_ENTITLEMENTS: Notation-Mac
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements
         "LIBRARY_SEARCH_PATHS[sdk=macosx*]": $(NOTATION_BUILD_DIR)/lib/maccatalyst
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
