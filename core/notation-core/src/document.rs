@@ -8,6 +8,7 @@ use crate::cover::Cover;
 use crate::model::{Background, PageTemplate, Paper, Stroke};
 use crate::ops::{Change, Op, OpId};
 use crate::placement::{turned_paper, Placement};
+use crate::text::{TextBox, TextContent, TextFrame};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
@@ -46,6 +47,8 @@ pub struct Page {
     pub background: Option<Background>,
     /// Stroke ids in creation order.
     pub strokes: Vec<String>,
+    /// Text box ids in creation order.
+    pub texts: Vec<String>,
     /// Bumped whenever something on the page changes (for render caches).
     pub revision: u64,
 }
@@ -75,6 +78,16 @@ pub struct StrokeEntry {
     pub visible: Register<bool>,
 }
 
+/// A text box, as stored (before turning its page).
+#[derive(Clone, Debug)]
+pub struct TextEntry {
+    pub page: String,
+    pub frame: Register<TextFrame>,
+    pub content: Register<TextContent>,
+    pub created: OpId,
+    pub visible: Register<bool>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Document {
     pub title: Register<String>,
@@ -88,6 +101,7 @@ pub struct Document {
     pub pages: Vec<Page>,
     page_index: HashMap<String, usize>,
     pub strokes: HashMap<String, StrokeEntry>,
+    pub texts: HashMap<String, TextEntry>,
     revision_counter: u64,
 }
 
@@ -102,6 +116,7 @@ impl Default for Document {
             pages: Vec::new(),
             page_index: HashMap::new(),
             strokes: HashMap::new(),
+            texts: HashMap::new(),
             revision_counter: 0,
         }
     }
@@ -178,6 +193,19 @@ impl Document {
         })
     }
 
+    /// A visible text box, as shown on its page.
+    pub fn text(&self, id: &str) -> Option<TextBox> {
+        let e = self.texts.get(id).filter(|e| e.visible.value)?;
+        let placement = self.page(&e.page).map(Page::placement).unwrap_or_default();
+        let (frame, content) = (placement.show_text(e.frame.value), e.content.value.clone());
+        Some(TextBox { id: id.into(), page: e.page.clone(), frame, content })
+    }
+
+    /// Visible text boxes of a page in creation order.
+    pub fn page_texts<'a>(&'a self, page: &'a Page) -> impl Iterator<Item = TextBox> + 'a {
+        page.texts.iter().filter_map(|id| self.text(id))
+    }
+
     pub fn apply(&mut self, op: &Op) {
         let id = op.id();
         for change in &op.changes {
@@ -216,6 +244,7 @@ impl Document {
                     turns: Register::new(turns(*rotation), id.clone()),
                     background: background.clone(),
                     strokes: Vec::new(),
+                    texts: Vec::new(),
                     revision: 0,
                 };
                 // Pages are ordered by the id of the operation that created them.
@@ -297,6 +326,35 @@ impl Document {
                     self.touch_page(&page);
                 }
             }
+            Change::AddText { text } => {
+                if self.texts.contains_key(&text.id) {
+                    return;
+                }
+                let entry = TextEntry {
+                    page: text.page.clone(),
+                    frame: Register::new(text.frame, id.clone()),
+                    content: Register::new(text.content.clone(), id.clone()),
+                    created: id.clone(),
+                    visible: Register::new(true, id.clone()),
+                };
+                self.texts.insert(text.id.clone(), entry);
+                if let Some(&i) = self.page_index.get(&text.page) {
+                    let pos = self.pages[i].texts.partition_point(|t| self.texts.get(t).is_none_or(|e| e.created <= *id));
+                    self.pages[i].texts.insert(pos, text.id.clone());
+                    self.touch_page(&text.page);
+                }
+            }
+            Change::SetTextFrame { text, frame } => self.set_text(text, |e| e.frame.set(*frame, id)),
+            Change::SetTextContent { text, content } => self.set_text(text, |e| e.content.set(content.clone(), id)),
+            Change::SetTextVisible { text, visible } => self.set_text(text, |e| e.visible.set(*visible, id)),
+        }
+    }
+
+    fn set_text(&mut self, text: &str, set: impl FnOnce(&mut TextEntry) -> bool) {
+        let Some(e) = self.texts.get_mut(text) else { return };
+        if set(e) {
+            let page = e.page.clone();
+            self.touch_page(&page);
         }
     }
 
@@ -337,6 +395,16 @@ impl Document {
                     stroke: stroke.clone(),
                     visible: self.is_stroke_visible(stroke),
                 }),
+                Change::AddText { text } => Some(Change::SetTextVisible { text: text.id.clone(), visible: false }),
+                Change::SetTextFrame { text, .. } => {
+                    self.texts.get(text).map(|e| Change::SetTextFrame { text: text.clone(), frame: e.frame.value })
+                }
+                Change::SetTextContent { text, .. } => {
+                    self.texts.get(text).map(|e| Change::SetTextContent { text: text.clone(), content: e.content.value.clone() })
+                }
+                Change::SetTextVisible { text, .. } => {
+                    self.texts.get(text).map(|e| Change::SetTextVisible { text: text.clone(), visible: e.visible.value })
+                }
             })
             .collect();
         out.reverse();
@@ -351,6 +419,7 @@ pub fn redo_form(changes: &[Change]) -> Vec<Change> {
         .map(|c| match c {
             Change::AddPage { page, .. } => Change::SetPageVisible { page: page.clone(), visible: true },
             Change::AddStroke { stroke } => Change::SetStrokeVisible { stroke: stroke.id.clone(), visible: true },
+            Change::AddText { text } => Change::SetTextVisible { text: text.id.clone(), visible: true },
             other => other.clone(),
         })
         .collect()

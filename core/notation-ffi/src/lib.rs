@@ -13,7 +13,7 @@ use notation_core::cover::{self, Cover, CoverImage};
 use notation_core::geometry::Affine;
 use notation_core::library;
 use notation_core::mesh::{self, Mesh, Vertex};
-use notation_core::{Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
+use notation_core::{TextBox, Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
@@ -656,11 +656,19 @@ unsafe fn points_arg(xy: *const f32, count: usize) -> Vec<(f32, f32)> {
     std::slice::from_raw_parts(xy, count * 2).chunks_exact(2).map(|c| (c[0], c[1])).collect()
 }
 
-/// Selects strokes mostly inside the lasso polygon (`count` x,y pairs). Returns how many.
+/// Selects what is mostly inside the lasso polygon (`count` x,y pairs), or with
+/// `extend` adds it to the selection. Returns how many are selected.
 #[no_mangle]
-pub unsafe extern "C" fn nt_select_lasso(nb: *mut NtNotebook, page: *const c_char, xy: *const f32, count: usize) -> usize {
+pub unsafe extern "C" fn nt_select_lasso(nb: *mut NtNotebook, page: *const c_char, xy: *const f32, count: usize, extend: bool) -> usize {
     let Some(page) = str_arg(page) else { return 0 };
-    (*nb).nb.select_lasso(page, &points_arg(xy, count))
+    (*nb).nb.select_lasso(page, &points_arg(xy, count), extend)
+}
+
+/// Selects the topmost stroke or text box within `radius` of a point, or with
+/// `extend` adds it to the selection or takes it out. False if there is none.
+#[no_mangle]
+pub unsafe extern "C" fn nt_select_at(nb: *mut NtNotebook, page: *const c_char, x: f32, y: f32, radius: f32, extend: bool) -> bool {
+    str_arg(page).is_some_and(|page| (*nb).nb.select_at(page, (x, y), radius, extend))
 }
 
 #[no_mangle]
@@ -735,13 +743,46 @@ pub unsafe extern "C" fn nt_selection_copy(nb: *mut NtNotebook) -> *mut c_char {
     }
 }
 
-/// Pastes clipboard JSON centred at (x, y) on a page and selects it. Returns how many strokes.
+/// Pastes clipboard JSON centred at (x, y) on a page and selects it. Returns how many things.
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_paste(nb: *mut NtNotebook, page: *const c_char, json: *const c_char, x: f32, y: f32) -> usize {
     match (str_arg(page), str_arg(json)) {
         (Some(p), Some(j)) => (*nb).nb.paste_json(p, j, (x, y)),
         _ => 0,
     }
+}
+
+// MARK: - Text
+
+unsafe fn text_arg(text: *const c_char) -> Option<TextBox> {
+    str_arg(text).and_then(|t| serde_json::from_str(t).ok())
+}
+
+/// Adds a text box to the page it names, as in the notebook's JSON but without
+/// `id`. Returns the new id, or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn nt_text_add(nb: *mut NtNotebook, text: *const c_char) -> *mut c_char {
+    match text_arg(text).and_then(|t| (*nb).nb.add_text(t)) {
+        Some(id) => out_string(id),
+        None => ptr::null_mut(),
+    }
+}
+
+/// Sets frame and content of the text box with the given `id`. False if nothing changed.
+#[no_mangle]
+pub unsafe extern "C" fn nt_text_update(nb: *mut NtNotebook, text: *const c_char) -> bool {
+    text_arg(text).is_some_and(|t| (*nb).nb.update_text(t))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_text_delete(nb: *mut NtNotebook, id: *const c_char) -> bool {
+    str_arg(id).is_some_and(|id| (*nb).nb.delete_text(id))
+}
+
+/// Ids of the selected text boxes, as a JSON list.
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_texts(nb: *const NtNotebook) -> *mut c_char {
+    out_string(serde_json::to_string((*nb).nb.selection_text_ids()).unwrap_or_default())
 }
 
 /// Constant-width polyline (dash 0 = solid), e.g. the lasso path.

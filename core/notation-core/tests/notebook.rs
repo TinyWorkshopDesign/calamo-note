@@ -287,7 +287,7 @@ fn lasso_move_recolor_copy_paste_delete() {
     let b = draw(&mut nb, &page, 300.0);
     // Lasso around the first stroke only.
     let lasso = [(40.0, 80.0), (240.0, 80.0), (240.0, 120.0), (40.0, 120.0)];
-    assert_eq!(nb.select_lasso(&page, &lasso), 1);
+    assert_eq!(nb.select_lasso(&page, &lasso, false), 1);
     let before = nb.selection_bounds().unwrap();
     // Live transform hides the stroke from the page mesh and shows it in the selection mesh.
     nb.set_selection_transform(Affine::translation(0.0, 50.0));
@@ -479,7 +479,7 @@ fn turning_a_page_turns_its_ink() {
     // Writing, selecting and erasing on the turned page use its shown coordinates.
     let s = draw(&mut nb, &p, 250.0);
     assert!((nb.document().strokes[&s].stroke.points[0].y - 250.0).abs() < 0.01);
-    assert_eq!(nb.select_lasso(&p, &[(40.0, 240.0), (240.0, 240.0), (240.0, 260.0), (40.0, 260.0)]), 1);
+    assert_eq!(nb.select_lasso(&p, &[(40.0, 240.0), (240.0, 240.0), (240.0, 260.0), (40.0, 260.0)], false), 1);
     nb.set_selection_transform(notation_core::geometry::Affine::translation(10.0, 5.0));
     assert!(nb.commit_selection_transform());
     assert!((shown(&nb, &p)[1][0].y - 255.0).abs() < 0.01);
@@ -594,4 +594,217 @@ fn document_pages_keep_their_background() {
     nb.undo();
     nb.undo();
     assert_eq!(nb.page_ids(), vec![first, last]);
+}
+
+#[test]
+fn erasing_twice_over_the_same_place_is_undone_at_once() {
+    let dir = temp_dir("erase-twice");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    draw(&mut nb, &page, 100.0);
+    let whole = visible_strokes(&nb);
+    // The second time it cuts a piece left by the first one.
+    nb.begin_group();
+    for x in [100.0, 160.0] {
+        assert!(nb.erase(&page, Eraser { a: (x, 90.0), b: (x, 110.0), radius: 4.0 }, true));
+    }
+    nb.end_group();
+    let cut = visible_strokes(&nb);
+    assert_eq!(cut.len(), 3);
+    assert!(nb.undo());
+    assert_eq!(visible_strokes(&nb), whole);
+    assert!(nb.redo());
+    assert_eq!(visible_strokes(&nb), cut);
+}
+
+fn text_box(page: &str, x: i32, y: i32, text: &str) -> TextBox {
+    TextBox {
+        id: String::new(),
+        page: page.into(),
+        frame: TextFrame { x, y, width: 10000, height: 2000, angle: 0 },
+        content: TextContent {
+            text: text.into(),
+            font: "serif".into(),
+            size: 1600,
+            color: Color(0x1c1c1eff),
+            align: TextAlign::Center,
+            bold: true,
+            italic: false,
+            underline: false,
+            strike: false,
+            spacing: 100,
+            runs: Vec::new(),
+            lists: Vec::new(),
+        },
+    }
+}
+
+fn texts(nb: &Notebook, page: usize) -> Vec<TextBox> {
+    nb.info().pages[page].texts.clone()
+}
+
+#[test]
+fn text_is_written_undone_and_saved() {
+    let dir = temp_dir("text");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    assert!(nb.add_text(text_box("nowhere", 0, 0, "Lost")).is_none());
+
+    // Typing is saved now and then, and is one step to undo.
+    nb.begin_group();
+    let id = nb.add_text(text_box(&page, 5000, 6000, "He")).unwrap();
+    let mut t = texts(&nb, 0)[0].clone();
+    assert_eq!(t.id, id);
+    let revision = nb.info().pages[0].revision;
+    t.content.text = "Hello".into();
+    assert!(nb.update_text(t.clone()));
+    assert!(!nb.update_text(t.clone()));
+    assert!(nb.info().pages[0].revision > revision);
+    t.content.text = "Hello world".into();
+    t.frame.height = 4000;
+    assert!(nb.update_text(t.clone()));
+    nb.end_group();
+    assert!(nb.undo());
+    assert!(texts(&nb, 0).is_empty());
+    assert!(nb.redo());
+    assert_eq!(texts(&nb, 0), [t.clone()]);
+
+    // Two edits of the same text in one step.
+    nb.begin_group();
+    for text in ["Hello world!", "Hello world!?"] {
+        assert!(nb.update_text(TextBox { content: TextContent { text: text.into(), ..t.content.clone() }, ..t.clone() }));
+    }
+    nb.end_group();
+    assert!(nb.undo());
+    assert_eq!(texts(&nb, 0), [t.clone()]);
+    assert!(nb.redo());
+    assert_eq!(texts(&nb, 0)[0].content.text, "Hello world!?");
+    assert!(nb.undo());
+
+    // Copied with the page, on its own.
+    let copy = nb.duplicate_page(&page).unwrap();
+    assert!(nb.delete_text(&id));
+    assert!(!nb.delete_text(&id));
+    assert!(!nb.update_text(t.clone()));
+    assert!(texts(&nb, 0).is_empty());
+    assert_eq!((&texts(&nb, 1)[0].content, &texts(&nb, 1)[0].page), (&t.content, &copy));
+    nb.flush().unwrap();
+    let again = Notebook::open(&dir, "deviceA").unwrap();
+    assert_eq!(texts(&again, 1), texts(&nb, 1));
+    assert!(texts(&again, 0).is_empty());
+}
+
+#[test]
+fn text_moved_and_edited_on_two_devices_keeps_both() {
+    let dir = temp_dir("text-merge");
+    let mut a = Notebook::create(&dir, "deviceA", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = a.page_ids()[0].clone();
+    a.add_text(text_box(&page, 5000, 6000, "One")).unwrap();
+    a.flush().unwrap();
+    let mut b = Notebook::open(&dir, "deviceB").unwrap();
+    let t = texts(&a, 0)[0].clone();
+    a.update_text(TextBox { frame: TextFrame { x: 9000, ..t.frame }, ..t.clone() });
+    b.update_text(TextBox { content: TextContent { text: "Two".into(), ..t.content.clone() }, ..t });
+    a.flush().unwrap();
+    b.flush().unwrap();
+    a.reload().unwrap();
+    b.reload().unwrap();
+    assert_eq!(texts(&a, 0), texts(&b, 0));
+    assert_eq!((texts(&a, 0)[0].frame.x, texts(&a, 0)[0].content.text.as_str()), (9000, "Two"));
+}
+
+#[test]
+fn text_turns_with_its_page() {
+    let dir = temp_dir("text-turn");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    nb.add_text(text_box(&page, 5000, 6000, "Before")).unwrap();
+    let before = texts(&nb, 0);
+    assert!(nb.rotate_page(&page, 1, false));
+    let height = (nb.info().pages[0].paper.width * 100.0).round() as i32;
+    let turned = &texts(&nb, 0)[0].frame;
+    assert_eq!((turned.x, turned.y, turned.angle), (height - 6000, 5000, 9000));
+    // Written upright on the turned page.
+    nb.add_text(text_box(&page, 1000, 2000, "After")).unwrap();
+    assert_eq!(texts(&nb, 0)[1].frame, text_box(&page, 1000, 2000, "").frame);
+    assert!(nb.rotate_page(&page, -1, false));
+    assert_eq!(texts(&nb, 0)[0], before[0]);
+    assert_eq!(texts(&nb, 0)[1].frame.angle, 27000);
+}
+
+#[test]
+fn lasso_takes_text_with_the_ink() {
+    let dir = temp_dir("text-lasso");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    draw(&mut nb, &page, 100.0);
+    let id = nb.add_text(text_box(&page, 6000, 12000, "Label")).unwrap();
+    nb.add_text(text_box(&page, 6000, 60000, "Far")).unwrap();
+    let around = [(20.0, 80.0), (260.0, 80.0), (260.0, 160.0), (20.0, 160.0)];
+    assert_eq!(nb.select_lasso(&page, &around, false), 2);
+    assert_eq!(nb.selection_text_ids(), [id.clone()]);
+    let b = nb.selection_bounds().unwrap();
+    assert!((b.max_y - 140.0).abs() < 0.01);
+
+    // Twice as large around the origin: one step, same text box.
+    nb.set_selection_transform(geometry::Affine { a: 2.0, b: 0.0, c: 0.0, d: 2.0, tx: 0.0, ty: 0.0 });
+    assert!(nb.commit_selection_transform());
+    let t = texts(&nb, 0)[0].clone();
+    assert_eq!((t.frame.x, t.frame.width, t.content.size), (12000, 20000, 3200));
+    assert_eq!(nb.selection_count(), 2);
+    assert!(nb.recolor_selection(Color(0xd2281eff)));
+    assert_eq!(texts(&nb, 0)[0].content.color, Color(0xd2281eff));
+
+    let copied = nb.selection_json().unwrap();
+    assert_eq!(nb.paste_json(&page, &copied, (300.0, 400.0)), 2);
+    assert_eq!(texts(&nb, 0).len(), 3);
+    let p = nb.selection_bounds().unwrap();
+    assert!(((p.min_x + p.max_x) / 2.0 - 300.0).abs() < 0.1 && ((p.min_y + p.max_y) / 2.0 - 400.0).abs() < 0.1);
+    assert!(nb.delete_selection());
+    assert_eq!(texts(&nb, 0).len(), 2);
+    for _ in 0..4 {
+        assert!(nb.undo());
+    }
+    assert_eq!(texts(&nb, 0)[0].frame, text_box(&page, 6000, 12000, "").frame);
+    assert_eq!(texts(&nb, 0)[0].content.size, 1600);
+
+    // Copies made before there was text are lists of strokes.
+    let only_ink = "[{\"id\":\"\",\"page\":\"\",\"tool\":\"pen\",\"color\":\"#1c1c1eff\",\"width\":2.0,\"points\":[0,0,100,1200,0,0,1000,0,100,1200,0,4]}]";
+    assert_eq!(nb.paste_json(&page, only_ink, (100.0, 100.0)), 1);
+}
+
+#[test]
+fn clicks_select_what_is_on_top() {
+    let dir = temp_dir("select-at");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb", "T", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    draw(&mut nb, &page, 100.0);
+    draw(&mut nb, &page, 200.0);
+    // Turned by 90 degrees: it covers x from 80 to 100 and y from 90 to 190.
+    let mut t = text_box(&page, 10000, 9000, "Label");
+    t.frame.angle = 9000;
+    let text = nb.add_text(t).unwrap();
+
+    assert!(!nb.select_at(&page, (300.0, 400.0), 4.0, false));
+    assert!(nb.select_at(&page, (90.0, 101.0), 4.0, false));
+    assert_eq!((nb.selection_count(), nb.selection_text_ids().len()), (1, 0));
+    assert!(nb.select_at(&page, (90.0, 150.0), 4.0, false));
+    assert_eq!(nb.selection_text_ids(), [text.clone()]);
+    assert_eq!(nb.selection_count(), 1);
+    // More, one at a time; again, and it leaves.
+    assert!(nb.select_at(&page, (150.0, 100.0), 4.0, true));
+    assert!(nb.select_at(&page, (150.0, 200.0), 4.0, true));
+    assert_eq!(nb.selection_count(), 3);
+    assert!(nb.select_at(&page, (85.0, 150.0), 4.0, true));
+    assert_eq!((nb.selection_count(), nb.selection_text_ids().len()), (2, 0));
+    assert!(!nb.select_at(&page, (300.0, 400.0), 4.0, true));
+    assert_eq!(nb.selection_count(), 2);
+
+    // An area adds to it, without taking anything twice.
+    let around = [(20.0, 80.0), (260.0, 80.0), (260.0, 195.0), (20.0, 195.0)];
+    assert_eq!(nb.select_lasso(&page, &around, true), 3);
+    assert_eq!(nb.select_lasso(&page, &around, false), 2);
+    assert!(nb.select_at(&page, (150.0, 100.0), 4.0, true));
+    assert!(nb.select_at(&page, (90.0, 150.0), 4.0, true));
+    assert_eq!((nb.selection_count(), nb.selection_page()), (0, None));
 }

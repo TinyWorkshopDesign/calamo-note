@@ -83,7 +83,7 @@ operation that set it, so concurrent edits resolve the same way everywhere.
 
 ### Entity ids
 
-Pages and strokes are named after the operation that created them:
+Pages, strokes and text boxes are named after the operation that created them:
 `<device>-<lamport>-<n>`, where `n` counts entities created by that operation
 (0, 1, 2…). They are unique without coordination.
 
@@ -106,6 +106,10 @@ Pages and strokes are named after the operation that created them:
 | `setPageVisible` | `page`, `visible` | hides (deletes) or restores a page (register) |
 | `addStroke` | `stroke` | creates a stroke, visible |
 | `setStrokeVisible` | `stroke`, `visible` | hides (erases) or restores a stroke (register) |
+| `addText` | `text` | creates a text box, visible |
+| `setTextFrame` | `text` (its id), `frame` | moves, turns or resizes a text box (register) |
+| `setTextContent` | `text` (its id), `content` | sets what is written in it and how it looks (register) |
+| `setTextVisible` | `text`, `visible` | hides (deletes) or restores a text box (register) |
 
 Folders are names, not directories: packages never move on disk, so filing a
 notebook on one device can not clash with writing in it on another. A folder
@@ -215,6 +219,52 @@ point comes from the tool, `width`, `pressure` and `altitude` (and, for
 `fountain`, the stroke direction; for `brush`, the distance from the ends;
 `pencil` opacity also follows pressure and tilt), and partial
 erasing never changes the shape of what remains.
+
+### Text box
+
+```json
+{
+  "id": "3f9c1a2b7d4e8f01-14-0",
+  "page": "3f9c1a2b7d4e8f01-1-0",
+  "x": 6000, "y": 12000, "width": 23000, "height": 8400,
+  "text": "Lens equation", "font": "serif", "size": 1400, "color": "#1c1c1eff"
+}
+```
+
+Typed text. Text boxes are drawn over the paper and the
+imported document, under all ink, in the order they were created.
+
+| Field | Meaning |
+| --- | --- |
+| `x`, `y` | where the text starts: the top-left corner of the box when `angle` is 0 |
+| `width` | the text wraps at this width; the box is as high as the text needs |
+| `height` | as laid out by the app that wrote it, for programs that do not lay it out |
+| `angle` | optional: clockwise around `(x, y)`, in 1/100 degree, from 0 to 35999 |
+| `text` | plain text, lines separated by `\n` |
+| `font` | optional: `serif`, `rounded`, `monospaced` or the name of a font family; the system's interface font if absent or not installed |
+| `size` | font size |
+| `color` | `#rrggbbaa` |
+| `align` | optional: `center` or `right`; by default the side where writing starts |
+| `bold`, `italic`, `underline`, `strike` | optional: `true` |
+| `spacing` | optional: height of the lines in percent of the font's own, by default 100 |
+| `runs` | optional: parts of the text that look different (below) |
+| `lists` | optional: for each line of `text`, in order, `bullet`, `number` or `""`; lines without one are not in a list |
+
+A run is `{"length": 4, "bold": true}`: how many Unicode code points it covers,
+and any of `font`, `size`, `color`, `bold`, `italic`, `underline` and `strike`
+where they differ from those of the box (also `false`). Runs follow each other
+from the start of the text, and what comes after the last one is as in the box.
+
+The bullets and numbers of a list are not in the text: the app draws them, and
+counts from 1 again after a line that is not numbered.
+
+Lengths are in 1/100 point, coordinates in the page before turning it, like
+those of strokes: a text box turns with its page, and one written upright on a
+turned page has the opposite `angle`. `frame` of `setTextFrame` is made of `x`,
+`y`, `width`, `height` and `angle`; `content` of `setTextContent` of the others.
+So a text moved on one device and edited on another keeps both changes.
+
+Text being typed is saved now and then, each time as a whole.
 
 ## Writing
 

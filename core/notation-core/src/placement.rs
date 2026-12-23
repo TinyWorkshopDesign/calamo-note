@@ -7,6 +7,7 @@
 
 use crate::model::{InkPoint, Paper, Stroke, Tool};
 use crate::ops::{decode_point, encode_point};
+use crate::text::{TextFrame, FULL_TURN};
 
 /// Azimuth of a quarter turn, two and three, in milliradians.
 const TURN_AZIMUTH: [i32; 4] = [0, 1571, 3142, 4712];
@@ -31,22 +32,46 @@ impl Placement {
 
     /// A stored stroke as shown.
     pub fn show(&self, s: Stroke) -> Stroke {
-        let (w, h) = (self.width, self.height);
-        self.convert(s, 1, |x, y| match self.turns {
-            1 => (h - y, x),
-            2 => (w - x, h - y),
-            _ => (y, w - x),
-        })
+        self.convert(s, 1, |x, y| self.show_point(x, y))
     }
 
     /// A shown stroke as stored: the inverse of `show`.
     pub fn store(&self, s: Stroke) -> Stroke {
+        self.convert(s, -1, |x, y| self.store_point(x, y))
+    }
+
+    /// A stored text box as shown.
+    pub fn show_text(&self, f: TextFrame) -> TextFrame {
+        self.convert_text(f, 1, self.show_point(f.x, f.y))
+    }
+
+    /// A shown text box as stored: the inverse of `show_text`.
+    pub fn store_text(&self, f: TextFrame) -> TextFrame {
+        self.convert_text(f, -1, self.store_point(f.x, f.y))
+    }
+
+    fn convert_text(&self, f: TextFrame, sign: i32, (x, y): (i32, i32)) -> TextFrame {
+        TextFrame { x, y, angle: (f.angle + sign * self.turns as i32 * FULL_TURN / 4).rem_euclid(FULL_TURN), ..f }
+    }
+
+    fn show_point(&self, x: i32, y: i32) -> (i32, i32) {
         let (w, h) = (self.width, self.height);
-        self.convert(s, -1, |x, y| match self.turns {
+        match self.turns {
+            0 => (x, y),
+            1 => (h - y, x),
+            2 => (w - x, h - y),
+            _ => (y, w - x),
+        }
+    }
+
+    fn store_point(&self, x: i32, y: i32) -> (i32, i32) {
+        let (w, h) = (self.width, self.height);
+        match self.turns {
+            0 => (x, y),
             1 => (y, h - x),
             2 => (w - x, h - y),
             _ => (w - y, x),
-        })
+        }
     }
 
     fn convert(&self, mut s: Stroke, sign: i32, position: impl Fn(i32, i32) -> (i32, i32)) -> Stroke {
@@ -97,6 +122,21 @@ mod tests {
             assert_eq!(p.store(shown.clone()), stroke, "{turns} turns");
             assert_eq!(shown.style.nib_turned, turns % 2 == 1);
         }
+    }
+
+    #[test]
+    fn text_turns_with_the_page() {
+        let paper = Paper { width: 200.0, height: 300.0, ..Paper::default() };
+        let frame = TextFrame { x: 1000, y: 2000, width: 5000, height: 1500, angle: 500 };
+        for turns in 0..4 {
+            let p = Placement::new(turns, &paper);
+            let shown = p.show_text(frame);
+            assert_eq!(shown.angle, 500 + turns as i32 * 9000);
+            assert_eq!(p.store_text(shown), frame);
+            // Written upright on a turned page: it is not in the file.
+            assert_eq!(p.store_text(TextFrame { angle: 0, ..frame }).angle, (4 - turns as i32) % 4 * 9000);
+        }
+        assert_eq!((Placement::new(1, &paper).show_text(frame).x, Placement::new(1, &paper).show_text(frame).y), (28000, 1000));
     }
 
     #[test]

@@ -10,10 +10,11 @@ use crate::model::{Background, InkPoint, PageTemplate, Paper, Stroke, StrokeStyl
 use crate::geometry::{point_in_polygon, Affine, Rect, V2};
 use crate::model::Color;
 use crate::shapes;
-use crate::ops::{Change, Op, OpId, StrokeRecord};
+use crate::ops::{merged, Change, Op, OpId, StrokeRecord};
 use crate::placement::{turned_paper, Placement};
 use crate::store::{self, Manifest};
-use serde::Serialize;
+use crate::text::TextBox;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,12 +25,21 @@ struct UndoEntry {
     redo: Vec<Change>,
 }
 
-/// Strokes picked with the lasso, with a pending transform shown live while
+/// Strokes and text boxes picked with the lasso, with a pending transform shown live while
 /// the user drags; committed as one undoable operation.
 struct Selection {
     page: String,
     ids: Vec<String>,
+    texts: Vec<String>,
     transform: Affine,
+}
+
+/// What is copied from a selection, in one list.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Copied {
+    Stroke(StrokeRecord),
+    Text(TextBox),
 }
 
 struct ActiveStroke {
@@ -54,6 +64,9 @@ pub struct PageInfo {
     pub rotation: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
+    /// As shown, in drawing order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<TextBox>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -112,6 +125,11 @@ pub(crate) fn now_ms() -> u64 {
 /// The change adding a stroke given as shown on its page.
 fn add_stroke(placement: Placement, s: Stroke) -> Change {
     Change::AddStroke { stroke: StrokeRecord::from(&placement.store(s)) }
+}
+
+/// The change adding a text box given as shown on its page.
+fn add_text(placement: Placement, t: TextBox) -> Change {
+    Change::AddText { text: TextBox { frame: placement.store_text(t.frame), ..t } }
 }
 
 /// Mesh of a stroke, made again if its page was turned since.
@@ -293,7 +311,7 @@ impl Notebook {
         self.end_group();
         self.selection = None;
         let Some(e) = self.undo.pop() else { return false };
-        self.commit(e.undo.clone());
+        self.commit(merged(&e.undo));
         self.redo.push(e);
         true
     }
@@ -302,7 +320,7 @@ impl Notebook {
         self.end_group();
         self.selection = None;
         let Some(e) = self.redo.pop() else { return false };
-        self.commit(e.redo.clone());
+        self.commit(merged(&e.redo));
         self.undo.push(e);
         true
     }
@@ -399,6 +417,7 @@ impl Notebook {
         let (template, paper, background) = (p.template.value, p.paper.value, p.background.clone());
         let (rotation, placement) = (p.turns.value as u32 * 90, p.placement());
         let strokes: Vec<Stroke> = self.doc.page_strokes(p).cloned().collect();
+        let texts: Vec<TextBox> = self.doc.page_texts(p).collect();
         let list = self.ordered_visible();
         let index = list.iter().position(|q| q.0 == page)? + 1;
         let position = Self::position_at(&list, index);
@@ -406,9 +425,13 @@ impl Notebook {
         let new_page = next.entity(0);
         let mut changes =
             vec![Change::AddPage { page: new_page.clone(), template, position: Some(position), paper: Some(paper), background, rotation }];
-        for (n, s) in strokes.into_iter().enumerate() {
-            let copy = Stroke { id: next.entity(n + 1), page: new_page.clone(), ..s };
+        for s in strokes {
+            let copy = Stroke { id: next.entity(changes.len()), page: new_page.clone(), ..s };
             changes.push(add_stroke(placement, copy));
+        }
+        for t in texts {
+            let copy = TextBox { id: next.entity(changes.len()), page: new_page.clone(), ..t };
+            changes.push(add_text(placement, copy));
         }
         self.perform(changes);
         Some(new_page)
@@ -641,6 +664,41 @@ impl Notebook {
         true
     }
 
+    // MARK: - Text
+
+    /// Adds a text box, given as shown on its page. Returns its id.
+    pub fn add_text(&mut self, text: TextBox) -> Option<String> {
+        let placement = self.doc.page(&text.page)?.placement();
+        let id = self.next_id().entity(0);
+        self.perform(vec![add_text(placement, TextBox { id: id.clone(), ..text })]);
+        Some(id)
+    }
+
+    /// Sets what is written in a text box, where and how, as shown on its page
+    /// (which stays the same). Returns false if nothing changed.
+    pub fn update_text(&mut self, text: TextBox) -> bool {
+        let Some(now) = self.doc.text(&text.id) else { return false };
+        let mut changes = Vec::new();
+        if now.frame != text.frame {
+            let frame = self.placement(&now.page).store_text(text.frame);
+            changes.push(Change::SetTextFrame { text: text.id.clone(), frame });
+        }
+        if now.content != text.content {
+            changes.push(Change::SetTextContent { text: text.id, content: text.content });
+        }
+        let changed = !changes.is_empty();
+        self.perform(changes);
+        changed
+    }
+
+    pub fn delete_text(&mut self, id: &str) -> bool {
+        if self.doc.text(id).is_none() {
+            return false;
+        }
+        self.perform(vec![Change::SetTextVisible { text: id.into(), visible: false }]);
+        true
+    }
+
     // MARK: - Meshes
 
     /// All visible strokes of a page: highlighters first (under the ink), then
@@ -703,6 +761,7 @@ impl Notebook {
                     background: p.background.clone(),
                     revision: p.revision,
                     stroke_count: self.doc.page_strokes(p).count(),
+                    texts: self.doc.page_texts(p).collect(),
                 })
                 .collect(),
             can_undo: self.can_undo(),
@@ -713,12 +772,13 @@ impl Notebook {
 
     // MARK: - Selection (lasso)
 
-    /// Selects the strokes of a page that lie mostly inside the lasso polygon.
-    /// Returns the number selected (0 clears the selection).
-    pub fn select_lasso(&mut self, page: &str, polygon: &[V2]) -> usize {
-        self.selection = None;
+    /// Selects the strokes and text boxes of a page that lie mostly inside the lasso polygon.
+    /// With `extend` they join what is selected on the same page. Returns the number
+    /// selected (0 clears the selection).
+    pub fn select_lasso(&mut self, page: &str, polygon: &[V2], extend: bool) -> usize {
+        let before = self.selection.take().filter(|s| extend && s.page == page);
         let Some(p) = self.doc.page(page) else { return 0 };
-        let ids: Vec<String> = self
+        let mut ids: Vec<String> = self
             .doc
             .page_strokes(p)
             .filter(|s| {
@@ -727,11 +787,56 @@ impl Notebook {
             })
             .map(|s| s.id.clone())
             .collect();
-        let n = ids.len();
-        if n > 0 {
-            self.selection = Some(Selection { page: page.into(), ids, transform: Affine::IDENTITY });
+        let mut texts: Vec<String> = self
+            .doc
+            .page_texts(p)
+            .filter(|t| t.frame.samples().filter(|&q| point_in_polygon(q, polygon)).count() * 2 >= t.frame.samples().count())
+            .map(|t| t.id)
+            .collect();
+        if let Some(s) = before {
+            ids.extend(s.ids.into_iter().filter(|id| !ids.contains(id)).collect::<Vec<_>>());
+            texts.extend(s.texts.into_iter().filter(|id| !texts.contains(id)).collect::<Vec<_>>());
         }
+        self.select(page, ids, texts)
+    }
+
+    fn select(&mut self, page: &str, ids: Vec<String>, texts: Vec<String>) -> usize {
+        let n = ids.len() + texts.len();
+        self.selection = (n > 0).then(|| Selection { page: page.into(), ids, texts, transform: Affine::IDENTITY });
         n
+    }
+
+    /// Selects the topmost stroke or text box within `radius` of a point. With
+    /// `extend` it joins what is selected on the same page, or leaves it if it was
+    /// selected. False, with the selection as it was, if there is nothing there.
+    pub fn select_at(&mut self, page: &str, at: V2, radius: f32, extend: bool) -> bool {
+        let Some(p) = self.doc.page(page) else { return false };
+        let point = Eraser { a: at, b: at, radius };
+        let strokes: Vec<&Stroke> = self.doc.page_strokes(p).collect();
+        // As they are drawn: pens over highlighters, over text.
+        let stroke = [false, true]
+            .into_iter()
+            .flat_map(|hl| strokes.iter().rev().filter(move |s| s.style.tool.is_highlighter() == hl))
+            .find(|s| erase::hits(s, &point))
+            .map(|s| s.id.clone());
+        let text = match stroke {
+            Some(_) => None,
+            None => self.doc.page_texts(p).filter(|t| t.frame.contains(at, radius)).last().map(|t| t.id),
+        };
+        if stroke.is_none() && text.is_none() {
+            return false;
+        }
+        let before = self.selection.take().filter(|s| extend && s.page == page);
+        let (mut ids, mut texts) = before.map(|s| (s.ids, s.texts)).unwrap_or_default();
+        for (list, id) in [(&mut ids, stroke), (&mut texts, text)] {
+            let Some(id) = id else { continue };
+            match list.iter().position(|i| *i == id) {
+                Some(i) => drop(list.remove(i)),
+                None => list.push(id),
+            }
+        }
+        self.select(page, ids, texts);
+        true
     }
 
     pub fn clear_selection(&mut self) {
@@ -743,7 +848,7 @@ impl Notebook {
     }
 
     pub fn selection_count(&self) -> usize {
-        self.selection.as_ref().map(|s| s.ids.len()).unwrap_or(0)
+        self.selection.as_ref().map(|s| s.ids.len() + s.texts.len()).unwrap_or(0)
     }
 
     /// Live transform applied to the selection until committed.
@@ -758,13 +863,28 @@ impl Notebook {
         sel.ids.iter().filter_map(|id| self.doc.strokes.get(id)).map(|e| &e.stroke).collect()
     }
 
-    /// Bounds of the selected strokes before the live transform.
+    /// Ids of the selected text boxes. The app draws them above the page with the
+    /// live transform, as `selection_mesh` does with the strokes.
+    pub fn selection_text_ids(&self) -> &[String] {
+        self.selection.as_ref().map(|s| s.texts.as_slice()).unwrap_or(&[])
+    }
+
+    fn selected_texts(&self) -> Vec<TextBox> {
+        self.selection_text_ids().iter().filter_map(|id| self.doc.text(id)).collect()
+    }
+
+    /// Bounds of what is selected before the live transform.
     pub fn selection_bounds(&self) -> Option<Rect> {
         let mut r = Rect::empty();
         for s in self.selected_strokes() {
             let b = s.bounds();
             r.include(b.min_x, b.min_y);
             r.include(b.max_x, b.max_y);
+        }
+        for t in self.selected_texts() {
+            for (x, y) in t.frame.corners() {
+                r.include(x, y);
+            }
         }
         (!r.is_empty()).then_some(r)
     }
@@ -823,16 +943,16 @@ impl Notebook {
     }
 
     /// Applies the live transform for real (new strokes replace the selected
-    /// ones; one undo step). The selection follows the new strokes.
+    /// ones, text boxes change; one undo step). The selection follows.
     pub fn commit_selection_transform(&mut self) -> bool {
         let Some(sel) = &self.selection else { return false };
         if sel.transform.is_identity() {
             return false;
         }
-        let t = sel.transform;
+        let live = sel.transform;
         let page = sel.page.clone();
         let placement = self.placement(&page);
-        let scale = t.scale();
+        let scale = live.scale();
         let next = self.next_id();
         let mut changes = Vec::new();
         let mut new_ids = Vec::new();
@@ -842,8 +962,8 @@ impl Notebook {
                 .points
                 .iter()
                 .map(|p| {
-                    let (x, y) = t.apply((p.x, p.y));
-                    InkPoint { x, y, azimuth: p.azimuth + t.rotation(), ..*p }.quantized()
+                    let (x, y) = live.apply((p.x, p.y));
+                    InkPoint { x, y, azimuth: p.azimuth + live.rotation(), ..*p }.quantized()
                 })
                 .collect();
             let mut style = s.style;
@@ -852,19 +972,30 @@ impl Notebook {
             new_ids.push(id.clone());
             changes.push(add_stroke(placement, Stroke { id, page: page.clone(), style, points }));
         }
+        let texts = sel.texts.clone();
+        for t in self.selected_texts() {
+            let frame = placement.store_text(t.frame.transformed(live));
+            changes.push(Change::SetTextFrame { text: t.id.clone(), frame });
+            let content = t.content.scaled(scale);
+            if content != t.content {
+                changes.push(Change::SetTextContent { text: t.id, content });
+            }
+        }
         self.perform(changes);
-        self.selection = Some(Selection { page, ids: new_ids, transform: Affine::IDENTITY });
+        self.selection = Some(Selection { page, ids: new_ids, texts, transform: Affine::IDENTITY });
         true
     }
 
     pub fn delete_selection(&mut self) -> bool {
         let Some(sel) = self.selection.take() else { return false };
-        let changes: Vec<Change> = sel.ids.into_iter().map(|id| Change::SetStrokeVisible { stroke: id, visible: false }).collect();
+        let strokes = sel.ids.into_iter().map(|stroke| Change::SetStrokeVisible { stroke, visible: false });
+        let texts = sel.texts.into_iter().map(|text| Change::SetTextVisible { text, visible: false });
+        let changes = strokes.chain(texts).collect();
         self.perform(changes);
         true
     }
 
-    /// Gives the selected strokes a new color (highlighters keep their alpha).
+    /// Gives the selected strokes and text a new color (highlighters keep their alpha).
     pub fn recolor_selection(&mut self, color: Color) -> bool {
         self.commit_selection_transform();
         let Some(sel) = &self.selection else { return false };
@@ -885,6 +1016,13 @@ impl Notebook {
             new_ids.push(id.clone());
             changes.push(add_stroke(placement, Stroke { id, page: page.clone(), style, points: s.points.clone() }));
         }
+        let texts = sel.texts.clone();
+        for t in self.selected_texts() {
+            let content = t.content.recolored(color);
+            if content != t.content {
+                changes.push(Change::SetTextContent { text: t.id, content });
+            }
+        }
         if changes.is_empty() {
             return false;
         }
@@ -896,17 +1034,17 @@ impl Notebook {
             .map(|s| s.id.clone())
             .collect();
         self.perform(changes);
-        self.selection = Some(Selection { page, ids: kept.into_iter().chain(new_ids).collect(), transform: Affine::IDENTITY });
+        self.selection = Some(Selection { page, ids: kept.into_iter().chain(new_ids).collect(), texts, transform: Affine::IDENTITY });
         true
     }
 
-    /// The selected strokes as JSON, positioned relative to their centre
+    /// The selected strokes and text boxes as JSON, positioned relative to their centre
     /// (for copy and paste, also between notebooks).
     pub fn selection_json(&mut self) -> Option<String> {
         self.commit_selection_transform();
         let b = self.selection_bounds()?;
         let (cx, cy) = ((b.min_x + b.max_x) * 0.5, (b.min_y + b.max_y) * 0.5);
-        let records: Vec<StrokeRecord> = self
+        let mut records: Vec<Copied> = self
             .selected_strokes()
             .iter()
             .map(|s| {
@@ -916,35 +1054,47 @@ impl Notebook {
                     style: s.style,
                     points: s.points.iter().map(|p| InkPoint { x: p.x - cx, y: p.y - cy, ..*p }).collect(),
                 };
-                StrokeRecord::from(&moved)
+                Copied::Stroke(StrokeRecord::from(&moved))
             })
             .collect();
+        records.extend(self.selected_texts().into_iter().map(|t| {
+            Copied::Text(TextBox { id: String::new(), page: String::new(), frame: t.frame.transformed(Affine::translation(-cx, -cy)), ..t })
+        }));
         serde_json::to_string(&records).ok()
     }
 
-    /// Pastes strokes from `selection_json` centred at `at`; selects them.
+    /// Pastes what comes from `selection_json`, centred at `at`; selects them.
     pub fn paste_json(&mut self, page: &str, json: &str, at: V2) -> usize {
-        let Ok(records) = serde_json::from_str::<Vec<StrokeRecord>>(json) else { return 0 };
+        let Ok(records) = serde_json::from_str::<Vec<Copied>>(json) else { return 0 };
         if self.doc.page(page).is_none() || records.is_empty() {
             return 0;
         }
         let placement = self.placement(page);
         let next = self.next_id();
-        let mut ids = Vec::new();
+        let (mut ids, mut texts) = (Vec::new(), Vec::new());
         let changes: Vec<Change> = records
-            .iter()
+            .into_iter()
             .enumerate()
             .map(|(n, r)| {
-                let s = r.to_stroke();
                 let id = next.entity(n);
-                ids.push(id.clone());
-                let points = s.points.iter().map(|p| InkPoint { x: p.x + at.0, y: p.y + at.1, ..*p }.quantized()).collect();
-                add_stroke(placement, Stroke { id, page: page.into(), style: s.style, points })
+                match r {
+                    Copied::Stroke(r) => {
+                        let s = r.to_stroke();
+                        ids.push(id.clone());
+                        let points = s.points.iter().map(|p| InkPoint { x: p.x + at.0, y: p.y + at.1, ..*p }.quantized()).collect();
+                        add_stroke(placement, Stroke { id, page: page.into(), style: s.style, points })
+                    }
+                    Copied::Text(t) => {
+                        texts.push(id.clone());
+                        let frame = t.frame.transformed(Affine::translation(at.0, at.1));
+                        add_text(placement, TextBox { id, page: page.into(), frame, ..t })
+                    }
+                }
             })
             .collect();
         self.perform(changes);
-        let n = ids.len();
-        self.selection = Some(Selection { page: page.into(), ids, transform: Affine::IDENTITY });
+        let n = ids.len() + texts.len();
+        self.selection = Some(Selection { page: page.into(), ids, texts, transform: Affine::IDENTITY });
         n
     }
 }

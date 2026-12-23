@@ -208,7 +208,8 @@ NtMesh *nt_ring_mesh(float cx, float cy, float radius, float width, uint32_t col
 #define NT_SELECTION_PADDING 8.0f
 #define NT_HANDLE_RADIUS 7.0f
 #define NT_ROTATE_HANDLE_OFFSET 28.0f
-size_t nt_select_lasso(NtNotebook *nb, const char *page, const float *xy, size_t count);
+size_t nt_select_lasso(NtNotebook *nb, const char *page, const float *xy, size_t count, bool extend);
+bool nt_select_at(NtNotebook *nb, const char *page, float x, float y, float radius, bool extend);
 void nt_selection_clear(NtNotebook *nb);
 size_t nt_selection_count(const NtNotebook *nb);
 char *nt_selection_page(const NtNotebook *nb);
@@ -222,6 +223,18 @@ bool nt_selection_delete(NtNotebook *nb);
 bool nt_selection_recolor(NtNotebook *nb, uint32_t color);
 char *nt_selection_copy(NtNotebook *nb);
 size_t nt_selection_paste(NtNotebook *nb, const char *page, const char *json, float x, float y);
+
+// Text boxes. JSON as in the notebook's pages (docs/file-format.md):
+// {"id":…,"page":…,"x":5012,"y":10233,"width":20000,"height":1910,"angle":0,
+// "text":"…","font":"serif","size":1600,"color":"#1c1c1eff","align":"center",
+// "bold":true,…}, as shown on the page; laid out and drawn by the app.
+// Adding returns the new id (NULL: failed), updating false if nothing changed.
+char *nt_text_add(NtNotebook *nb, const char *text);
+bool nt_text_update(NtNotebook *nb, const char *text);
+bool nt_text_delete(NtNotebook *nb, const char *id);
+// JSON list of the ids of the selected ones: draw them with the live transform.
+char *nt_selection_texts(const NtNotebook *nb);
+
 NtMesh *nt_polyline_mesh(const float *xy, size_t count, float width, float dash, float gap, uint32_t color);
 
 #ifdef __cplusplus
