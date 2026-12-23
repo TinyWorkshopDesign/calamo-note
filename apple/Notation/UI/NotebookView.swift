@@ -21,6 +21,7 @@ struct NotebookView: View {
     @State private var showingPages = false
     @State private var importingPDF = false
     @State private var insertingPDF = false
+    @State private var scanning = false
     @State private var showingPaper = false
     @State private var exporting = false
     @State private var shareItem: ShareItem?
@@ -32,7 +33,7 @@ struct NotebookView: View {
     }
 
     private func beginSearch() {
-        search.startPage = shownPage
+        search.open(at: shownPage)
         searching = true
     }
 
@@ -57,10 +58,11 @@ struct NotebookView: View {
         }
         // Cleared: the next search starts from the page now in view.
         .onChange(of: search.query) { if search.query.isEmpty { search.startPage = shownPage } }
+        .onChange(of: pages.map(\.background)) { search.pagesChanged() }
         .onChange(of: search.hits) { canvas.canvas?.showSearch(search.hits, current: search.current) }
         .onChange(of: search.current) {
             canvas.canvas?.showSearch(search.hits, current: search.current)
-            if let i = search.current, search.hits.indices.contains(i) { canvas.canvas?.reveal(search.hits[i]) }
+            if let i = search.currentIndex { canvas.canvas?.reveal(search.hits[i]) }
         }
         // Size preview next to the slider, on the side the writing hand leaves free.
         .overlayPreferenceValue(SizeSliderAnchor.self) { anchor in
@@ -128,6 +130,18 @@ struct NotebookView: View {
                     try? await Task.sleep(for: .seconds(1))
                     canvas.canvas?.setZoom(relative: d.double(forKey: "testZoom"))
                 }
+                // `-testTurn <n>` turns the page in view by n quarter turns.
+                if d.integer(forKey: "testTurn") != 0 {
+                    try? await Task.sleep(for: .seconds(1))
+                    if let page = currentPage { session.rotatePage(page.id, by: d.integer(forKey: "testTurn")) }
+                }
+                // `-testTwist <degrees>` turns it as two fingers would, held for `-testHold <s>`;
+                // `-testClick YES` opens the right click menu.
+                if d.double(forKey: "testTwist") != 0 {
+                    try? await Task.sleep(for: .seconds(1))
+                    await canvas.canvas?.simulateTurn(degrees: d.double(forKey: "testTwist"), hold: d.double(forKey: "testHold"))
+                }
+                if d.bool(forKey: "testClick") { canvas.canvas?.simulateSecondaryClick() }
                 // `-testSearch <text>` searches the imported documents.
                 if let q = d.string(forKey: "testSearch") {
                     try? await Task.sleep(for: .seconds(1))
@@ -158,6 +172,9 @@ struct NotebookView: View {
             case .failure(let error):
                 session.lastError = error.localizedDescription
             }
+        }
+        .documentCamera(isPresented: $scanning, busy: $insertingPDF, onError: { session.lastError = $0 }) { pdf in
+            if let i = await session.insertPDF(from: pdf, after: currentPage?.id) { scrollRequest = ScrollRequest(page: i) }
         }
         .sheet(isPresented: $showingPages) {
             PageManagerView(session: session, current: shownPage) { index in
@@ -388,6 +405,20 @@ struct NotebookView: View {
                     importingPDF = true
                 } label: {
                     Label("Insert PDF…", systemImage: "doc.richtext")
+                }
+                if DocumentCamera.isSupported {
+                    Button {
+                        scanning = true
+                    } label: {
+                        Label("Scan Pages…", systemImage: "doc.viewfinder")
+                    }
+                }
+                if let page = currentPage, page.background != nil {
+                    Menu {
+                        RotateMenuItems(session: session, page: page)
+                    } label: {
+                        Label("Rotate", systemImage: "rotate.right")
+                    }
                 }
                 if let page = currentPage {
                     Button {

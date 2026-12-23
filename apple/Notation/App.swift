@@ -18,7 +18,8 @@ extension NotebookSession: Identifiable {}
 /// Launch arguments (also settable in the Xcode scheme):
 ///   -openFirst YES    open the most recent notebook (creates one if there is none)
 ///   -importNotebook <path>  make a notebook from that PDF and open it
-///   -fileFirst <name>   move the most recent notebook outside folders into that folder
+///   -importPhoto <path>  the same from a photo, as if scanned with the camera
+///   -fileFirst <name>  move the most recent notebook outside folders into that folder
 ///   -showFolder <name>  open that folder in the list
 ///   -selftest YES     draw synthetic strokes into the opened notebook
 ///   -fingerDraws YES  fingers draw too (simulator has no Pencil); scrolling then needs two fingers
@@ -73,6 +74,19 @@ struct RootView: View {
             if let path = UserDefaults.standard.string(forKey: "importNotebook") {
                 autoOpened = true
                 Task { if let url = await store.importPDF(URL(fileURLWithPath: path)) { open(url) } }
+                return
+            }
+            if let path = UserDefaults.standard.string(forKey: "importPhoto") {
+                autoOpened = true
+                Task {
+                    do {
+                        let pdf = try await Task.detached { try ScanDocument.makePDF(pages: 1) { _ in UIImage(contentsOfFile: path) } }.value
+                        if let url = await store.importPDF(pdf) { open(url) }
+                        try? FileManager.default.removeItem(at: pdf.deletingLastPathComponent())
+                    } catch {
+                        store.lastError = error.localizedDescription
+                    }
+                }
                 return
             }
             guard UserDefaults.standard.bool(forKey: "openFirst") else { return }

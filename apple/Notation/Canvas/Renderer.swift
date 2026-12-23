@@ -19,10 +19,15 @@ struct VertexIn {
 };
 
 struct Uniforms {
-    float4 transform;   // pixel = position * transform.xy + transform.zw
+    float4 transform;   // see to_pixels
     float2 viewport;    // drawable size in pixels
     float2 unused;
 };
+
+// xy: scale and rotation (scale * cos, scale * sin), zw: offset.
+static float2 to_pixels(float2 p, float4 t) {
+    return float2(p.x * t.x - p.y * t.y, p.x * t.y + p.y * t.x) + t.zw;
+}
 
 struct VertexOut {
     float4 position [[position]];
@@ -34,7 +39,7 @@ struct VertexOut {
 };
 
 vertex VertexOut mesh_vertex(VertexIn in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
-    float2 px = in.position * u.transform.xy + u.transform.zw;
+    float2 px = to_pixels(in.position, u.transform);
     VertexOut o;
     o.position = float4(px.x / u.viewport.x * 2.0 - 1.0, 1.0 - px.y / u.viewport.y * 2.0, in.depth, 1.0);
     o.color = in.color;
@@ -53,7 +58,7 @@ struct QuadOut {
 
 vertex QuadOut quad_vertex(uint vid [[vertex_id]], constant float4 &rect [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
     float2 uv = float2(float(vid & 1), float(vid >> 1));
-    float2 px = (rect.xy + uv * rect.zw) * u.transform.xy + u.transform.zw;
+    float2 px = to_pixels(rect.xy + uv * rect.zw, u.transform);
     QuadOut o;
     o.position = float4(px.x / u.viewport.x * 2.0 - 1.0, 1.0 - px.y / u.viewport.y * 2.0, 0.9999, 1.0);
     o.uv = uv;
@@ -98,6 +103,33 @@ struct Uniforms {
     var transform: SIMD4<Float>
     var viewport: SIMD2<Float>
     var unused: SIMD2<Float> = .zero
+}
+
+/// Maps page points to pixels: scaled, turned (clockwise), then moved.
+struct PagePlacement {
+    /// (scale · cos, scale · sin)
+    var turn: SIMD2<Float>
+    var offset: SIMD2<Float>
+
+    init(scale: Float, offset: SIMD2<Float>) {
+        turn = SIMD2(scale, 0)
+        self.offset = offset
+    }
+
+    func pixel(_ p: SIMD2<Float>) -> SIMD2<Float> {
+        SIMD2(p.x * turn.x - p.y * turn.y, p.x * turn.y + p.y * turn.x) + offset
+    }
+
+    /// The same place for content that is itself turned by `angle` and scaled:
+    /// its point `from` lands on the point `to` of the page.
+    func turned(by angle: CGFloat, scale: CGFloat = 1, from: CGPoint, to: CGPoint) -> PagePlacement {
+        let c = Float(cos(angle) * scale), s = Float(sin(angle) * scale)
+        var out = self
+        out.turn = SIMD2(turn.x * c - turn.y * s, turn.y * c + turn.x * s)
+        out.offset = .zero
+        out.offset = pixel(SIMD2(Float(to.x), Float(to.y))) - out.pixel(SIMD2(Float(from.x), Float(from.y)))
+        return out
+    }
 }
 
 /// A mesh uploaded to the GPU.
@@ -306,11 +338,15 @@ final class Renderer {
             encoder.setScissorRect(MTLScissorRect(x: 0, y: 0, width: Int(viewport.x), height: Int(viewport.y)))
         }
 
-        /// Draws a mesh; `scale` and `offset` map mesh coordinates to pixels.
         func draw(_ mesh: GPUMesh, scale: Float, offset: SIMD2<Float>, ink: Bool) {
+            draw(mesh, at: PagePlacement(scale: scale, offset: offset), ink: ink)
+        }
+
+        /// Draws a mesh given in page points.
+        func draw(_ mesh: GPUMesh, at place: PagePlacement, ink: Bool) {
             encoder.setRenderPipelineState(ink ? renderer.inkPipeline : renderer.flatPipeline)
             encoder.setDepthStencilState(ink ? renderer.depthLess : renderer.noDepth)
-            var u = Uniforms(transform: SIMD4(scale, scale, offset.x, offset.y), viewport: viewport)
+            var u = Uniforms(transform: SIMD4(lowHalf: place.turn, highHalf: place.offset), viewport: viewport)
             encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
             encoder.setFragmentTexture(renderer.paper, index: 0)
@@ -318,11 +354,11 @@ final class Renderer {
         }
 
         /// Draws a texture over `rect` (page points).
-        func drawTexture(_ texture: MTLTexture, rect: CGRect, scale: Float, offset: SIMD2<Float>) {
+        func drawTexture(_ texture: MTLTexture, rect: CGRect, at place: PagePlacement) {
             encoder.setRenderPipelineState(renderer.quadPipeline)
             encoder.setDepthStencilState(renderer.noDepth)
             var r = SIMD4<Float>(Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height))
-            var u = Uniforms(transform: SIMD4(scale, scale, offset.x, offset.y), viewport: viewport)
+            var u = Uniforms(transform: SIMD4(lowHalf: place.turn, highHalf: place.offset), viewport: viewport)
             encoder.setVertexBytes(&r, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
             encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
             encoder.setFragmentTexture(texture, index: 0)

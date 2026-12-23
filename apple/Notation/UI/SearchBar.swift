@@ -39,11 +39,15 @@ struct SearchBar: View {
             .padding(.vertical, 7)
             .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
 
-            Text(status)
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
+            VStack(alignment: .trailing, spacing: 1) {
+                if !status.isEmpty { Text(status).font(.subheadline.monospacedDigit()) }
+                if let p = search.scanning {
+                    Text("Reading scans \(p.done + 1)/\(p.total)").font(.caption.monospacedDigit())
+                }
+            }
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
 
             Group {
                 Button { search.previous() } label: { Image(systemName: "chevron.up") }
@@ -68,11 +72,11 @@ struct SearchBar: View {
 
     private var status: String {
         if search.hits.isEmpty {
-            if search.hasNoText { return "No text (scanned pages?)" }
+            if search.hasNoText { return "No text in the PDF" }
             return search.isSearching || search.query.isEmpty ? "" : "Not found"
         }
         let count = search.hits.count >= PageSearch.limit ? "\(PageSearch.limit)+" : "\(search.hits.count)"
-        return search.current.map { "\($0 + 1) of \(count)" } ?? count
+        return search.currentIndex.map { "\($0 + 1) of \(count)" } ?? count
     }
 
     private var list: some View {

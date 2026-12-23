@@ -2,6 +2,26 @@ import CoreGraphics
 import Foundation
 import Metal
 
+/// A page of an imported PDF as a notebook shows it.
+struct DocumentPage {
+    var ref: CGPDFPage
+    /// Clockwise quarter turns, on top of the rotation set in the document.
+    var turns: Int
+
+    /// Size in points: crop box, turned.
+    var size: CGSize {
+        let box = ref.getBoxRect(.cropBox)
+        let onSide = (abs(ref.rotationAngle) / 90 + Int32(turns)) % 2 == 1
+        return onSide ? CGSize(width: box.height, height: box.width) : box.size
+    }
+
+    /// PDF page space to the page as shown (cropped and turned, origin at the
+    /// bottom-left corner, `size` large).
+    var toDisplay: CGAffineTransform {
+        ref.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size), rotate: Int32(turns * 90), preserveAspectRatio: true)
+    }
+}
+
 /// Imported PDFs: copied once into the notebook package (`assets/<uuid>.pdf`),
 /// opened on demand and drawn under the ink.
 enum PdfAssets {
@@ -58,17 +78,10 @@ enum PdfAssets {
         // One size per page, so that sizes and page numbers stay aligned.
         return (1...doc.numberOfPages).map { n in
             autoreleasepool {
-                let size = doc.page(at: n).map(pageSize) ?? .zero
+                let size = doc.page(at: n).map { DocumentPage(ref: $0, turns: 0).size } ?? .zero
                 return size.width > 0 && size.height > 0 ? size : PaperInfo.a4.size
             }
         }
-    }
-
-    /// Size of a page as displayed: crop box, rotated.
-    static func pageSize(_ page: CGPDFPage) -> CGSize {
-        let box = page.getBoxRect(.cropBox)
-        let rotated = abs(page.rotationAngle) % 180 == 90
-        return rotated ? CGSize(width: box.height, height: box.width) : box.size
     }
 
     // MARK: - Open documents
@@ -82,10 +95,14 @@ enum PdfAssets {
 
     /// The page for a background, or nil if its document is missing or not
     /// downloaded yet (the download is requested; this never waits for it).
-    static func page(package: URL, background: BackgroundInfo) -> CGPDFPage? {
-        let url = package.appendingPathComponent(background.asset)
+    static func page(package: URL, background: BackgroundInfo) -> DocumentPage? {
+        document(package.appendingPathComponent(background.asset))?.page(at: background.page + 1)
+            .map { DocumentPage(ref: $0, turns: background.turns) }
+    }
+
+    private static func document(_ url: URL) -> CGPDFDocument? {
         let key = url.path as NSString
-        if let d = cache.object(forKey: key) { return d.page(at: background.page + 1) }
+        if let d = cache.object(forKey: key) { return d }
         let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
         if values?.isUbiquitousItem == true, values?.ubiquitousItemDownloadingStatus == .notDownloaded {
             try? FileManager.default.startDownloadingUbiquitousItem(at: url)
@@ -93,7 +110,7 @@ enum PdfAssets {
         }
         guard let d = CGPDFDocument(url as CFURL) else { return nil }
         cache.setObject(d, forKey: key)
-        return d.page(at: background.page + 1)
+        return d
     }
 
     // MARK: - Drawing
@@ -104,23 +121,17 @@ enum PdfAssets {
     /// Draws a PDF page centered in `size`, as large as fits without distortion,
     /// in a context whose origin is bottom-left (Core Graphics bitmap and PDF
     /// contexts).
-    static func draw(_ page: CGPDFPage, size: CGSize, in ctx: CGContext) {
-        let natural = pageSize(page)
+    static func draw(_ page: DocumentPage, size: CGSize, in ctx: CGContext) {
+        let natural = page.size
         guard natural.width > 0, natural.height > 0 else { return }
         drawLock.lock()
         defer { drawLock.unlock() }
         ctx.saveGState()
         ctx.concatenate(fit(natural, in: size))
-        ctx.concatenate(displayTransform(page))
-        ctx.clip(to: page.getBoxRect(.cropBox))
-        ctx.drawPDFPage(page)
+        ctx.concatenate(page.toDisplay)
+        ctx.clip(to: page.ref.getBoxRect(.cropBox))
+        ctx.drawPDFPage(page.ref)
         ctx.restoreGState()
-    }
-
-    /// PDF page space to the page as displayed (cropped and rotated, origin at the
-    /// bottom-left corner, `pageSize` large).
-    static func displayTransform(_ page: CGPDFPage) -> CGAffineTransform {
-        page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: pageSize(page)), rotate: 0, preserveAspectRatio: true)
     }
 
     /// Centers `natural` in `size`, as large as fits (origin at either corner).
@@ -144,7 +155,7 @@ enum PdfAssets {
 
     /// Part of a page on its paper, as a texture. `region` is in page points
     /// from the top-left corner; only those pixels are allocated and drawn.
-    static func texture(_ page: CGPDFPage, paper: PaperInfo, region: CGRect, width: Int, height: Int, device: MTLDevice) -> MTLTexture? {
+    static func texture(_ page: DocumentPage,paper: PaperInfo, region: CGRect, width: Int, height: Int, device: MTLDevice) -> MTLTexture? {
         guard width > 0, height > 0, width <= 16384, height <= 16384,
               let ctx = bitmap(width: width, height: height)
         else { return nil }
