@@ -12,12 +12,16 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/NotebookStore.swift` | notebooks folder (iCloud Drive container or local Documents), list, create, rename, delete |
 | `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
 | `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
-| `Notation/Storage/DocumentSearch.swift` | text search in imported documents |
+| `Notation/Storage/DocumentSearch.swift` | text search in imported documents and text boxes |
 | `Notation/Storage/ScanDocument.swift`, `Notation/UI/DocumentCamera.swift` | document camera, photos to PDF |
 | `Notation/Storage/LibrarySearch.swift`, `Notation/UI/LibraryResults.swift` | search of the whole library: titles and documents |
+| `Notation/UI/AppCommands.swift` | menu bar and keyboard shortcuts |
+| `Notation/UI/TextFormatMenu.swift`, `Notation/Canvas/TextFormatting.swift` | formatting of text: menus and options, and the changes themselves |
+| `Notation/UI/PointerDevice.swift` | whether a mouse is connected |
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
+| `Notation/Canvas/TextBoxes.swift`, `Notation/Canvas/TextBoxEditor.swift` | typed text: layout, textures on the canvas, writing |
 | `Notation/Canvas/RulerView.swift` | the ruler over the page: moving, turning, marks, edges that ink follows |
 | `Notation/UI/NotebookBar.swift` | the bars floating over an open notebook |
 | `Notation/Storage/FolderLibrary.swift`, `Notation/UI/FolderViews.swift` | folders of the list: log beside the notebooks, cards, editing |
@@ -80,6 +84,7 @@ To enable it:
 
 | Argument | Effect |
 | --- | --- |
+| `-testLibrary <name>` | use a library of its own, in the caches folder, not the user's |
 | `-openFirst YES` | open the most recent notebook at launch (creates "Sample" if none) |
 | `-selftest YES` | draw synthetic strokes (pressure 0.01-0.23, tilt, highlighter, partial erase) through the core |
 | `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
@@ -97,7 +102,17 @@ To enable it:
 | `-testTurn <n>` | turn the page in view clockwise by n quarter turns |
 | `-testTwist <degrees>`, `-testHold <s>` | turn it as two fingers would, holding before they lift |
 | `-testClick YES` | open the right click menu |
-| `-testSearch <text>` | search the imported documents |
+| `-testSearch <text>` | search the imported documents and the text boxes |
+| `-testText YES` | add text boxes in several styles, on a page without any |
+| `-testFormat YES\|selected` | write and format a text box, then also as a selected box; what is not as expected is written in `format.txt`, in the caches folder |
+| `-testTextMenu <n>` | open the right click menu of the n-th text box of the page |
+| `-showFonts YES`, `-showColors YES` | open the fonts or the colors in the options of the text |
+| `-testWrite <n>` | write in the n-th text box of the page (0: in a new one) |
+| `-testSpeed YES` | write how long the canvas takes for each movement of the mouse in `speed.txt`, in the caches folder |
+| `-testMouse YES` | show the arrow as if a mouse were connected |
+| `-logPointer YES` | print what the system says about mice being connected |
+| `-testClicks YES` | click with the arrow on two text boxes, and start an area |
+| `-testLasso drag\|done` | select all of the page, turn and shrink it, before or after lifting |
 | `-showNew YES` | open the sheet for a new notebook |
 | `-showCover <title>` | open the cover of the notebook with that title |
 | `-coverDemo YES` | make a folder with a notebook for every cover design |
@@ -155,11 +170,33 @@ To enable it:
 - Writing hand: asked at first launch (Apple Pencil menu > Writing Hand to
   change). The size preview shown while dragging the size slider appears on
   the side of the slider the hand leaves free (left of it for right-handed).
-- Lasso: circle strokes to select them (those mostly inside). Drag inside the
+- Lasso: circle strokes and text boxes to select them (those mostly inside). Drag inside the
   frame to move, a corner to scale, the top handle to rotate (snaps to 15°).
   The menu above cuts, copies, duplicates, deletes or recolors; a lasso tap on
   empty paper offers Paste (the clipboard works across notebooks). Every
   change is one undo step.
+- Select, the arrow before the tools: on the Mac, and on the iPad and iPhone while a
+  mouse or a trackpad is connected. A click takes the stroke or text box on top, a
+  drag moves it at once; a drag from an empty place selects an area (what is mostly
+  inside, like the lasso). Shift adds and takes out. A double click writes in a
+  text box, and the arrow comes back afterwards. The mouse draws with the other
+  tools, also on the iPad. On the iPad a finger tap with the arrow selects too; on
+  the iPhone the mouse acts as a finger, so with the arrow two fingers scroll.
+- Text: tap an empty place to write there, or a text box to change it; a finger
+  works too. A new box grows with its text up to the edge of the page; the handle
+  on its right gives it a width. The others move and delete it, and with the tool
+  a box can also be dragged. A tap elsewhere, Escape or another
+  tool ends the writing; an empty box is deleted. Text is under the ink, is not
+  erased by the eraser, and stays text in exported PDFs.
+- Look of the text: font, size, bold, italic, underline, strikethrough and color
+  apply to the selected text; without a selection to the word the cursor is in, else
+  to what is typed next; in a box just opened, before typing, to all of it. Alignment
+  and line spacing are of the whole box, bulleted and numbered lists of the
+  paragraphs. `- `, `* ` or `1. ` at the start of a line starts a list; Return on an
+  empty item, or Backspace at its start, ends it. All of this is in the options of
+  the tool, in the menu of the right click (or of a long press while writing) and in the
+  Format menu with its keys. It also applies to whole boxes selected with the arrow
+  or the lasso: "Aa" in the menu above them, or a right click on them.
 - Ruler (after the tools in the bar): lies over the page together with any tool
   and stays in place while the page scrolls and zooms under it. One finger moves
   it, two turn it (it stops at multiples of 15°). Ink that starts on it, or
@@ -252,12 +289,36 @@ swiftc -O scripts/render-app-icons.swift -o ~/.cache/build/notation/render-app-i
 ~/.cache/build/notation/render-app-icons apple/Notation/Assets.xcassets
 ```
 
+## Mac
+
+The same app built with Mac Catalyst, with the controls of the Mac:
+
+```sh
+xcodebuild -project Notation.xcodeproj -scheme Notation \
+  -destination 'platform=macOS,variant=Mac Catalyst,arch=arm64' \
+  -derivedDataPath ~/.cache/build/notation/DerivedData-mac \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual build
+```
+
+- Apple silicon only; needs the Rust target `aarch64-apple-ios-macabi`.
+- A mouse sends many events per frame: they only change what is drawn, and the
+  canvas is drawn once per frame. Drawing at each event would wait for the screen.
+- The mouse draws, at a constant pressure; the trackpad scrolls and zooms; a
+  right click opens the menu of a text box, of what is selected, of a page or of the ruler.
+- `UI/AppCommands.swift` has the menu bar and its keys, which also work with a
+  keyboard on the iPad: tools Cmd-1 to 9, the
+  arrow Shift-Cmd-S, undo, find, zoom, pages. Copy, cut,
+  paste and delete act on the lasso selection, paste where the pointer is.
+- The app is sandboxed (`Notation-Mac.entitlements`): without iCloud, notebooks
+  are in the Documents folder of its container, apart from those of the iPad.
+
 ## Search
 
 In the library, the field at the top searches every place but Recently Deleted:
 
 - Names of folders and titles of notebooks that have all the words, at once; then
-  the text of the imported documents, notebook by notebook, at most 100 results
+  the text of the imported documents and of the text boxes, notebook by notebook,
+  at most 100 results
   each. A result opens the notebook there, with its own search open.
 - The text of each PDF is read once per device and kept in the app's caches;
   scanned pages not read yet are recognized last, as below. Handwriting is not
@@ -265,8 +326,8 @@ In the library, the field at the top searches every place but Recently Deleted:
 
 In a notebook:
 
-- The magnifying glass (Cmd-F), shown when a notebook has imported pages,
-  searches their text ignoring case, accents and line breaks. It starts from the
+- The magnifying glass (Cmd-F), shown when a notebook has imported pages
+  or text boxes, searches their text ignoring case, accents and line breaks. It starts from the
   page in view and wraps around; previous / next (Cmd-G) and a list of the
   results with their context. At most 500 results.
 - Runs in the background, one page at a time, and is cancelled when the text

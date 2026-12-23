@@ -78,9 +78,9 @@ final class Thumbnails: @unchecked Sendable {
         return ctx.makeImage()
     }
 
-    /// The page's ink over `image`; pages without ink cost nothing.
+    /// The page's text and ink over `image`; pages with nothing written cost nothing.
     func addInk(_ nb: CoreNotebook, page: PageInfo, to image: CGImage) -> CGImage? {
-        guard page.strokeCount > 0 else { return image }
+        guard page.isWritten else { return image }
         guard let ctx = PdfAssets.bitmap(width: image.width, height: image.height) else { return nil }
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         ctx.draw(image, in: rect)
@@ -90,9 +90,18 @@ final class Thumbnails: @unchecked Sendable {
         return ctx.makeImage()
     }
 
-    /// The page's ink with the canvas renderer: on its paper, or on a
+    /// The page's text and ink with the canvas renderer: on its paper, or on a
     /// transparent background (premultiplied alpha) to lay over a document.
-    func renderInk(_ nb: CoreNotebook, page: PageInfo, pixelWidth w: Int, transparent: Bool) -> CGImage? {
+    func renderInk(_ nb: CoreNotebook, page: PageInfo, pixelWidth w: Int, transparent: Bool, texts: Bool = true) -> CGImage? {
+        render(page, ink: nb, pixelWidth: w, transparent: transparent, texts: texts)
+    }
+
+    /// The paper alone, with its ruling.
+    func renderPaper(page: PageInfo, pixelWidth w: Int) -> CGImage? {
+        render(page, ink: nil, pixelWidth: w, transparent: false, texts: false)
+    }
+
+    private func render(_ page: PageInfo, ink nb: CoreNotebook?, pixelWidth w: Int, transparent: Bool, texts: Bool) -> CGImage? {
         lock.lock()
         defer { lock.unlock() }
         guard let renderer else { return nil }
@@ -115,7 +124,12 @@ final class Thumbnails: @unchecked Sendable {
         if !transparent, let t = backgrounds[key] {
             frame.draw(t, scale: scale, offset: .zero, ink: false)
         }
-        if let ink = GPUMesh(nb.pageMesh(page.id), device: device) {
+        if texts, !page.texts.isEmpty {
+            let rect = CGRect(origin: .zero, size: paper.size)
+            let texture = TextDrawing.texture(region: rect, width: w, height: h, device: device) { TextDrawing.draw(page.texts, in: $0) }
+            if let texture { frame.drawTexture(texture, rect: rect, at: PagePlacement(scale: scale, offset: .zero), overlay: true) }
+        }
+        if let nb, let ink = GPUMesh(nb.pageMesh(page.id), device: device) {
             frame.draw(ink, scale: scale, offset: .zero, ink: true)
         }
         frame.commitAndWait()

@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import UIKit
 
 /// An open notebook: the core notebook plus file coordination. Local edits are
 /// appended to this device's log (debounced); changes to other devices' logs
@@ -14,6 +15,8 @@ final class NotebookSession: NSObject, ObservableObject {
     /// Called after the document changed for a reason other than a local edit
     /// made through the canvas (sync, undo from the toolbar...).
     var onExternalChange: (() -> Void)?
+    /// The canvas, where a text box may be being written.
+    weak var textEditing: CanvasView?
     /// Text to show when the notebook opens, found from the library.
     var found: FoundText?
 
@@ -46,10 +49,15 @@ final class NotebookSession: NSObject, ObservableObject {
         super.init()
         NSFileCoordinator.addFilePresenter(self)
         startDownloadingLogs()
+        // The last strokes may still be waiting to be written.
+        for name in [UIApplication.willTerminateNotification, UIApplication.didEnterBackgroundNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(leaving), name: name, object: nil)
+        }
     }
 
     func close() {
         guard isOpen else { return }
+        textEditing?.finishText()
         flush()
         isOpen = false
         NSFileCoordinator.removeFilePresenter(self)
@@ -68,15 +76,21 @@ final class NotebookSession: NSObject, ObservableObject {
         if new != info { info = new }
     }
 
+    /// While writing in a text box, first what was typed.
     func undo() {
+        if textEditing?.undoTyping() == true { return }
+        textEditing?.finishText()
         if core.undo() { didEdit(); onExternalChange?() }
     }
 
     func redo() {
+        if textEditing?.redoTyping() == true { return }
+        textEditing?.finishText()
         if core.redo() { didEdit(); onExternalChange?() }
     }
 
     func addPage(template: PageTemplate) {
+        textEditing?.finishText()
         core.addPage(template)
         didEdit()
         onExternalChange?()
@@ -91,6 +105,7 @@ final class NotebookSession: NSObject, ObservableObject {
             let imported = try await Task.detached(priority: .userInitiated) {
                 try PdfAssets.importPDF(from: source, into: package)
             }.value
+            textEditing?.finishText()
             guard isOpen, let id = core.insertDocumentPages(after: after, asset: imported.path, sizes: imported.sizes) else {
                 PdfAssets.discard(imported, in: package)
                 return nil
@@ -107,6 +122,7 @@ final class NotebookSession: NSObject, ObservableObject {
     /// Inserts a page after `after` with its paper and template; returns its index.
     @discardableResult
     func insertPage(after: String?) -> Int? {
+        textEditing?.finishText()
         guard let id = core.addPage(after: after, template: nil) else { return nil }
         didEdit()
         onExternalChange?()
@@ -115,6 +131,7 @@ final class NotebookSession: NSObject, ObservableObject {
 
     @discardableResult
     func duplicatePage(_ page: String) -> Int? {
+        textEditing?.finishText()
         guard let id = core.duplicatePage(page) else { return nil }
         didEdit()
         onExternalChange?()
@@ -122,16 +139,19 @@ final class NotebookSession: NSObject, ObservableObject {
     }
 
     func movePage(_ page: String, to index: Int) {
+        textEditing?.finishText()
         if core.movePage(page, to: index) { didEdit(); onExternalChange?() }
     }
 
     /// Paper of one page, or of all pages when `page` is nil.
     func setPaper(_ paper: PaperInfo, page: String?) {
+        textEditing?.finishText()
         if core.setPaper(paper, page: page) { didEdit(); onExternalChange?() }
     }
 
     /// Turns a page with its ink by clockwise quarter turns, or all pages of its document.
     func rotatePage(_ page: String, by quarterTurns: Int, wholeDocument: Bool = false) {
+        textEditing?.finishText()
         if core.rotatePage(page, by: quarterTurns, wholeDocument: wholeDocument) { didEdit(); onExternalChange?() }
     }
 
@@ -141,14 +161,17 @@ final class NotebookSession: NSObject, ObservableObject {
     }
 
     func setTemplate(_ template: PageTemplate, page: String) {
+        textEditing?.finishText()
         if core.setTemplate(template, page: page) { didEdit(); onExternalChange?() }
     }
 
     func deletePage(_ page: String) {
+        textEditing?.finishText()
         if core.deletePage(page) { didEdit(); onExternalChange?() }
     }
 
     func setTitle(_ title: String) {
+        textEditing?.finishText()
         core.setTitle(title)
         didEdit()
     }
@@ -162,6 +185,12 @@ final class NotebookSession: NSObject, ObservableObject {
             self?.flushScheduled = false
             self?.flush()
         }
+    }
+
+    /// The app may not come back.
+    @objc private func leaving() {
+        textEditing?.saveText()
+        flush()
     }
 
     /// Appends pending operations to this device's log (coordinated write).

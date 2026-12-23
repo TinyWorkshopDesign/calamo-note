@@ -11,6 +11,7 @@ struct NotationApp: App {
                 .environmentObject(store)
                 .onAppear { store.start() }
         }
+        .commands { AppCommands(actions: .shared) }
     }
 }
 
@@ -18,6 +19,7 @@ extension NotebookSession: Identifiable {}
 
 /// Launch arguments (also settable in the Xcode scheme):
 ///   -openFirst YES    open the most recent notebook (creates one if there is none)
+///   -testLibrary <name>  use a library of its own, in the caches folder
 ///   -importNotebook <path>  make a notebook from that PDF and open it
 ///   -importPhoto <path>  the same from a photo, as if scanned with the camera
 ///   -fileFirst <name>  move the most recent notebook outside folders into that folder
@@ -46,8 +48,8 @@ struct RootView: View {
     @AppStorage("notation.sidebar") private var showsSidebar = true
     /// In a narrow window, one at a time.
     @State private var compactColumn = NavigationSplitViewColumn.detail
-    /// First launch: ask for the writing hand (skipped by the debug auto-open).
-    @State private var askHand = !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
+    /// First launch: ask for the writing hand (skipped by the debug auto-open). The mouse has none.
+    @State private var askHand = !isMac && !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
 
     var body: some View {
         NavigationSplitView(columnVisibility: Binding(get: { showsSidebar ? .all : .detailOnly }, set: { showsSidebar = $0 != .detailOnly }),
@@ -66,6 +68,7 @@ struct RootView: View {
         .onReceive(store.foldersMoved) { moved in
             path = path.map { if case .folder(let old) = $0, let new = moved[old] { .folder(new) } else { $0 } }
         }
+        .onChange(of: root, initial: true) { AppActions.shared.canAdd = root != .deleted && root != .favorites }
         .onChange(of: path) { _, path in
             if case .folder(let shown) = path.last { store.noteUsed(folder: shown) }
         }

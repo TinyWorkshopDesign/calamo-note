@@ -15,6 +15,27 @@ struct ToolSlot: Codable, Identifiable, Equatable {
     var pressure = false
     /// Eraser: partial (true) or whole strokes.
     var eraserPartial = true
+    // Text; absent in toolboxes saved before there was any.
+    var font: AppFont?
+    var align: TextBoxAlign?
+    var bold: Bool?
+    var italic: Bool?
+    var underline: Bool?
+    var strike: Bool?
+    var spacing: Double?
+
+    /// `width` is the size of the letters, in page points.
+    var textStyle: TextStyle {
+        get {
+            TextStyle(font: font ?? .system, size: CGFloat(width), color: color, align: align ?? .left, bold: bold ?? false, italic: italic ?? false,
+                      underline: underline ?? false, strike: strike ?? false, spacing: CGFloat(spacing ?? 1))
+        }
+        set {
+            (font, width, color) = (newValue.font, Double(newValue.size), newValue.color)
+            (align, bold, italic) = (newValue.align, newValue.bold, newValue.italic)
+            (underline, strike, spacing) = (newValue.underline, newValue.strike, Double(newValue.spacing))
+        }
+    }
 
     var symbol: String {
         switch kind {
@@ -23,6 +44,8 @@ struct ToolSlot: Codable, Identifiable, Equatable {
         case .highlighter: return "highlighter"
         case .eraser: return "eraser"
         case .lasso: return "lasso"
+        case .select: return "cursorarrow"
+        case .text: return "character.textbox"
         }
     }
 
@@ -33,10 +56,12 @@ struct ToolSlot: Codable, Identifiable, Equatable {
         case .highlighter: return "Highlighter"
         case .eraser: return eraserPartial ? "Eraser (Partial)" : "Eraser (Whole Strokes)"
         case .lasso: return "Lasso"
+        case .select: return "Select"
+        case .text: return "Text"
         }
     }
 
-    var hasColor: Bool { kind == .pen || kind == .pencil || kind == .highlighter }
+    var hasColor: Bool { kind == .pen || kind == .pencil || kind == .highlighter || kind == .text }
 
     var inkStyle: InkStyle {
         switch kind {
@@ -52,7 +77,8 @@ struct ToolSlot: Codable, Identifiable, Equatable {
         case .pencil: return ToolSlot(kind: .pencil, color: ToolState.defaultPencilColors[0], width: 2.4)
         case .highlighter: return ToolSlot(kind: .highlighter, color: ToolState.defaultHighlighterColors[0], width: 14)
         case .eraser: return ToolSlot(kind: .eraser, color: 0, width: 12)
-        case .lasso: return ToolSlot(kind: .lasso, color: 0, width: 0)
+        case .lasso, .select: return ToolSlot(kind: kind, color: 0, width: 0)
+        case .text: return ToolSlot(kind: .text, color: ToolState.defaultPenColors[0], width: 16)
         }
     }
 }
@@ -60,6 +86,7 @@ struct ToolSlot: Codable, Identifiable, Equatable {
 extension ToolKind: Codable {}
 extension InkTool: Codable {}
 extension LineDash: Codable {}
+extension AppFont: Codable {}
 
 /// The toolbox (ordered tool slots, saved in UserDefaults), the selected slot,
 /// and the color swatches of each kind.
@@ -75,22 +102,27 @@ final class ToolState: ObservableObject {
     static let penTypes: [InkTool] = [.pen, .ballpoint, .fountain, .brush]
     /// Size ranges for the slider (screen points; the eraser value is its radius).
     static let widthRanges: [ToolKind: ClosedRange<Double>] = [
-        .pen: 0.5...10, .pencil: 0.8...12, .highlighter: 4...40, .eraser: 3...48,
+        .pen: 0.5...10, .pencil: 0.8...12, .highlighter: 4...40, .eraser: 3...48, .text: 8...96,
     ]
     private static let defaultSizes: [ToolKind: [Double]] = [
-        .pen: [1, 2, 4], .pencil: [1.4, 2.4, 5], .highlighter: [8, 14, 24], .eraser: [5, 12, 28],
+        .pen: [1, 2, 4], .pencil: [1.4, 2.4, 5], .highlighter: [8, 14, 24], .eraser: [5, 12, 28], .text: [12, 16, 28],
     ]
-    static let defaultToolbox: [ToolKind] = [.pen, .pencil, .highlighter, .eraser, .lasso]
+    static let defaultToolbox: [ToolKind] = [.pen, .pencil, .highlighter, .eraser, .lasso, .text]
     private static let toolboxKey = "toolbox"
+    /// Set once the text tool was added to a toolbox saved without it.
+    private static let hasTextKey = "toolbox.hasText"
 
     @Published private(set) var slots: [ToolSlot] {
         didSet { saveToolbox() }
     }
+    /// The arrow of the mouse: beside the toolbox, not in it (see `PointerDevice`).
+    static let arrow = ToolSlot.make(.select)
     @Published private(set) var selectedID: UUID
     /// Kind of the selected tool (kept in sync for observers).
     @Published private(set) var kind: ToolKind = .pen
     @Published private(set) var penColors = ToolState.loadColors("colors.pen", ToolState.defaultPenColors)
     @Published private(set) var pencilColors = ToolState.loadColors("colors.pencil", ToolState.defaultPencilColors)
+    @Published private(set) var textColors = ToolState.loadColors("colors.text", ToolState.defaultPenColors)
     @Published private(set) var highlighterColors = ToolState.loadColors("colors.highlighter", ToolState.defaultHighlighterColors)
     /// Three sizes offered for each kind.
     @Published private var sizesByKind = ToolState.defaultSizes
@@ -129,32 +161,43 @@ final class ToolState: ObservableObject {
 
     private static func loadToolbox() -> [ToolSlot] {
         if let data = UserDefaults.standard.data(forKey: toolboxKey),
-           let saved = try? JSONDecoder().decode([ToolSlot].self, from: data), !saved.isEmpty {
+           var saved = try? JSONDecoder().decode([ToolSlot].self, from: data), !saved.isEmpty {
+            if !UserDefaults.standard.bool(forKey: hasTextKey), !saved.contains(where: { $0.kind == .text }) {
+                saved.insert(.make(.text), at: (saved.lastIndex { $0.kind == .lasso } ?? saved.count - 1) + 1)
+                // Now: the next time it is not added again.
+                save(saved)
+            }
+            UserDefaults.standard.set(true, forKey: hasTextKey)
             return saved
         }
+        UserDefaults.standard.set(true, forKey: hasTextKey)
         return defaultToolbox.map(ToolSlot.make)
     }
 
-    private func saveToolbox() {
+    private func saveToolbox() { Self.save(slots) }
+
+    private static func save(_ slots: [ToolSlot]) {
         if let data = try? JSONEncoder().encode(slots) {
-            UserDefaults.standard.set(data, forKey: Self.toolboxKey)
+            UserDefaults.standard.set(data, forKey: toolboxKey)
         }
     }
 
     // MARK: Selection
 
     var current: ToolSlot {
-        get { slots.first { $0.id == selectedID } ?? slots[0] }
+        get { slot(selectedID) ?? slots[0] }
         set {
             guard let i = slots.firstIndex(where: { $0.id == newValue.id }) else { return }
             slots[i] = newValue
         }
     }
 
+    private func slot(_ id: UUID?) -> ToolSlot? { id == Self.arrow.id ? Self.arrow : slots.first { $0.id == id } }
+
     func select(id: UUID) {
-        guard id != selectedID, let slot = slots.first(where: { $0.id == id }) else { return }
+        guard id != selectedID, let slot = slot(id) else { return }
         previousID = selectedID
-        if slot.kind != .eraser && slot.kind != .lasso { lastInkID = id }
+        if ![.eraser, .lasso, .text, .select].contains(slot.kind) { lastInkID = id }
         selectedID = id
         kind = slot.kind
     }
@@ -162,6 +205,7 @@ final class ToolState: ObservableObject {
     /// Selects the current tool if it is of this kind, else the first of the kind.
     func select(_ k: ToolKind) {
         if kind == k { return }
+        if k == .select { return select(id: Self.arrow.id) }
         if let slot = slots.first(where: { $0.kind == k }) { select(id: slot.id) }
     }
 
@@ -187,7 +231,7 @@ final class ToolState: ObservableObject {
     func endHeldEraser() {
         guard let from = heldFrom else { return }
         heldFrom = nil
-        if let slot = slots.first(where: { $0.id == from }) {
+        if let slot = slot(from) {
             selectedID = from
             kind = slot.kind
         }
@@ -200,7 +244,7 @@ final class ToolState: ObservableObject {
 
     /// Back to the tool used before the current one.
     func switchToPrevious() {
-        if let id = previousID, slots.contains(where: { $0.id == id }) { select(id: id) }
+        if let id = previousID, slot(id) != nil { select(id: id) }
     }
 
     /// Pencil double tap: eraser on, or back to the previous ink tool.
@@ -294,7 +338,32 @@ final class ToolState: ObservableObject {
             pencilStyle: first(.pencil).inkStyle,
             highlighterStyle: first(.highlighter).inkStyle,
             eraserPartial: first(.eraser).eraserPartial,
-            eraserRadius: CGFloat(first(.eraser).width))
+            eraserRadius: CGFloat(first(.eraser).width),
+            textStyle: first(.text).textStyle)
+    }
+
+    // MARK: Text
+
+    /// Of the text being written or selected; nil if there is none.
+    @Published var textLook: TextLook?
+    /// Changes that text. Returns whether what is written next should look so too.
+    var onFormat: (TextFormat) -> Bool = { _ in true }
+
+    /// What the options show.
+    var shownLook: TextLook { textLook ?? TextLook(style: first(.text).textStyle) }
+
+    /// Changes the text being written or selected; without any, the text tool.
+    func format(_ format: TextFormat) {
+        let on = shownLook.turnsOn(format)
+        guard onFormat(format), kind == .text else { return }
+        self.format(format, on: on, slot: current)
+    }
+
+    /// Changes how a tool of the toolbox writes.
+    func format(_ format: TextFormat, on: Bool, slot: ToolSlot) {
+        guard var changed = slots.first(where: { $0.id == slot.id }) else { return }
+        TextFormatting.apply(format, on: on, to: &changed.textStyle)
+        if changed != slot { current = changed }
     }
 
     // MARK: Colors
@@ -310,15 +379,17 @@ final class ToolState: ObservableObject {
         case .pen: return penColors
         case .pencil: return pencilColors
         case .highlighter: return highlighterColors
-        case .eraser, .lasso: return []
+        case .text: return textColors
+        case .eraser, .lasso, .select: return []
         }
     }
 
     /// Swatch matching the current tool's color, or -1.
     var colorIndex: Int {
-        get { colors.firstIndex(of: current.color) ?? -1 }
+        get { colors.firstIndex(of: kind == .text ? shownLook.style.color : current.color) ?? -1 }
         set {
             guard colors.indices.contains(newValue) else { return }
+            if kind == .text { return format(.color(colors[newValue])) }
             current.color = colors[newValue]
         }
     }
@@ -335,7 +406,8 @@ final class ToolState: ObservableObject {
         case .pen: update(&penColors, key: "colors.pen", alpha: 0xFF)
         case .pencil: update(&pencilColors, key: "colors.pencil", alpha: 0xFF)
         case .highlighter: update(&highlighterColors, key: "colors.highlighter", alpha: Self.highlighterAlpha)
-        case .eraser, .lasso: return
+        case .text: update(&textColors, key: "colors.text", alpha: 0xFF)
+        case .eraser, .lasso, .select: return
         }
         colorIndex = index
     }
@@ -344,7 +416,7 @@ final class ToolState: ObservableObject {
 
     /// Size of the current tool if it is of this kind, else of the first one.
     func width(_ tool: ToolKind) -> Double {
-        first(tool).width
+        tool == .text ? Double(shownLook.style.size) : first(tool).width
     }
 
     private static func sizesKey(_ kind: ToolKind) -> String { "sizes.\(kind)" }
@@ -371,12 +443,12 @@ final class ToolState: ObservableObject {
     var widthSlider: Double {
         get {
             guard let r = Self.widthRanges[kind] else { return 0 }
-            return log(max(current.width, r.lowerBound) / r.lowerBound) / log(r.upperBound / r.lowerBound)
+            return log(min(max(width(kind), r.lowerBound), r.upperBound) / r.lowerBound) / log(r.upperBound / r.lowerBound)
         }
         set {
             guard let r = Self.widthRanges[kind] else { return }
             let v = r.lowerBound * pow(r.upperBound / r.lowerBound, min(max(newValue, 0), 1))
-            current.width = (v * 10).rounded() / 10
+            if kind == .text { format(.size(CGFloat(v.rounded()))) } else { current.width = (v * 10).rounded() / 10 }
         }
     }
 }

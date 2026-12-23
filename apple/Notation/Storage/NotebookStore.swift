@@ -21,7 +21,24 @@ enum StorageLocation: Equatable {
     var title: String {
         switch self {
         case .iCloud: return "iCloud Drive"
-        case .local: return "On this iPad"
+        case .local:
+            #if targetEnvironment(macCatalyst)
+            return "On this Mac"
+            #else
+            return "On this iPad"
+            #endif
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .iCloud: return "icloud"
+        case .local:
+            #if targetEnvironment(macCatalyst)
+            return "desktopcomputer"
+            #else
+            return "ipad"
+            #endif
         }
     }
 }
@@ -71,7 +88,11 @@ final class NotebookStore: ObservableObject {
 
     private func configure(ubiquity: URL?) {
         let fm = FileManager.default
-        if let ubiquity {
+        // Debug: `-testLibrary <name>` keeps the user's notebooks out of tests.
+        if let name = UserDefaults.standard.string(forKey: "testLibrary") {
+            rootURL = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-\(name)", isDirectory: true)
+            location = .local
+        } else if let ubiquity {
             rootURL = ubiquity.appendingPathComponent("Documents", isDirectory: true)
             location = .iCloud
         } else {

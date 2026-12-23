@@ -165,7 +165,13 @@ enum PdfAssets {
         ctx.scaleBy(x: CGFloat(width) / region.width, y: CGFloat(height) / region.height)
         ctx.translateBy(x: -region.minX, y: region.maxY - paper.height)
         draw(page, size: paper.size, in: ctx)
+        return texture(of: ctx, device: device)
+    }
+
+    /// What was drawn in a context from `bitmap`.
+    static func texture(of ctx: CGContext, device: MTLDevice) -> MTLTexture? {
         ctx.flush()
+        let width = ctx.width, height = ctx.height
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.colorFormat, width: width, height: height, mipmapped: false)
         d.storageMode = .shared
         d.usage = .shaderRead

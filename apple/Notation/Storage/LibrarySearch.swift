@@ -93,8 +93,12 @@ actor DocumentIndex {
         var found: [LibrarySearch.Match] = []
         var unread: [(number: Int, page: PageInfo)] = []
         for (number, page) in pages {
-            guard let bg = page.background else { continue }
             if Task.isCancelled || found.count >= limit { break }
+            // Text boxes come before what is in the document.
+            for (n, hit) in DocumentText.searchTexts(page, for: query, limit: limit - found.count).enumerated() {
+                found.append(.init(id: hit.id, pageID: page.id, page: number, location: n - 1_000_000, before: hit.before, match: hit.match, after: hit.after))
+            }
+            guard let bg = page.background else { continue }
             guard let (text, isScan) = await text(package: package, background: bg) else { continue }
             if isScan { unread.append((number, page)) }
             let ns = text as NSString
@@ -170,7 +174,7 @@ final class LibrarySearch: ObservableObject {
         let q = text
         isSearching = DocumentText.isLongEnough(q)
         guard isSearching else { return }
-        let withDocuments = notebooks.filter { nb in nb.info.pages.contains { $0.background != nil } }
+        let withDocuments = notebooks.filter { nb in nb.info.pages.contains(where: \.hasSearchableText) }
         task = Task { [weak self] in
             // Wait for a pause in typing.
             try? await Task.sleep(for: .milliseconds(250))

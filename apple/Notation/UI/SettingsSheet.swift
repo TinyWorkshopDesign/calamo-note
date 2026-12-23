@@ -67,7 +67,7 @@ struct SettingsSheet: View {
 }
 
 /// Every typeface, each written in itself.
-private struct FontChooser: View {
+struct FontChooser: View {
     var title: String
     @Binding var selection: AppFont
     /// The interface's font, when it can be the choice.

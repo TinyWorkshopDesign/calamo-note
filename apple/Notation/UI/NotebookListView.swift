@@ -58,6 +58,9 @@ struct NotebookListView: View {
     @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
 
     @StateObject private var search = LibrarySearch()
+    @ObservedObject private var actions = AppActions.shared
+    /// Not under another screen of the navigation.
+    @State private var isShown = false
     @State private var testedLibrary = false
     @State private var searchShown = false
     /// Ids of the notebooks selected; nil when not selecting.
@@ -83,6 +86,8 @@ struct NotebookListView: View {
     private var selected: [NotebookSummary] { notebooks.filter { selection?.contains($0.info.id) == true } }
 
     private var title: String {
+        // The title bar stays in sight over an open notebook.
+        if isMac, let open = actions.notebookTitle { return open }
         if let selection { return selection.isEmpty ? "Select Notebooks" : "\(selection.count) Selected" }
         // The search field closes to a button and hides its text.
         if search.isActive { return "\"\(search.text)\"" }
@@ -102,8 +107,24 @@ struct NotebookListView: View {
             if search.isActive { selection = nil }
             search.start(in: store.notebooks)
         }
-        .onAppear { search.resume(in: store.notebooks) }
-        .onDisappear { search.pause() }
+        .onAppear {
+            isShown = true
+            search.resume(in: store.notebooks)
+        }
+        .onDisappear {
+            isShown = false
+            search.pause()
+        }
+        .onReceive(actions.library) { action in
+            guard isShown else { return }
+            switch action {
+            case .newNotebook: creating = true
+            case .importPDF: importing = true
+            case .newFolder: if canAddFolder { askFolder(for: []) }
+            case .find: searchShown = true
+            case .settings: showingSettings = true
+            }
+        }
         .onChange(of: notebooks.map(\.info.id)) { _, ids in
             // Those that left, dragged away or changed elsewhere.
             guard let old = selection, !old.isEmpty else { return }
@@ -186,7 +207,7 @@ struct NotebookListView: View {
         let folders = folders, notebooks = notebooks
         ScrollView {
             if place == .main, let location = store.location {
-                Label(location.title, systemImage: location == .iCloud ? "icloud" : "ipad")
+                Label(location.title, systemImage: location.symbol)
                     .appFont(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
