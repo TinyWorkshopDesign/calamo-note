@@ -55,6 +55,7 @@ struct NotebookListView: View {
     @State private var renameTarget: NotebookSummary?
     @State private var renameText = ""
     @State private var coverTarget: NotebookSummary?
+    @State private var choosingLibrary = false
     @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
 
     @StateObject private var search = LibrarySearch()
@@ -184,6 +185,7 @@ struct NotebookListView: View {
             }
         }
         .sheet(isPresented: $showingSettings) { SettingsSheet(screen: Self.settingsScreen) }
+        .sheet(isPresented: $choosingLibrary) { SettingsSheet(screen: .library) }
         .sheet(isPresented: $creating) {
             NewNotebookSheet { title, template, cover in
                 if let url = store.create(title: title, template: template, cover: cover, folder: folder ?? "") { open(url) }
@@ -219,6 +221,16 @@ struct NotebookListView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
+            }
+            if let name = store.missingFolder {
+                ContentUnavailableView {
+                    Label("Folder Not Available", systemImage: "folder.badge.questionmark")
+                } description: {
+                    Text("The notebooks are in “\(name)”, which can not be reached now. They appear here as soon as it is back.")
+                } actions: {
+                    Button("Notebooks Folder…") { choosingLibrary = true }.buttonStyle(.borderedProminent)
+                }
+                .padding(.top, 120)
             }
             if store.location != nil && notebooks.isEmpty && folders.isEmpty {
                 if isMixed {

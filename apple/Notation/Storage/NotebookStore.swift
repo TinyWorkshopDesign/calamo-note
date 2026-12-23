@@ -17,10 +17,16 @@ enum DeviceIdentity {
 enum StorageLocation: Equatable {
     case iCloud
     case local
+    /// Chosen by the user; its name, and whether it is in iCloud Drive.
+    case folder(String, inCloud: Bool)
+
+    /// Removing something there can remove it from other devices too.
+    var isShared: Bool { self != .local }
 
     var title: String {
         switch self {
         case .iCloud: return "iCloud Drive"
+        case .folder(let name, _): return name
         case .local:
             #if targetEnvironment(macCatalyst)
             return "On this Mac"
@@ -32,7 +38,8 @@ enum StorageLocation: Equatable {
 
     var symbol: String {
         switch self {
-        case .iCloud: return "icloud"
+        case .iCloud, .folder(_, inCloud: true): return "icloud"
+        case .folder: return "folder"
         case .local:
             #if targetEnvironment(macCatalyst)
             return "desktopcomputer"
@@ -54,8 +61,8 @@ struct NotebookSummary: Identifiable, Equatable {
     var title: String { info.title.isEmpty ? "Untitled" : info.title }
 }
 
-/// Finds the notebooks folder (iCloud Drive container if available, else local
-/// Documents), lists notebooks and creates, renames and deletes them.
+/// Finds the notebooks folder (the one chosen by the user, else the iCloud Drive
+/// container if available, else local Documents), lists notebooks and creates, renames and deletes them.
 /// Deleted ones stay in place, marked, until they expire.
 @MainActor
 final class NotebookStore: ObservableObject {
@@ -67,7 +74,24 @@ final class NotebookStore: ObservableObject {
     @Published private(set) var location: StorageLocation?
     @Published var lastError: String?
 
+    /// Why a folder could not be used, or notebooks not be taken there. Shown by the
+    /// settings, on top of which the alert for `lastError` can not appear.
+    @Published var folderError: String?
+    /// The chosen folder, while it can not be reached.
+    @Published private(set) var missingFolder: String?
+    /// Notebooks being moved: how many are done, and of how many.
+    @Published private(set) var moving: (done: Int, count: Int)?
+
     private(set) var rootURL: URL?
+    /// The app's own folder, used unless another is chosen.
+    private var ownRoot: URL?
+    private var ownLocation = StorageLocation.local
+    /// To the chosen folder.
+    private var access: LibraryFolder.Access?
+    private var watch: Timer?
+    /// `LibraryWatch.library` when the list was last read.
+    private var watched = ""
+    private var isLooking = false
     private var metadataQuery: NSMetadataQuery?
     private var rootPresenter: FolderPresenter?
     private var refreshScheduled = false
@@ -82,29 +106,138 @@ final class NotebookStore: ObservableObject {
         Task.detached(priority: .userInitiated) {
             // May block while the container is set up: never on the main thread.
             let ubiquity = FileManager.default.url(forUbiquityContainerIdentifier: nil)
-            await MainActor.run { self.configure(ubiquity: ubiquity) }
+            let chosen = LibraryFolder.saved, access = chosen?.open()
+            await MainActor.run {
+                self.findOwn(ubiquity: ubiquity)
+                if let chosen { self.show(chosen, access) } else { self.show(self.ownRoot, self.ownLocation) }
+            }
         }
     }
 
-    private func configure(ubiquity: URL?) {
+    private func findOwn(ubiquity: URL?) {
         let fm = FileManager.default
         // Debug: `-testLibrary <name>` keeps the user's notebooks out of tests.
         if let name = UserDefaults.standard.string(forKey: "testLibrary") {
-            rootURL = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-\(name)", isDirectory: true)
-            location = .local
+            ownRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-\(name)", isDirectory: true)
         } else if let ubiquity {
-            rootURL = ubiquity.appendingPathComponent("Documents", isDirectory: true)
-            location = .iCloud
+            ownRoot = ubiquity.appendingPathComponent("Documents", isDirectory: true)
+            ownLocation = .iCloud
         } else {
-            rootURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            location = .local
+            ownRoot = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         }
-        if let rootURL {
-            try? fm.createDirectory(at: rootURL, withIntermediateDirectories: true)
-            rootPresenter = FolderPresenter(url: rootURL) { [weak self] in self?.scheduleRefresh() }
+        if let ownRoot { try? fm.createDirectory(at: ownRoot, withIntermediateDirectories: true) }
+    }
+
+    /// The chosen folder; without access, that it is missing. Nothing is made in
+    /// another place meanwhile, where it would not be found later.
+    private func show(_ folder: LibraryFolder, _ access: LibraryFolder.Access?) {
+        if let access {
+            show(access.root, .folder(folder.name, inCloud: FileManager.default.isUbiquitousItem(at: access.root)), access)
+        } else {
+            show(nil, nil)
+            missingFolder = folder.name
         }
+        watch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+    }
+
+    private func show(_ root: URL?, _ location: StorageLocation?, _ access: LibraryFolder.Access? = nil) {
+        metadataQuery?.stop()
+        (metadataQuery, rootPresenter) = (nil, nil)
+        watch?.invalidate()
+        (watch, watched, missingFolder) = (nil, "", nil)
+        // What refreshes already running have read is of another place.
+        appliedRefresh = lastRefresh
+        if rootURL != nil { (notebooks, deleted, library, thumbnails) = ([], [], [:], [:]) }
+        (rootURL, self.location) = (root, location)
+        self.access = access
+        guard let root else { return }
+        rootPresenter = FolderPresenter(url: root) { [weak self] in self?.scheduleRefresh() }
         if location == .iCloud { startMetadataQuery() }
         refresh()
+    }
+
+    /// Whether something changed in the chosen folder, or it came back or went away.
+    private func look() {
+        guard !isLooking, moving == nil, UIApplication.shared.applicationState != .background else { return }
+        isLooking = true
+        let root = rootURL, known = watched
+        Task.detached(priority: .utility) {
+            var back: LibraryFolder.Access?
+            var now: String?
+            if let root { now = LibraryFolder.isThere(root) ? LibraryWatch.library(root) : nil } else { back = LibraryFolder.saved?.open() }
+            let (found, access) = (now, back)
+            await MainActor.run {
+                self.isLooking = false
+                guard self.rootURL == root, self.moving == nil, let folder = LibraryFolder.saved else { return }
+                if root == nil {
+                    if let access { self.show(folder, access) }
+                } else if found == nil {
+                    self.show(folder, nil)
+                } else if found != known, self.watched == known {
+                    self.refresh()
+                }
+            }
+        }
+    }
+
+    // MARK: - Choosing the folder
+
+    /// A folder just picked, before it is used.
+    struct Choice {
+        fileprivate var folder: LibraryFolder
+        fileprivate var access: LibraryFolder.Access
+        var name: String { folder.name }
+    }
+
+    /// How many notebooks can be taken along, with those that can be recovered.
+    var movable: Int { notebooks.count + deleted.count }
+
+    /// Nil if it is the present one, or can not be used.
+    func choice(_ picked: URL) async -> Choice? {
+        do {
+            let (folder, access) = try await Task.detached { try LibraryFolder.pick(picked) }.value
+            func isSame(_ other: URL?) -> Bool { other?.resolvingSymlinksInPath().standardizedFileURL == access.root.resolvingSymlinksInPath().standardizedFileURL }
+            if isSame(rootURL) { return nil }
+            if isSame(ownRoot) {
+                await useOwnFolder(takes: true)
+                return nil
+            }
+            return Choice(folder: folder, access: access)
+        } catch {
+            folderError = "This folder can not be used: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// `takes`: with the notebooks shown now. They are moved from the app's own
+    /// folder, but only copied from a shared one, where other devices have them.
+    func use(_ choice: Choice, takes: Bool) async {
+        if takes { await take(to: choice.access.root) }
+        choice.folder.save()
+        show(choice.folder, choice.access)
+    }
+
+    func useOwnFolder(takes: Bool) async {
+        guard let ownRoot, LibraryFolder.saved != nil else { return }
+        if takes { await take(to: ownRoot) }
+        LibraryFolder.forget()
+        show(ownRoot, ownLocation)
+    }
+
+    private func take(to root: URL) async {
+        guard let from = rootURL, let location else { return }
+        moving = (0, movable)
+        let removes = location == ownLocation
+        let outcome = await Task.detached(priority: .userInitiated) {
+            LibraryTransfer.run(from: from, to: root, removes: removes) { done, count in
+                Task { @MainActor in if self.moving != nil { self.moving = (done, count) } }
+            }
+        }.value
+        moving = nil
+        if let reason = outcome.reason {
+            let n = outcome.failed.count
+            folderError = n == 0 ? reason : "\(n == 1 ? "A notebook" : "\(n) notebooks") stayed where they were, nothing is lost: \(reason)"
+        }
     }
 
     /// iCloud: watch the container so notebooks from other devices are
@@ -157,6 +290,8 @@ final class NotebookStore: ObservableObject {
             var rendered: [URL: (key: String, image: UIImage, isCover: Bool)] = [:]
             var entries: [String: FolderLibrary.Entry]?
             var error: NSError?
+            // Before reading: what comes in meanwhile is seen the next time.
+            let watched = LibraryWatch.library(root)
             NSFileCoordinator().coordinate(readingItemAt: root, options: [], error: &error) { url in
                 entries = FolderLibrary.read(url)
                 let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
@@ -176,6 +311,7 @@ final class NotebookStore: ObservableObject {
                     }
                 }
             }
+            for nb in found { PackageConflicts.resolve(nb.url) }
             found.sort { $0.info.modified > $1.info.modified }
             let result = found.filter { !$0.info.isDeleted }
             let deleted = found.filter(\.info.isDeleted).sorted { $0.info.deleted > $1.info.deleted }
@@ -184,6 +320,7 @@ final class NotebookStore: ObservableObject {
             await MainActor.run {
                 guard number > self.appliedRefresh else { return }
                 self.appliedRefresh = number
+                self.watched = watched
                 if let folders { self.library = folders }
                 self.thumbnails = images
                 self.deleted = deleted

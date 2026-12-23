@@ -9,7 +9,8 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | Path | Role |
 | --- | --- |
 | `Notation/Core/CoreNotebook.swift` | Swift wrapper over the C ABI (`core/notation-ffi/include/notation_core.h`, imported as module `NotationCoreFFI`) |
-| `Notation/Storage/NotebookStore.swift` | notebooks folder (iCloud Drive container or local Documents), list, create, rename, delete |
+| `Notation/Storage/NotebookStore.swift` | notebooks folder (the chosen one, iCloud Drive container or local Documents), list, create, rename, delete |
+| `Notation/Storage/LibraryFolder.swift`, `Notation/UI/LibraryLocationView.swift` | the folder chosen for the notebooks: access, moving notebooks there, changes made by a sync service |
 | `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
 | `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
 | `Notation/Storage/DocumentSearch.swift` | text search in imported documents and text boxes |
@@ -70,7 +71,29 @@ returns one), they live in its `Documents` folder, visible in iCloud Drive as
 "Notation"; otherwise in the app's local Documents (visible in Files under
 On My iPad > Notation). The list shows which one is in use.
 
-iCloud needs a paid Apple Developer team (personal teams cannot use iCloud).
+### A folder of choice
+
+Settings > Notebooks takes any folder instead, for example one in iCloud Drive or
+one that another service keeps in sync. No paid team is needed. With the same
+folder chosen on each device, all have the same notebooks.
+
+- An empty folder, one with notebooks, or one named "Notation" is used as it is; in
+  one with other things a folder "Notation" is made.
+- The folder is remembered with a security-scoped bookmark. If it can not be
+  reached the list says so and nothing can be made meanwhile: the app does not
+  fall back to another place. It comes back by itself.
+- Notebooks can be taken along. Each is copied (`nt_package_merge`), joined with the
+  same one if it is there, checked, and only then removed from the app's own
+  folder. From a chosen folder they are only copied: other devices use it. One
+  that can not be joined stays where it was, with the reason.
+- Not every service tells the system about its changes, so names and sizes of the
+  logs are compared every 5 seconds in the list and every 3 in an open notebook.
+- iCloud Drive takes a package for one document and can set a version of it aside;
+  these are joined with the notebook when the list is read (`PackageConflicts`).
+
+### The app's own iCloud container
+
+The container needs a paid Apple Developer team (personal teams cannot use iCloud).
 To enable it:
 
 1. In the developer portal, Identifiers > `design.tinyworkshop.notation` > enable
@@ -85,6 +108,7 @@ To enable it:
 | Argument | Effect |
 | --- | --- |
 | `-testLibrary <name>` | use a library of its own, in the caches folder, not the user's |
+| `-chooseLibrary <path>` | choose that folder for the notebooks and move them there; `own`: go back to the app's, with a copy. Use it with `-testLibrary` |
 | `-openFirst YES` | open the most recent notebook at launch (creates "Sample" if none) |
 | `-selftest YES` | draw synthetic strokes (pressure 0.01-0.23, tilt, highlighter, partial erase) through the core |
 | `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
@@ -116,7 +140,7 @@ To enable it:
 | `-showNew YES` | open the sheet for a new notebook |
 | `-showCover <title>` | open the cover of the notebook with that title |
 | `-coverDemo YES` | make a folder with a notebook for every cover design |
-| `-showSettings <screen>` | open the settings: `main`, `interfaceFont`, `folderFont` or `icon` |
+| `-showSettings <screen>` | open the settings: `main`, `library`, `interfaceFont`, `folderFont` or `icon` |
 | `-font.interface <font>`, `-font.folders <font>` | use a font, e.g. `rounded`, `serif`, `"Avenir Next"` (`interface` for folders: the same) |
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
@@ -310,7 +334,9 @@ xcodebuild -project Notation.xcodeproj -scheme Notation \
   arrow Shift-Cmd-S, undo, find, zoom, pages. Copy, cut,
   paste and delete act on the lasso selection, paste where the pointer is.
 - The app is sandboxed (`Notation-Mac.entitlements`): without iCloud, notebooks
-  are in the Documents folder of its container, apart from those of the iPad.
+  are in the Documents folder of its container, apart from those of the iPad, unless
+  the same folder is chosen on both. The `bookmarks.app-scope` entitlement lets the
+  app back into it at the next launch.
 
 ## Search
 
