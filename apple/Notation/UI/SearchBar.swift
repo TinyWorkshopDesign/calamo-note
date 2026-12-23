@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Search in the text of the imported documents and the text boxes: field, count, previous and
+/// Search in the imported documents, the handwriting and the text boxes: field, count, previous and
 /// next, and a list of the results with the text around them.
 struct SearchBar: View {
     @ObservedObject var search: PageSearch
@@ -17,7 +17,7 @@ struct SearchBar: View {
         HStack(spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search in PDF", text: $search.query)
+                TextField("Search", text: $search.query)
                     .focused($focused)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -44,7 +44,7 @@ struct SearchBar: View {
             VStack(alignment: .trailing, spacing: 1) {
                 if !status.isEmpty { Text(status).appFont(.subheadline, digits: true) }
                 if let p = search.scanning {
-                    Text("Reading scans \(p.done + 1)/\(p.total)").appFont(.caption1, digits: true)
+                    Text("Reading pages \(p.done + 1)/\(p.total)").appFont(.caption1, digits: true)
                 }
             }
             .foregroundStyle(.secondary)
@@ -76,7 +76,7 @@ struct SearchBar: View {
 
     private var status: String {
         if search.hits.isEmpty {
-            if search.hasNoText { return "No text in the PDF" }
+            if search.hasNoText { return "No text found" }
             return search.isSearching || search.query.isEmpty ? "" : "Not found"
         }
         let count = search.hits.count >= PageSearch.limit ? "\(PageSearch.limit)+" : "\(search.hits.count)"

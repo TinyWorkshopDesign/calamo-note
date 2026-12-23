@@ -20,6 +20,8 @@ final class NotebookSession: NSObject, ObservableObject {
     /// Text to show when the notebook opens, found from the library.
     var found: FoundText?
 
+    /// `PageInfo.ink` of the pages when it was opened.
+    private let inkBefore: [String: UInt64]
     private var flushScheduled = false
     private var reloadScheduled = false
     private var isOpen = true
@@ -48,7 +50,9 @@ final class NotebookSession: NSObject, ObservableObject {
     private init(url: URL, core: CoreNotebook) {
         self.url = url
         self.core = core
-        self.info = core.info
+        let info = core.info
+        self.info = info
+        inkBefore = Dictionary(info.pages.map { ($0.id, $0.ink) }, uniquingKeysWith: { a, _ in a })
         super.init()
         NSFileCoordinator.addFilePresenter(self)
         startDownloadingLogs()
@@ -66,9 +70,20 @@ final class NotebookSession: NSObject, ObservableObject {
         guard isOpen else { return }
         textEditing?.finishText()
         flush()
+        readWriting()
         isOpen = false
         watch?.invalidate()
         NSFileCoordinator.removeFilePresenter(self)
+    }
+
+    /// Reads what was written, so that searches find it at once.
+    private func readWriting() {
+        let written = info.pages.filter { $0.ink != 0 && $0.ink != inkBefore[$0.id] }.map { ($0, core.inkLines($0.id)) }
+        guard !written.isEmpty else { return }
+        let id = info.id
+        Task.detached(priority: .utility) {
+            for (page, lines) in written { _ = await HandwritingReader.shared.read(page, lines: lines, of: id) }
+        }
     }
 
     // MARK: - Edits

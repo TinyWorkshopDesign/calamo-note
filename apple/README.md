@@ -14,12 +14,13 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/FileDrop.swift` | PDFs and notebooks dragged from other apps, or given to open |
 | `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
 | `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
-| `Notation/Storage/DocumentSearch.swift` | text search in imported documents and text boxes |
+| `Notation/Storage/DocumentSearch.swift` | text search in imported documents, handwriting and text boxes |
 | `Notation/Storage/ScanDocument.swift`, `Notation/UI/DocumentCamera.swift` | document camera, photos to PDF |
-| `Notation/Storage/LibrarySearch.swift`, `Notation/UI/LibraryResults.swift` | search of the whole library: titles and documents |
+| `Notation/Storage/LibrarySearch.swift`, `Notation/UI/LibraryResults.swift` | search of the whole library: titles and contents |
 | `Notation/UI/AppCommands.swift` | menu bar and keyboard shortcuts |
 | `Notation/UI/TextFormatMenu.swift`, `Notation/Canvas/TextFormatting.swift` | formatting of text: menus and options, and the changes themselves |
 | `Notation/UI/PointerDevice.swift` | whether a mouse is connected |
+| `Notation/Storage/Handwriting.swift` | on-device text recognition of handwriting, its cache and search |
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
@@ -169,7 +170,7 @@ opens a preview.
 | `-testTurn <n>` | turn the page in view clockwise by n quarter turns |
 | `-testTwist <degrees>`, `-testHold <s>` | turn it as two fingers would, holding before they lift |
 | `-testClick YES` | open the right click menu |
-| `-testSearch <text>` | search the imported documents and the text boxes |
+| `-testSearch <text>` | search the imported documents, the handwriting and the text boxes |
 | `-testText YES` | add text boxes in several styles, on a page without any |
 | `-testFormat YES\|selected` | write and format a text box, then also as a selected box; what is not as expected is written in `format.txt`, in the caches folder |
 | `-testTextMenu <n>` | open the right click menu of the n-th text box of the page |
@@ -386,17 +387,15 @@ xcodebuild -project Notation.xcodeproj -scheme Notation \
 In the library, the field at the top searches every place but Recently Deleted:
 
 - Names of folders and titles of notebooks that have all the words, at once; then
-  the text of the imported documents and of the text boxes, notebook by notebook,
-  at most 100 results
-  each. A result opens the notebook there, with its own search open.
+  the text of the imported documents, of the handwriting and of the text boxes,
+  notebook by notebook, at most 100 results each. A result opens the notebook there, with its own search open.
 - The text of each PDF is read once per device and kept in the app's caches;
-  scanned pages not read yet are recognized last, as below. Handwriting is not
-  searched.
+  handwritten and scanned pages not read yet are recognized last, as below.
 
 In a notebook:
 
-- The magnifying glass (Cmd-F), shown when a notebook has imported pages
-  or text boxes, searches their text ignoring case, accents and line breaks. It starts from the
+- The magnifying glass (Cmd-F), shown when a notebook has imported pages,
+  handwriting or text boxes, searches their text ignoring case, accents and line breaks. It starts from the
   page in view and wraps around; previous / next (Cmd-G) and a list of the
   results with their context. At most 500 results.
 - Runs in the background, one page at a time, and is cancelled when the text
@@ -406,8 +405,23 @@ In a notebook:
   text, from the page in view on, one at a time at low priority, pausing when
   the device is hot. The text read is kept in the app's caches, not in the
   notebook, so each page is read once per device (again if the system clears
-  the caches). Pages scanned sideways are found once turned upright;
-  handwriting may not be found.
+  the caches). Pages scanned sideways are found once turned upright.
+
+Handwriting (`core/notation-core/src/writing.rs`, `Storage/Handwriting.swift`):
+
+- The core splits the strokes of a page in lines, without highlighters, rules and
+  large drawings. Each line is drawn in black on white with a pen of constant width,
+  in three sizes, and recognized each time with its second and third guesses: which
+  words come out right changes with the size, so a search looks in all the readings.
+  A place found in several counts once. Results show the reading that matched.
+- `ink` in the information of a page, and the key of each line, come from the ids of
+  their strokes, which never change. What was read is kept in the app's caches with
+  them; when a page changes only its new lines are read again.
+- Pages written on are read when their notebook is closed; the others during the
+  first search, before the scans. The system prepares its model the first time, which
+  can take half a minute.
+- It is meant for finding, not for turning notes into text: some words are wrong in
+  every reading, short ones above all.
 
 ## Pages and export
 

@@ -35,7 +35,7 @@ struct SearchHit: Identifiable, Equatable {
             return TextLayout(now).rects(for: box.range).map { $0.applying(now.toPage) }
         }
         var rects = rects, size = pageSize
-        for _ in 0..<(((page.background?.turns ?? turns) - turns + 4) % 4) {
+        for _ in 0..<((page.turns - turns + 4) % 4) {
             let height = size.height
             rects = rects.map { CGRect(x: height - $0.maxY, y: $0.minX, width: $0.height, height: $0.width) }
             size = CGSize(width: size.height, height: size.width)
@@ -214,8 +214,8 @@ actor DocumentText {
 }
 
 /// The search of an open notebook: runs in the background, page by page, and
-/// starts again when the text changes. Pages with text come first; then scanned
-/// pages are recognized one by one, and their results join the others.
+/// starts again when the text changes. Pages with text come first; then handwritten
+/// and scanned pages are recognized one by one, and their results join the others.
 @MainActor
 final class PageSearch: ObservableObject {
     static let limit = 500
@@ -231,7 +231,7 @@ final class PageSearch: ObservableObject {
     /// The occurrence shown.
     @Published var current: SearchHit.ID?
     @Published private(set) var isSearching = false
-    /// Scanned pages being recognized.
+    /// Scanned and handwritten pages being recognized.
     @Published private(set) var scanning: Progress?
     /// No page has any text.
     @Published private(set) var hasNoText = false
@@ -305,7 +305,7 @@ final class PageSearch: ObservableObject {
         var found: [Int: [SearchHit]] = [:]
         var count = 0, shown = 0
         var anyText = false, anyMissing = false
-        var scans: [Int] = []
+        var scans: [Int] = [], written: [Int] = []
         var lastUpdate = ContinuousClock.now
 
         for (rank, page) in pages.enumerated() {
@@ -317,6 +317,18 @@ final class PageSearch: ObservableObject {
                 if !hits.isEmpty {
                     found[rank] = hits
                     count += hits.count
+                }
+            }
+            if page.ink != 0 {
+                if let writing = await HandwritingReader.shared.known(page, of: session.info.id) {
+                    if !writing.isEmpty { anyText = true }
+                    let hits = q.map { writing.search($0, on: page, limit: Self.limit - count) } ?? []
+                    if !hits.isEmpty {
+                        found[rank, default: []] += hits
+                        count += hits.count
+                    }
+                } else {
+                    written.append(rank)
                 }
             }
             guard let bg = page.background else { continue }
@@ -342,18 +354,28 @@ final class PageSearch: ObservableObject {
         guard !Task.isCancelled else { return }
         show(found)
 
-        for (n, rank) in scans.enumerated() {
-            guard count < Self.limit, let bg = pages[rank].background else { break }
-            scanning = Progress(done: n, total: scans.count)
+        let unread = written.map { (rank: $0, isWritten: true) } + scans.map { (rank: $0, isWritten: false) }
+        for (n, (rank, isWritten)) in unread.enumerated() {
+            guard count < Self.limit else { break }
+            scanning = Progress(done: n, total: unread.count)
             // Let a hot device cool down.
             while ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue, !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
             }
             guard !Task.isCancelled else { return }
-            await text.recognize(bg)
-            if !anyText { anyText = await text.hasText(bg) }
-            if let q {
-                let hits = await text.search(pages[rank], for: q, limit: Self.limit - count)
+            var hits: [SearchHit] = []
+            if isWritten {
+                // It may have been written on, or deleted, meanwhile.
+                guard let page = session.info.pages.first(where: { $0.id == pages[rank].id }) else { continue }
+                let writing = await HandwritingReader.shared.read(page, lines: session.core.inkLines(page.id), of: session.info.id)
+                if !writing.isEmpty { anyText = true }
+                if let q { hits = writing.search(q, on: page, limit: Self.limit - count) }
+            } else if let bg = pages[rank].background {
+                await text.recognize(bg)
+                if !anyText { anyText = await text.hasText(bg) }
+                if let q { hits = await text.search(pages[rank], for: q, limit: Self.limit - count) }
+            }
+            if q != nil {
                 if !hits.isEmpty {
                     guard !Task.isCancelled else { return }
                     found[rank, default: []] += hits

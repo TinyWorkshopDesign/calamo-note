@@ -88,19 +88,26 @@ actor DocumentIndex {
 
     /// Occurrences in some pages of a notebook, given with their number, and the
     /// pages whose text has to be recognized first.
-    func search(_ pages: [(number: Int, page: PageInfo)], of package: URL, for query: String, limit: Int) async
-        -> (found: [LibrarySearch.Match], scans: [(number: Int, page: PageInfo)]) {
+    func search(_ pages: [(number: Int, page: PageInfo)], of package: URL, id: String, for query: String, limit: Int) async
+        -> (found: [LibrarySearch.Match], scans: [LibrarySearch.Unread]) {
         var found: [LibrarySearch.Match] = []
-        var unread: [(number: Int, page: PageInfo)] = []
+        var unread: [LibrarySearch.Unread] = []
         for (number, page) in pages {
             if Task.isCancelled || found.count >= limit { break }
             // Text boxes come before what is in the document.
             for (n, hit) in DocumentText.searchTexts(page, for: query, limit: limit - found.count).enumerated() {
                 found.append(.init(id: hit.id, pageID: page.id, page: number, location: n - 1_000_000, before: hit.before, match: hit.match, after: hit.after))
             }
+            if page.ink != 0 {
+                if let writing = await HandwritingReader.shared.known(page, of: id) {
+                    found += LibrarySearch.matches(writing.search(query, on: page, limit: limit - found.count), page: number)
+                } else {
+                    unread.append(.init(number: number, page: page, isWritten: true))
+                }
+            }
             guard let bg = page.background else { continue }
             guard let (text, isScan) = await text(package: package, background: bg) else { continue }
-            if isScan { unread.append((number, page)) }
+            if isScan { unread.append(.init(number: number, page: page, isWritten: false)) }
             let ns = text as NSString
             for r in DocumentText.occurrences(of: query, in: ns, limit: limit - found.count) {
                 let around = DocumentText.context(of: r, in: ns)
@@ -122,7 +129,7 @@ actor DocumentIndex {
 
 /// The search of the library: titles are compared at once; the text of imported
 /// documents is searched in the background, notebook by notebook, and starts
-/// again when the text changes. Scanned pages not read yet come last.
+/// again when the text changes. Handwritten and scanned pages not read yet come last.
 @MainActor
 final class LibrarySearch: ObservableObject {
     /// An occurrence in a document.
@@ -135,6 +142,20 @@ final class LibrarySearch: ObservableObject {
         var before: String
         var match: String
         var after: String
+    }
+
+    /// Occurrences in handwriting, between the text boxes and the document.
+    nonisolated static func matches(_ hits: [SearchHit], page: Int) -> [Match] {
+        hits.enumerated().map { n, hit in
+            Match(id: hit.id, pageID: hit.pageID, page: page, location: n - 500_000, before: hit.before, match: hit.match, after: hit.after)
+        }
+    }
+
+    /// A page to be recognized: its handwriting, or the scan it is on.
+    struct Unread {
+        var number: Int
+        var page: PageInfo
+        var isWritten: Bool
     }
 
     struct Found: Identifiable, Equatable {
@@ -151,7 +172,7 @@ final class LibrarySearch: ObservableObject {
     @Published var query = ""
     @Published private(set) var found: [Found] = []
     @Published private(set) var isSearching = false
-    /// Scanned pages being recognized.
+    /// Scanned and handwritten pages being recognized.
     @Published private(set) var scanning: PageSearch.Progress?
 
     private var task: Task<Void, Never>?
@@ -196,38 +217,51 @@ final class LibrarySearch: ObservableObject {
     private func run(_ q: String, in notebooks: [NotebookSummary]) async {
         let index = DocumentIndex.shared
         var results: [Int: [Match]] = [:]
-        var scans: [(rank: Int, number: Int, page: PageInfo)] = []
+        var scans: [(rank: Int, unread: Unread)] = []
         func show() { found = results.sorted { $0.key < $1.key }.map { Found(url: notebooks[$0.key].url, matches: $0.value) } }
 
         for (rank, nb) in notebooks.enumerated() {
             guard !Task.isCancelled else { return }
             let pages = nb.info.pages.enumerated().map { (number: $0.offset + 1, page: $0.element) }
-            let (matches, unread) = await index.search(pages, of: nb.url, for: q, limit: Self.limit)
+            let (matches, unread) = await index.search(pages, of: nb.url, id: nb.info.id, for: q, limit: Self.limit)
             guard !Task.isCancelled else { return }
-            scans += unread.map { (rank, $0.number, $0.page) }
+            scans += unread.map { (rank, $0) }
             if !matches.isEmpty {
                 results[rank] = matches
                 show()
             }
         }
+        // Handwriting first, then scans.
+        scans = scans.filter(\.unread.isWritten) + scans.filter { !$0.unread.isWritten }
         for (n, scan) in scans.enumerated() {
-            guard let bg = scan.page.background, results[scan.rank, default: []].count < Self.limit else { continue }
+            let (number, page) = (scan.unread.number, scan.unread.page)
+            guard results[scan.rank, default: []].count < Self.limit else { continue }
             scanning = .init(done: n, total: scans.count)
             // Let a hot device cool down.
             while ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue, !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
             }
             guard !Task.isCancelled else { return }
-            let package = notebooks[scan.rank].url
-            await index.recognize(package: package, background: bg)
-            let (matches, _) = await index.search([(scan.number, scan.page)], of: package, for: q, limit: Self.limit)
+            let nb = notebooks[scan.rank]
+            var known = results[scan.rank, default: []]
+            let matches: [Match]
+            if scan.unread.isWritten {
+                let writing = await HandwritingReader.shared.read(page, in: nb.url)
+                matches = Self.matches(writing?.search(q, on: page, limit: Self.limit) ?? [], page: number)
+            } else if let bg = page.background {
+                await index.recognize(package: nb.url, background: bg)
+                matches = await index.search([(number, page)], of: nb.url, id: nb.info.id, for: q, limit: Self.limit).found
+                // The little text it had may have been found already.
+                known.removeAll { $0.page == number }
+            } else {
+                continue
+            }
             guard !Task.isCancelled else { return }
-            // The little text it had may have been found already.
-            let known = results[scan.rank, default: []].filter { $0.page != scan.number }
             guard !matches.isEmpty else { continue }
             results[scan.rank] = Array((known + matches).sorted { ($0.page, $0.location) < ($1.page, $1.location) }.prefix(Self.limit))
             show()
         }
+        await HandwritingReader.shared.closeNotebook()
         scanning = nil
         isSearching = false
     }

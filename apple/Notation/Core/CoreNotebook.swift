@@ -86,6 +86,10 @@ struct PageInfo: Decodable, Identifiable, Equatable {
     var template: PageTemplate
     var revision: UInt64
     var strokeCount: Int
+    /// Changes with the handwriting; 0 if there is none.
+    var ink: UInt64
+    /// Clockwise quarter turns (0...3) it is shown with.
+    var turns: Int
     /// As shown: width and height are swapped if the page is on its side.
     var paper: PaperInfo
     var background: BackgroundInfo?
@@ -95,9 +99,9 @@ struct PageInfo: Decodable, Identifiable, Equatable {
     /// Whether there is anything to draw over the paper or the document.
     var isWritten: Bool { strokeCount > 0 || !texts.isEmpty }
     /// Whether there may be text to search.
-    var hasSearchableText: Bool { background != nil || !texts.isEmpty }
+    var hasSearchableText: Bool { background != nil || !texts.isEmpty || ink != 0 }
 
-    private enum Keys: String, CodingKey { case id, template, revision, strokeCount, paper, rotation, background, texts }
+    private enum Keys: String, CodingKey { case id, template, revision, strokeCount, ink, paper, rotation, background, texts }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -105,11 +109,23 @@ struct PageInfo: Decodable, Identifiable, Equatable {
         template = try c.decode(PageTemplate.self, forKey: .template)
         revision = try c.decode(UInt64.self, forKey: .revision)
         strokeCount = try c.decode(Int.self, forKey: .strokeCount)
+        ink = try c.decode(UInt64.self, forKey: .ink)
+        turns = try c.decode(Int.self, forKey: .rotation) / 90
         paper = try c.decode(PaperInfo.self, forKey: .paper)
         background = try c.decodeIfPresent(BackgroundInfo.self, forKey: .background)
-        background?.turns = try c.decode(Int.self, forKey: .rotation) / 90
+        background?.turns = turns
         texts = try c.decodeIfPresent([TextBoxInfo].self, forKey: .texts) ?? []
     }
+}
+
+/// Strokes of a page that make a line of writing.
+struct InkLine {
+    /// The same as long as the line is.
+    var key: UInt64
+    /// Typical height of its letters.
+    var height: CGFloat
+    /// Points of the page as shown.
+    var strokes: [[CGPoint]]
 }
 
 struct NotebookInfo: Decodable, Equatable {
@@ -418,6 +434,24 @@ final class CoreNotebook {
     func snapStroke() -> Bool { nt_stroke_snap(raw) }
 
     func activeMesh() -> CoreMesh { CoreMesh(nt_stroke_active_mesh(raw)) }
+
+    /// The handwriting of a page, split in lines for text recognition.
+    func inkLines(_ page: String) -> [InkLine] {
+        guard let raw = nt_notebook_ink_lines(raw, page) else { return [] }
+        defer { nt_ink_lines_free(raw) }
+        let all = raw.pointee
+        var stroke = 0, point = 0
+        return (0..<all.line_count).map { i in
+            let line = all.lines[i]
+            let strokes = (0..<Int(line.stroke_count)).map { _ in
+                let from = point
+                point += Int(all.point_counts[stroke])
+                stroke += 1
+                return (from..<point).map { CGPoint(x: CGFloat(all.xy[2 * $0]), y: CGFloat(all.xy[2 * $0 + 1])) }
+            }
+            return InkLine(key: line.key, height: CGFloat(line.height), strokes: strokes)
+        }
+    }
 
     func pageMesh(_ page: String) -> CoreMesh { CoreMesh(nt_notebook_page_mesh(raw, page)) }
 

@@ -437,7 +437,6 @@ struct NotebookView: View {
 
             ToolPanel(tools: tools, scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() }) {
                 insertMenu
-                // Handwriting is not searched.
                 if pages.contains(where: \.hasSearchableText) {
                     Button { searching ? endSearch() : beginSearch() } label: { BarIcon(symbol: "magnifyingglass") }
                         .accessibilityLabel("Search")

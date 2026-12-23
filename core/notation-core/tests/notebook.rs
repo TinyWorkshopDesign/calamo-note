@@ -808,3 +808,47 @@ fn clicks_select_what_is_on_top() {
     assert!(nb.select_at(&page, (90.0, 150.0), 4.0, true));
     assert_eq!((nb.selection_count(), nb.selection_page()), (0, None));
 }
+
+fn at(x: f32, y: f32) -> RawSample {
+    RawSample { x, y, pressure: 0.15, altitude: 1.2, azimuth: 0.3, timestamp: 0.0 }
+}
+
+/// A slash as high as a letter, from x, y.
+fn letter(nb: &mut Notebook, page: &str, x: f32, y: f32) {
+    assert!(nb.begin_stroke(page, PEN));
+    nb.add_samples(&[at(x, y), at(x + 6.0, y + 10.0)]);
+    nb.end_stroke().unwrap();
+}
+
+#[test]
+fn writing_is_split_in_lines_and_its_key_follows_it() {
+    let dir = temp_dir("writing");
+    let mut nb = Notebook::create(&dir, "a", "id", "t", PageTemplate::Lined).unwrap();
+    let page = nb.page_ids()[0].clone();
+    assert_eq!((nb.info().pages[0].ink, nb.writing(&page).len()), (0, 0));
+    for y in [100.0, 130.0] {
+        for x in [50.0, 60.0, 70.0] {
+            letter(&mut nb, &page, x, y);
+        }
+    }
+    let ink = nb.info().pages[0].ink;
+    let lines = nb.writing(&page);
+    assert_eq!(lines.iter().map(|(_, s)| s.len()).collect::<Vec<_>>(), [3, 3]);
+    let first = lines[0].0.key;
+
+    // Only the line written in changes; undone, both are as before.
+    letter(&mut nb, &page, 80.0, 130.0);
+    let now = nb.writing(&page);
+    assert_eq!(now[0].0.key, first);
+    assert_ne!(nb.info().pages[0].ink, ink);
+    nb.undo();
+    assert_eq!(nb.info().pages[0].ink, ink);
+
+    // Highlighters are not writing; the key is the same when opened again.
+    let hl = StrokeStyle { tool: Tool::Highlighter, ..PEN };
+    nb.begin_stroke(&page, hl);
+    nb.add_samples(&[at(50.0, 100.0), at(90.0, 100.0)]);
+    nb.end_stroke().unwrap();
+    nb.flush().unwrap();
+    assert_eq!(Notebook::open(&dir, "b").unwrap().info().pages[0].ink, ink);
+}

@@ -96,6 +96,56 @@ fn out_mesh(mesh: Mesh) -> *mut NtMesh {
     Box::into_raw(b) as *mut NtMesh
 }
 
+#[repr(C)]
+pub struct NtInkLine {
+    pub key: u64,
+    pub height: f32,
+    pub stroke_count: u32,
+}
+
+#[repr(C)]
+pub struct NtInkLines {
+    pub lines: *const NtInkLine,
+    pub line_count: usize,
+    pub point_counts: *const u32,
+    pub xy: *const f32,
+}
+
+#[repr(C)]
+struct InkLinesBox {
+    header: NtInkLines,
+    lines: Vec<NtInkLine>,
+    point_counts: Vec<u32>,
+    xy: Vec<f32>,
+}
+
+/// The handwriting of a page as shown, split in lines.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_ink_lines(nb: *const NtNotebook, page: *const c_char) -> *mut NtInkLines {
+    let mut b = Box::new(InkLinesBox {
+        header: NtInkLines { lines: ptr::null(), line_count: 0, point_counts: ptr::null(), xy: ptr::null() },
+        lines: Vec::new(),
+        point_counts: Vec::new(),
+        xy: Vec::new(),
+    });
+    for (line, strokes) in str_arg(page).map(|p| (*nb).nb.writing(p)).unwrap_or_default() {
+        b.lines.push(NtInkLine { key: line.key, height: line.height, stroke_count: strokes.len() as u32 });
+        for s in strokes {
+            b.point_counts.push(s.points.len() as u32);
+            b.xy.extend(s.points.iter().flat_map(|p| [p.x, p.y]));
+        }
+    }
+    b.header = NtInkLines { lines: b.lines.as_ptr(), line_count: b.lines.len(), point_counts: b.point_counts.as_ptr(), xy: b.xy.as_ptr() };
+    Box::into_raw(b) as *mut NtInkLines
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_ink_lines_free(l: *mut NtInkLines) {
+    if !l.is_null() {
+        drop(Box::from_raw(l as *mut InkLinesBox));
+    }
+}
+
 fn style(s: NtStyle) -> StrokeStyle {
     StrokeStyle {
         tool: Tool::from_index(s.tool),

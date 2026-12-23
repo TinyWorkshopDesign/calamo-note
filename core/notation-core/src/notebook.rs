@@ -14,6 +14,7 @@ use crate::ops::{merged, Change, Op, OpId, StrokeRecord};
 use crate::placement::{turned_paper, Placement};
 use crate::store::{self, Manifest};
 use crate::text::TextBox;
+use crate::writing::{self, InkLine};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io;
@@ -58,6 +59,8 @@ pub struct PageInfo {
     pub template: PageTemplate,
     pub revision: u64,
     pub stroke_count: usize,
+    /// Changes with the handwriting: see `writing::ink_key`.
+    pub ink: u64,
     /// Paper as shown (width and height swapped if the page is on its side).
     pub paper: Paper,
     /// Clockwise degrees the page is turned by: 0, 90, 180 or 270.
@@ -144,6 +147,10 @@ fn stroke_mesh<'a>(cache: &'a mut HashMap<String, (Placement, Mesh)>, e: &Stroke
 
 fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg.to_owned())
+}
+
+fn is_writing(s: &&Stroke) -> bool {
+    !s.style.tool.is_highlighter()
 }
 
 impl Notebook {
@@ -727,6 +734,14 @@ impl Notebook {
         out
     }
 
+    /// The handwriting of a page, as shown, split in lines for text recognition.
+    pub fn writing(&self, page: &str) -> Vec<(InkLine, Vec<&Stroke>)> {
+        let Some(p) = self.doc.page(page) else { return Vec::new() };
+        let strokes: Vec<&Stroke> = self.doc.page_strokes(p).filter(is_writing).collect();
+        let lines = writing::lines(&strokes, p.turns.value);
+        lines.into_iter().map(|l| (l.clone(), l.strokes.iter().map(|i| strokes[*i]).collect())).collect()
+    }
+
     pub fn info(&self) -> NotebookInfo {
         let listing = |c: &Change| {
             matches!(c, Change::SetFolder { .. } | Change::SetCover { .. } | Change::SetDeleted { .. } | Change::SetFavorite { .. })
@@ -761,6 +776,7 @@ impl Notebook {
                     background: p.background.clone(),
                     revision: p.revision,
                     stroke_count: self.doc.page_strokes(p).count(),
+                    ink: writing::ink_key(self.doc.page_strokes(p).filter(is_writing), p.turns.value),
                     texts: self.doc.page_texts(p).collect(),
                 })
                 .collect(),
