@@ -58,7 +58,7 @@ final class TextBoxEditor: UIView, UITextViewDelegate {
     /// Escape.
     var onDone: () -> Void = {}
 
-    static let minWidth: CGFloat = 24
+    static let minWidth = TextBoxInfo.minWidth
 
     init(_ box: TextBoxInfo, paper: CGSize, pageOrigin: CGPoint, zoom: CGFloat) {
         base = box

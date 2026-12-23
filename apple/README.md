@@ -30,6 +30,8 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Canvas/Covers.swift`, `Notation/UI/CoverPicker.swift`, `Notation/UI/CoverZoom.swift` | notebook covers: title over the core's drawing, choice |
 | `Notation/Canvas/Renderer.swift` | Metal: `CAMetalLayer`, 4x MSAA, depth test per stroke, shader compiled at runtime |
 | `Notation/UI/` | notebook list, bars, tool presets, choice of the app icon |
+| `Notation/Canvas/Exporter.swift` | pages as PDF or PNG |
+| `QuickLook/` | the extensions that draw icons and previews of notebooks in Finder and Files |
 | `Notation/Assets.xcassets` | app icons, written by `scripts/render-app-icons.swift`: do not edit by hand |
 
 ## Build
@@ -118,6 +120,27 @@ To enable it:
   app does not make itself the default for them (`LSHandlerRank: Alternate`).
 - Each drop target has one `listDrop`, which takes both what is dragged in the app
   (text, `ListDrag`) and files: of two drop modifiers on a view only one works.
+
+## Icons and previews in Finder and Files
+
+Two Quick Look extensions, embedded in the app, draw notebooks with the app's own
+code (the files are listed in the `QuickLook` template of `project.yml`):
+
+- `NotationThumbnails`: the icon is the cover or the first page. Packages are named
+  with a code, so the title is written on it when the cover does not show it.
+- `NotationPreview` (space bar in Finder): a PDF with the cover and up to 40 pages,
+  with the title of the notebook in the window.
+
+They only read. The system draws an icon again when the date of the package changes,
+and the date of a folder does not follow the logs in it: the list sets it to when the
+notebook was last changed (`NotebookStore.date`).
+
+The system finds the extensions once the app has been opened. On the Mac the service
+for icons (`com.apple.quicklook.ThumbnailsAgent`) picks an extension the first time it
+meets a type of file and keeps that choice while it runs: where notebooks were seen
+before the extension was installed, icons stay generic until the next login.
+`pluginkit -m -v | grep -i notation` lists the extensions; `qlmanage -p <package>`
+opens a preview.
 
 ## Launch arguments
 

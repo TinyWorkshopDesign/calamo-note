@@ -23,12 +23,12 @@ final class Thumbnails: @unchecked Sendable {
 
     /// Picture of a notebook for the list: its cover, or the first page.
     /// `complete` is false while a file it needs is not there. Thread safe; call off the main thread.
-    func picture(_ nb: CoreNotebook, info: NotebookInfo, package: URL) -> (image: UIImage?, isCover: Bool, complete: Bool) {
+    func picture(_ nb: CoreNotebook, info: NotebookInfo, package: URL, width: Int = pixelWidth) -> (image: UIImage?, isCover: Bool, complete: Bool) {
         var complete = true
         if !info.cover.isFirstPage {
             let photo = info.cover.asset.map { package.appendingPathComponent($0) }
             let title = info.title.isEmpty ? "Untitled" : info.title
-            if let cg = Covers.image(info.cover, title: title, notebook: info.id, photo: photo, width: Self.pixelWidth) {
+            if let cg = Covers.image(info.cover, title: title, notebook: info.id, photo: photo, width: width) {
                 return (UIImage(cgImage: cg, scale: 2, orientation: .up), true, true)
             }
             // A design of a newer version, or a photo not downloaded yet: the first page meanwhile.
@@ -36,7 +36,7 @@ final class Thumbnails: @unchecked Sendable {
         }
         // Document not downloaded yet: draw it again at the next refresh.
         if let bg = info.pages.first?.background, PdfAssets.page(package: package, background: bg) == nil { complete = false }
-        return (render(nb, info: info, package: package), false, complete)
+        return (render(nb, info: info, package: package, width: width), false, complete)
     }
 
     /// First page of a notebook that is not open.
@@ -46,9 +46,9 @@ final class Thumbnails: @unchecked Sendable {
     }
 
     /// First page of a notebook, for the list. Thread safe; call off the main thread.
-    func render(_ nb: CoreNotebook, info: NotebookInfo, package: URL) -> UIImage? {
+    func render(_ nb: CoreNotebook, info: NotebookInfo, package: URL, width: Int = pixelWidth) -> UIImage? {
         guard let page = info.pages.first else { return nil }
-        return render(nb, page: page, package: package, pixelWidth: Self.pixelWidth, imageScale: 2)
+        return render(nb, page: page, package: package, pixelWidth: width, imageScale: 2)
     }
 
     /// A page drawn offscreen with the canvas renderer, `pixelWidth` wide.
