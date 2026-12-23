@@ -11,6 +11,8 @@ struct LibrarySidebar: View {
     @AppStorage("notation.sidebar.closed") private var closedPaths = ""
     @State private var folderEdit: FolderEdit?
     @State private var deletedFolder: NotebookFolder?
+    /// Dropped to be made secure.
+    @State private var toProtect: [NotebookSummary] = []
 
     private var closed: Set<String> { Set(closedPaths.split(separator: "\n").map(String.init)) }
 
@@ -43,8 +45,12 @@ struct LibrarySidebar: View {
                 ForEach(folders.filter { f in !closed.contains { f.path.hasPrefix($0 + "/") } }) { f in
                     folderRow(f, hasInside: folders.contains { $0.parent == f.path }, isClosed: closed.contains(f.path))
                 }
+                row(.secure, "Secure Notes", icon: store.secureState == .unlocked ? "lock.open" : "lock", count: store.secure.count) { items in
+                    toProtect = store.notebooks(in: items)
+                    return !toProtect.isEmpty
+                }
+                .padding(.top, 18)
                 row(.deleted, "Recently Deleted", icon: "trash", count: store.deleted.count, drop: delete)
-                    .padding(.top, 18)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -53,6 +59,7 @@ struct LibrarySidebar: View {
         .barTitleFont()
         .navigationBarTitleDisplayMode(.inline)
         .folderEditing($folderEdit, deleting: $deletedFolder)
+        .protecting($toProtect)
     }
 
     private func row(_ place: ListRoute, _ name: String, icon: String, count: Int = 0,

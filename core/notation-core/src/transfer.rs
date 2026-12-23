@@ -2,10 +2,11 @@
 //! it is there already. Used to move notebooks between libraries, and to join the
 //! copies a sync service makes when it sees a conflict. See docs/file-format.md.
 
-use crate::store::{read_manifest, LOG_EXTENSION, MANIFEST_FILE, OPS_DIR};
+use crate::store::{read_manifest, replace, LOG_EXTENSION, MANIFEST_FILE, OPS_DIR};
+use crate::vault::{is_newer_lock, LOCK_FILE};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// Adds everything in the package `from` to the package `into`, made if needed.
@@ -77,22 +78,11 @@ fn add(from: &Path, into: &Path) -> io::Result<()> {
             if let Some(joined) = join_logs(&fs::read(&source)?, &fs::read(&dest)?)? {
                 replace(&dest, &mut joined.as_slice())?;
             }
+        } else if path == Path::new(LOCK_FILE) && is_newer_lock(&source, &dest) {
+            replace(&dest, &mut File::open(&source)?)?;
         }
     }
     Ok(())
-}
-
-/// Writes a file under another name, then gives it its own.
-fn replace(dest: &Path, content: &mut dyn Read) -> io::Result<()> {
-    let dir = dest.parent().ok_or_else(|| refused("invalid destination"))?;
-    fs::create_dir_all(dir)?;
-    let part = dir.join(format!(".{}.part", dest.file_name().unwrap_or_default().to_string_lossy()));
-    let mut f = File::create(&part)?;
-    io::copy(content, &mut f)?;
-    f.flush()?;
-    f.sync_all()?;
-    drop(f);
-    fs::rename(&part, dest)
 }
 
 /// Lines of a log that are complete, without their ends.
@@ -136,6 +126,9 @@ fn check(from: &Path, into: &Path) -> io::Result<()> {
         let (a, b) = (from.join(&path), into.join(&path));
         let complete = if is_log(&path) {
             join_logs(&fs::read(a)?, &fs::read(b)?)?.is_none()
+        } else if path == Path::new(LOCK_FILE) {
+            // The password can have been changed in one of the two.
+            !is_newer_lock(&a, &b)
         } else {
             same_content(&a, &b)?
         };

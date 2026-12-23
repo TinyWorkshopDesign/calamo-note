@@ -317,7 +317,7 @@ final class CoreMesh {
 final class CoreNotebook {
     private let raw: OpaquePointer
 
-    private init(_ raw: OpaquePointer) {
+    init(_ raw: OpaquePointer) {
         self.raw = raw
     }
 

@@ -110,6 +110,36 @@ NtNotebook *nt_notebook_create(const char *path, const char *device, const char 
 NtNotebook *nt_notebook_open(const char *path, const char *device);
 void nt_notebook_free(NtNotebook *nb);
 char *nt_notebook_summary_json(const char *path);
+
+// Secure notebooks (docs/file-format.md): encrypted, they open only while their
+// vault is unlocked, with the functions of the others. Safe from any thread.
+// Passwords in Unicode normalization form C. NULL or false: see nt_last_error.
+char *nt_vault_create(const char *password);                        // its id; unlocked
+char *nt_vault_unlock(const char *package, const char *password);   // its id
+char *nt_vault_secret(const char *vault);                           // for the system's keychain only
+char *nt_vault_restore(const char *secret);                         // its id
+// The lock of a vault, to keep while it has no notebooks: useless without the password.
+char *nt_vault_lock_json(const char *vault);
+char *nt_vault_unlock_json(const char *lock, const char *password); // its id
+char *nt_vaults_unlocked_json(void);                                // ["…"]
+void nt_vaults_lock(void);                                          // open notebooks keep their key
+int32_t nt_vault_is_password(const char *vault, const char *password);  // 1 yes, 0 no, -1 error
+bool nt_vault_change_password(const char *vault, const char *password); // then update the lock of each notebook
+char *nt_package_json(const char *package);                         // {"id":…,"vault":… or null}, also while locked
+bool nt_package_is_lock_old(const char *package);
+bool nt_package_update_lock(const char *package);
+// Copy with another id, secure or (vault NULL) not secure. The original is not changed.
+bool nt_package_convert(const char *from, const char *into, const char *id, const char *vault);
+NtNotebook *nt_notebook_create_secure(const char *vault, const char *path, const char *device, const char *id, const char *title, uint32_t tmpl);
+
+// Documents in a package ("assets/…"), in clear; encrypted on disk if it is secure.
+typedef struct {
+    const uint8_t *data;
+    size_t count;
+} NtBytes;
+NtBytes *nt_asset_read(const char *package, const char *path);
+void nt_bytes_free(NtBytes *bytes);
+bool nt_asset_add(const char *package, const char *path, const char *source);
 int32_t nt_notebook_reload(NtNotebook *nb);   // 1 changed, 0 unchanged, -1 error
 int32_t nt_notebook_flush(NtNotebook *nb);    // 0 ok, -1 error
 bool nt_notebook_has_pending(const NtNotebook *nb);

@@ -19,6 +19,7 @@ targetTemplates:
     sources:
       - path: QuickLook/${provider}.swift
       - path: Notation/Core/CoreNotebook.swift
+      - path: Notation/Core/CoreVault.swift
       - path: Notation/Storage/PdfAssets.swift
       - path: Notation/UI/AppFonts.swift
       - path: Notation/Canvas/Covers.swift
@@ -111,6 +112,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         NSCameraUsageDescription: The camera scans paper documents into your notebooks.
+        NSFaceIDUsageDescription: Face ID unlocks your secure notes.
         UIApplicationSupportsIndirectInputEvents: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Options of the app, from the notebook list.
 struct SettingsSheet: View {
-    enum Screen: String, Hashable { case library, interfaceFont, folderFont, icon }
+    enum Screen: String, Hashable { case library, secure, interfaceFont, folderFont, icon }
 
     @EnvironmentObject private var store: NotebookStore
     @Environment(\.dismiss) private var dismiss
@@ -20,6 +20,11 @@ struct SettingsSheet: View {
                     NavigationLink(value: Screen.library) {
                         LabeledContent("Notebooks") {
                             if let location = store.location { Label(location.title, systemImage: location.symbol) } else { Text(store.missingFolder ?? "") }
+                        }
+                    }
+                    NavigationLink(value: Screen.secure) {
+                        LabeledContent("Secure Notes") {
+                            Text(store.secureState == .none ? "No password" : store.secureState == .locked ? "Locked" : "Unlocked")
                         }
                     }
                 }
@@ -47,6 +52,7 @@ struct SettingsSheet: View {
             .navigationDestination(for: Screen.self) { screen in
                 switch screen {
                 case .library: LibraryLocationView()
+                case .secure: SecureSettingsView()
                 case .interfaceFont: FontChooser(title: "Interface Font", selection: $interface)
                 case .folderFont: FontChooser(title: "Folder Font", selection: $folders, inherits: interface)
                 case .icon: AppIconView()

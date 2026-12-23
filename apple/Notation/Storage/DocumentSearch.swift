@@ -121,7 +121,7 @@ actor DocumentText {
 
     private func document(_ asset: String) -> PDFDocument? {
         if let d = documents[asset] { return d }
-        let d = PDFDocument(url: package.appendingPathComponent(asset))
+        let d = PdfAssets.open(asset, in: package, file: PDFDocument.init(url:), data: PDFDocument.init(data:))
         documents[asset] = d
         return d
     }
@@ -367,7 +367,7 @@ final class PageSearch: ObservableObject {
             if isWritten {
                 // It may have been written on, or deleted, meanwhile.
                 guard let page = session.info.pages.first(where: { $0.id == pages[rank].id }) else { continue }
-                let writing = await HandwritingReader.shared.read(page, lines: session.core.inkLines(page.id), of: session.info.id)
+                let writing = await HandwritingReader.shared.read(page, lines: session.core.inkLines(page.id), of: session.info.id, isSecure: session.isSecure)
                 if !writing.isEmpty { anyText = true }
                 if let q { hits = writing.search(q, on: page, limit: Self.limit - count) }
             } else if let bg = pages[rank].background {

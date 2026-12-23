@@ -80,13 +80,13 @@ enum ScanReader {
         try? FileManager.default.removeItem(at: directory(asset: asset))
     }
 
-    /// Reads a page and keeps the result; nil if the document is missing or
+    /// Reads a page and keeps the result, but not of secure notebooks; nil if the document is missing or
     /// recognition failed (it can be tried again).
     static func read(package: URL, background bg: BackgroundInfo) async -> ScannedText? {
         await withCheckedContinuation { done in
             queue.async {
                 let result = autoreleasepool { recognize(package: package, background: bg) }
-                if let result, let data = try? JSONEncoder().encode(result) {
+                if let result, !Core.isSecure(package), let data = try? JSONEncoder().encode(result) {
                     let url = file(bg)
                     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try? data.write(to: url, options: .atomic)

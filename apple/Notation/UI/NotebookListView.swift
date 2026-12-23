@@ -30,6 +30,7 @@ enum ListRoute: Hashable {
     case favorites
     /// A folder, by its path.
     case folder(String)
+    case secure
     case deleted
 }
 
@@ -57,6 +58,8 @@ struct NotebookListView: View {
     @State private var renameTarget: NotebookSummary?
     @State private var renameText = ""
     @State private var coverTarget: NotebookSummary?
+    /// About to be made secure.
+    @State private var toProtect: [NotebookSummary] = []
     @State private var choosingLibrary = false
     @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
 
@@ -130,7 +133,7 @@ struct NotebookListView: View {
             case .settings: showingSettings = true
             case .closeSheets:
                 (creating, importing, scanning, showingSettings, choosingLibrary) = (false, false, false, false, false)
-                (renameTarget, coverTarget, folderEdit, deletedFolder) = (nil, nil, nil, nil)
+                (renameTarget, coverTarget, folderEdit, deletedFolder, toProtect) = (nil, nil, nil, nil, [])
             }
         }
         .onChange(of: notebooks.map(\.info.id)) { _, ids in
@@ -189,13 +192,13 @@ struct NotebookListView: View {
         .documentCamera(isPresented: $scanning, busy: $busy, onError: { store.lastError = $0 }) { pdf in
             if let nb = await store.importPDF(pdf, folder: folder ?? "") { open(nb) }
         }
-        .disabled(busy || store.isAdding)
+        .disabled(busy || store.isAdding || store.securing)
         .overlay {
             if filesOver {
                 RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 3).padding(4).allowsHitTesting(false)
             }
-            if busy || store.isAdding {
-                ProgressView("Importing…")
+            if busy || store.isAdding || store.securing {
+                ProgressView(store.securing ? "Encrypting…" : "Importing…")
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
@@ -211,6 +214,7 @@ struct NotebookListView: View {
             CoverSheet(notebook: nb) { store.setCover($0, of: nb) }
         }
         .folderEditing($folderEdit, deleting: $deletedFolder)
+        .protecting($toProtect)
         .alert("Rename Notebook", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
             TextField("Title", text: $renameText)
             Button("Cancel", role: .cancel) {}
@@ -402,6 +406,11 @@ struct NotebookListView: View {
             } label: {
                 barItem(areFavorites ? "Unfavorite" : "Favorite", icon: areFavorites ? "star.slash" : "star")
             }
+            Button {
+                actOnSelected { toProtect = $0 }
+            } label: {
+                barItem("Secure", icon: "lock")
+            }
             Button(role: .destructive) {
                 // Without asking: they can be recovered.
                 actOnSelected(store.delete)
@@ -540,6 +549,11 @@ struct NotebookListView: View {
             }
         } label: {
             Label("Move to Folder", systemImage: "folder")
+        }
+        Button {
+            toProtect = [nb]
+        } label: {
+            Label("Make Secure…", systemImage: "lock")
         }
         Button(role: .destructive) {
             // Without asking: it can be recovered.
@@ -702,7 +716,7 @@ struct TemplateChooser: View {
     }
 }
 
-private struct NewNotebookSheet: View {
+struct NewNotebookSheet: View {
     var create: (String, PageTemplate, CoverDraft) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
