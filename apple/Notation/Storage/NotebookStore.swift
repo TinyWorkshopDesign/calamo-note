@@ -134,8 +134,13 @@ final class NotebookStore: ObservableObject {
                     let info = nb.info
                     let key = Thumbnails.key(info)
                     var image = cached[packageURL].flatMap { $0.key == key ? $0.image : nil }
-                    if image == nil { image = Thumbnails.shared.render(nb, info: info) }
-                    if let image { rendered[packageURL] = (key, image) }
+                    var complete = true
+                    if image == nil {
+                        image = Thumbnails.shared.render(nb, info: info, package: item)
+                        // Document not downloaded yet: draw it again at the next refresh.
+                        if let bg = info.pages.first?.background { complete = PdfAssets.page(package: item, background: bg) != nil }
+                    }
+                    if let image, complete { rendered[packageURL] = (key, image) }
                     found.append(NotebookSummary(url: packageURL, info: info, thumbnail: image))
                 }
             }
@@ -166,6 +171,52 @@ final class NotebookStore: ObservableObject {
         if let error { lastError = error.localizedDescription }
         refresh()
         return created
+    }
+
+    /// New notebook made of the pages of a PDF, titled after the file.
+    func importPDF(_ source: URL) async -> URL? {
+        guard let root = rootURL else { return nil }
+        let device = DeviceIdentity.id
+        do {
+            let url = try await Task.detached(priority: .userInitiated) {
+                try Self.makeNotebook(fromPDF: source, in: root, device: device)
+            }.value
+            refresh()
+            return url
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Builds the notebook in a temporary folder and moves it into `root` when it
+    /// is complete, so that neither the list nor sync ever see half of it.
+    nonisolated private static func makeNotebook(fromPDF source: URL, in root: URL, device: String) throws -> URL {
+        let fm = FileManager.default
+        let id = UUID().uuidString
+        let name = "\(id).\(Core.packageExtension)"
+        let work = fm.temporaryDirectory.appendingPathComponent("import-\(id)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+
+        let draft = work.appendingPathComponent(name, isDirectory: true)
+        let nb = try CoreNotebook.create(at: draft, device: device, id: id,
+                                         title: source.deletingPathExtension().lastPathComponent, template: .blank)
+        let blank = nb.info.pages.first?.id
+        let imported = try PdfAssets.importPDF(from: source, into: draft)
+        nb.insertDocumentPages(after: nil, asset: imported.path, sizes: imported.sizes)
+        if let blank { nb.deletePage(blank) }
+        try nb.flush()
+
+        let dest = root.appendingPathComponent(name, isDirectory: true)
+        var coordinationError: NSError?
+        var moved: Result<Void, Error> = .failure(CoreError(message: "Could not save the notebook."))
+        NSFileCoordinator().coordinate(writingItemAt: dest, options: .forReplacing, error: &coordinationError) { url in
+            moved = Result { try fm.moveItem(at: draft, to: url) }
+        }
+        if let coordinationError { throw coordinationError }
+        try moved.get()
+        return dest
     }
 
     func rename(_ notebook: NotebookSummary, to title: String) {

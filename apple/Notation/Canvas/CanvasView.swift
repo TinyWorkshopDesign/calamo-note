@@ -106,6 +106,18 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private var templateMeshes: [String: GPUMesh] = [:]
     /// Page rectangles in document points (pages can differ in size).
     private var pageFrames: [CGRect] = []
+    /// Imported document pages (PDF) under the ink.
+    private let documentPages: DocumentPages
+    private struct ViewportState: Equatable {
+        var scale: CGFloat
+        var origin: SIMD2<Float>
+        var size: CGSize
+    }
+    private var viewportState: ViewportState?
+    private var viewportChangedAt: CFTimeInterval = 0
+    /// No scrolling or zooming for `restDelay`.
+    private var viewportAtRest = false
+    private static let restDelay: CFTimeInterval = 0.12
     private var pageMeshes: [String: (revision: UInt64, mesh: GPUMesh?)] = [:]
     private var activeMesh: GPUMesh?
     private var activePage: Int?
@@ -150,7 +162,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     override init(frame: CGRect) {
         guard let renderer = Renderer() else { fatalError("Metal is not available") }
         self.renderer = renderer
+        documentPages = DocumentPages(device: renderer.device)
         super.init(frame: frame)
+        documentPages.onChange = { [weak self] in self?.setNeedsRender() }
         backgroundColor = UIColor(red: 0.91, green: 0.91, blue: 0.92, alpha: 1)
 
         let ml = metalView.metalLayer
@@ -209,6 +223,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     func attach(_ session: NotebookSession) {
         self.session = session
         pageMeshes.removeAll()
+        documentPages.reset()
         documentChanged()
     }
 
@@ -265,6 +280,15 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         var y = (pageOrigin(index).y - Self.pageGap / 2) * z
         y = min(y, max(0, scrollView.contentSize.height - scrollView.bounds.height))
         scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: animated)
+    }
+
+    /// Zoom relative to fit-to-width, keeping the center of the view in place.
+    func setZoom(relative: CGFloat) {
+        let half = CGPoint(x: bounds.width / 2, y: bounds.height / 2)
+        let offset = scrollView.contentOffset, before = scrollView.zoomScale
+        scrollView.zoomScale = fitZoom * relative
+        let k = scrollView.zoomScale / before
+        scrollView.contentOffset = CGPoint(x: (offset.x + half.x) * k - half.x, y: (offset.y + half.y) * k - half.y)
     }
 
     // MARK: - Layout
@@ -357,6 +381,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     fileprivate func tick() {
         checkHold()
+        if !viewportAtRest, CACurrentMediaTime() - viewportChangedAt > Self.restDelay {
+            viewportAtRest = true
+            needsRender = true
+        }
         if needsRender { render() }
     }
 
@@ -388,9 +416,13 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             return SIMD2(Float((o.x * z + origin.x) * s), Float((o.y * z + origin.y) * s))
         }
 
+        updateDocumentPages(visible: visiblePages, scale: z * s, screenScale: s, package: session.url, offset: offset)
         for i in visiblePages {
             if let mesh = backgroundMesh(pages[i]) {
                 frame.draw(mesh, scale: scale, offset: offset(i), ink: false)
+            }
+            for r in documentPages.rasters(for: pages[i]) {
+                frame.drawTexture(r.texture, rect: r.rect, scale: scale, offset: offset(i))
             }
         }
         for i in visiblePages {
@@ -434,6 +466,27 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             frame.draw(ring, scale: scale, offset: offset(cursor.page), ink: false)
         }
         frame.commit()
+    }
+
+    /// Tells `documentPages` what is in view (and the page on either side).
+    private func updateDocumentPages(visible: [Int], scale: CGFloat, screenScale: CGFloat, package: URL,
+                                     offset: (Int) -> SIMD2<Float>) {
+        guard let first = visible.first, let last = visible.last else { return }
+        let viewport = metalView.metalLayer.drawableSize
+        let now = ViewportState(scale: scale, origin: offset(first), size: viewport)
+        if now != viewportState {
+            viewportState = now
+            viewportChangedAt = CACurrentMediaTime()
+            viewportAtRest = false
+        }
+        let neighbours = [last + 1, first - 1].filter { pages.indices.contains($0) }
+        let items = (visible + neighbours).filter { pages[$0].background != nil }.map { i in
+            let o = offset(i)
+            return DocumentPages.Item(page: pages[i], fitScale: fitZoom * screenScale, scale: scale,
+                                      origin: CGPoint(x: CGFloat(o.x), y: CGFloat(o.y)),
+                                      isVisible: i >= first && i <= last)
+        }
+        documentPages.update(items, viewport: viewport, atRest: viewportAtRest, package: package)
     }
 
     /// Background (paper and ruling) of a page, cached per template and paper.

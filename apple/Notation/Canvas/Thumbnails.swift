@@ -21,19 +21,53 @@ final class Thumbnails: @unchecked Sendable {
     }
 
     /// First page of a notebook, for the list. Thread safe; call off the main thread.
-    func render(_ nb: CoreNotebook, info: NotebookInfo) -> UIImage? {
+    func render(_ nb: CoreNotebook, info: NotebookInfo, package: URL) -> UIImage? {
         guard let page = info.pages.first else { return nil }
-        return render(nb, page: page, pixelWidth: Self.pixelWidth, imageScale: 2)
+        return render(nb, page: page, package: package, pixelWidth: Self.pixelWidth, imageScale: 2)
     }
 
     /// A page drawn offscreen with the canvas renderer, `pixelWidth` wide.
     /// `imageScale` sets the UIImage point size (pixels / scale). Thread safe.
-    func render(_ nb: CoreNotebook, page: PageInfo, pixelWidth w: Int, imageScale: CGFloat) -> UIImage? {
-        guard let cg = renderCGImage(nb, page: page, pixelWidth: w) else { return nil }
+    func render(_ nb: CoreNotebook, page: PageInfo, package: URL, pixelWidth w: Int, imageScale: CGFloat) -> UIImage? {
+        guard let cg = renderCGImage(nb, page: page, package: package, pixelWidth: w) else { return nil }
         return UIImage(cgImage: cg, scale: imageScale, orientation: .up)
     }
 
-    func renderCGImage(_ nb: CoreNotebook, page: PageInfo, pixelWidth w: Int) -> CGImage? {
+    /// The whole page: paper (or imported document page) and ink.
+    func renderCGImage(_ nb: CoreNotebook, page: PageInfo, package: URL, pixelWidth w: Int) -> CGImage? {
+        guard let bg = page.background else { return renderInk(nb, page: page, pixelWidth: w, transparent: false) }
+        guard let paper = Self.paperImage(package: package, background: bg, paper: page.paper, pixelWidth: w) else { return nil }
+        return addInk(nb, page: page, to: paper)
+    }
+
+    /// An imported document page on its paper, without ink. Thread safe.
+    static func paperImage(package: URL, background: BackgroundInfo, paper: PaperInfo, pixelWidth w: Int) -> CGImage? {
+        let h = max(1, Int((CGFloat(w) * paper.height / paper.width).rounded()))
+        guard let ctx = PdfAssets.bitmap(width: w, height: h) else { return nil }
+        let size = CGSize(width: w, height: h)
+        ctx.setFillColor(PdfAssets.cgColor(paper.color))
+        ctx.fill(CGRect(origin: .zero, size: size))
+        if let pdfPage = PdfAssets.page(package: package, background: background) {
+            PdfAssets.draw(pdfPage, size: size, in: ctx)
+        }
+        return ctx.makeImage()
+    }
+
+    /// The page's ink over `image`; pages without ink cost nothing.
+    func addInk(_ nb: CoreNotebook, page: PageInfo, to image: CGImage) -> CGImage? {
+        guard page.strokeCount > 0 else { return image }
+        guard let ctx = PdfAssets.bitmap(width: image.width, height: image.height) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        ctx.draw(image, in: rect)
+        if let ink = renderInk(nb, page: page, pixelWidth: image.width, transparent: true) {
+            ctx.draw(ink, in: rect)
+        }
+        return ctx.makeImage()
+    }
+
+    /// The page's ink with the canvas renderer: on its paper, or on a
+    /// transparent background (premultiplied alpha) to lay over a document.
+    func renderInk(_ nb: CoreNotebook, page: PageInfo, pixelWidth w: Int, transparent: Bool) -> CGImage? {
         lock.lock()
         defer { lock.unlock() }
         guard let renderer else { return nil }
@@ -44,14 +78,16 @@ final class Thumbnails: @unchecked Sendable {
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
         guard let target = device.makeTexture(descriptor: d),
-              let frame = renderer.beginFrame(target: target, drawable: nil, clear: MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1))
+              let frame = renderer.beginFrame(target: target, drawable: nil,
+                                              clear: transparent ? MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+                                                                 : MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1))
         else { return nil }
         let scale = Float(CGFloat(w) / paper.width)
         let key = "\(page.template.rawValue)-\(paper.width)x\(paper.height)-\(paper.color)-\(paper.spacing)"
         if backgrounds[key] == nil {
             backgrounds[key] = GPUMesh(Core.paperMesh(page.template, paper), device: device)
         }
-        if let t = backgrounds[key] {
+        if !transparent, let t = backgrounds[key] {
             frame.draw(t, scale: scale, offset: .zero, ink: false)
         }
         if let ink = GPUMesh(nb.pageMesh(page.id), device: device) {
@@ -61,7 +97,8 @@ final class Thumbnails: @unchecked Sendable {
 
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         target.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+        let info = CGBitmapInfo.byteOrder32Little.rawValue
+            | (transparent ? CGImageAlphaInfo.premultipliedFirst.rawValue : CGImageAlphaInfo.noneSkipFirst.rawValue)
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: info),

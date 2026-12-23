@@ -17,6 +17,8 @@ struct NotebookView: View {
     @State private var paletteAt: CGPoint?
     @State private var squeezeStart: Date?
     @State private var showingPages = false
+    @State private var importingPDF = false
+    @State private var insertingPDF = false
     @State private var showingPaper = false
     @State private var exporting = false
     @State private var shareItem: ShareItem?
@@ -63,7 +65,8 @@ struct NotebookView: View {
             }
             // Debug: `-selftestPages YES` adds an A5 landscape cream grid copy of page 1;
             // `-showPages YES` opens the page manager; `-exportTest YES` writes a PDF to Documents.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.2))
                 let d = UserDefaults.standard
                 if d.bool(forKey: "selftestPages"), session.info.pages.count == 1, let first = session.info.pages.first {
                     session.duplicatePage(first.id)
@@ -71,6 +74,31 @@ struct NotebookView: View {
                         session.setPaper(PaperInfo(width: 595, height: 420, color: 0xFBF6E9FF, spacing: 0), page: copy.id)
                         session.setTemplate(.grid, page: copy.id)
                     }
+                }
+                // `-importTestPDF <path>`: insert that PDF after the first page (once).
+                if let path = d.string(forKey: "importTestPDF"), !session.info.pages.contains(where: { $0.background != nil }) {
+                    if let i = await session.insertPDF(from: URL(fileURLWithPath: path), after: session.info.pages.first?.id) {
+                        // Highlight the title and underline it with the pen.
+                        let id = session.info.pages[i].id
+                        for (style, y) in [(InkStyle(tool: .highlighter, color: 0xFFD60A66, width: 22), 74.0),
+                                           (InkStyle(tool: .pen, color: 0xD2281EFF, width: 2.5), 92.0)] {
+                            _ = session.core.beginStroke(page: id, style: style)
+                            session.core.addSamples((0...60).map { k in
+                                InkSample(x: Float(55 + Double(k) * 4.5), y: Float(y + 2 * sin(Double(k) / 6)), pressure: 0.15,
+                                          altitude: 1.1, azimuth: 0, timestamp: Double(k) / 240)
+                            })
+                            session.core.endStroke()
+                        }
+                        session.didEdit()
+                        session.onExternalChange?()
+                        scrollRequest = ScrollRequest(page: i)
+                    }
+                }
+                // `-testPage <n>` goes to a page (from 1), `-testZoom <x>` zooms relative to fit-to-width.
+                if d.integer(forKey: "testPage") > 0 { scrollRequest = ScrollRequest(page: d.integer(forKey: "testPage") - 1) }
+                if d.double(forKey: "testZoom") > 0 {
+                    try? await Task.sleep(for: .seconds(1))
+                    canvas.canvas?.setZoom(relative: d.double(forKey: "testZoom"))
                 }
                 if d.bool(forKey: "showPages") { showingPages = true }
                 if d.bool(forKey: "exportTest"), let url = Exporter.export(session: session, kind: .pdf, page: 0) {
@@ -82,6 +110,20 @@ struct NotebookView: View {
             }
             // Debug: `-sizePreview YES` shows the size preview.
             if UserDefaults.standard.bool(forKey: "sizePreview") { tools.adjustingSize = true }
+        }
+        .fileImporter(isPresented: $importingPDF, allowedContentTypes: [.pdf]) { result in
+            switch result {
+            case .success(let url):
+                let after = currentPage?.id
+                insertingPDF = true
+                Task {
+                    let i = await session.insertPDF(from: url, after: after)
+                    insertingPDF = false
+                    if let i { scrollRequest = ScrollRequest(page: i) }
+                }
+            case .failure(let error):
+                session.lastError = error.localizedDescription
+            }
         }
         .sheet(isPresented: $showingPages) {
             PageManagerView(session: session, current: shownPage) { index in
@@ -98,8 +140,8 @@ struct NotebookView: View {
             ShareSheet(items: [item.url])
         }
         .overlay {
-            if exporting {
-                ProgressView("Exporting…")
+            if exporting || insertingPDF {
+                ProgressView(exporting ? "Exporting…" : "Importing…")
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
@@ -301,6 +343,11 @@ struct NotebookView: View {
                     if let i = session.insertPage(after: currentPage?.id) { scrollRequest = ScrollRequest(page: i) }
                 } label: {
                     Label("Add Page After", systemImage: "plus.rectangle.portrait")
+                }
+                Button {
+                    importingPDF = true
+                } label: {
+                    Label("Insert PDF…", systemImage: "doc.richtext")
                 }
                 if let page = currentPage {
                     Button {

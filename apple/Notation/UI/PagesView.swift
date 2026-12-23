@@ -99,11 +99,37 @@ struct PageManagerView: View {
         } else {
             Color.white
                 .task(id: key) {
-                    await Task.yield()
-                    if let image = Thumbnails.shared.render(session.core, page: page, pixelWidth: 320, imageScale: 2) {
-                        thumbnails[page.id] = (key, image)
+                    let image: UIImage?
+                    if let bg = page.background {
+                        // The document page is drawn off the main thread; only its ink is added here.
+                        let paper = await PdfThumbnailer.shared.image(package: session.url, background: bg, paper: page.paper,
+                                                                      pixelWidth: Self.thumbnailWidth)
+                        guard !Task.isCancelled else { return }
+                        image = paper.flatMap { Thumbnails.shared.addInk(session.core, page: page, to: $0) }
+                            .map { UIImage(cgImage: $0, scale: 2, orientation: .up) }
+                    } else {
+                        await Task.yield()
+                        image = Thumbnails.shared.render(session.core, page: page, package: session.url,
+                                                         pixelWidth: Self.thumbnailWidth, imageScale: 2)
                     }
+                    if let image { store(image, key: key, for: page.id) }
                 }
+        }
+    }
+
+    private static let thumbnailWidth = 320
+    /// Thumbnails kept (about 0.6 MB each); more than fit on a screen.
+    private static let thumbnailLimit = 80
+
+    /// Keeps a thumbnail; in long notebooks the ones farthest from it are dropped.
+    private func store(_ image: UIImage, key: String, for id: String) {
+        thumbnails[id] = (key, image)
+        guard thumbnails.count > Self.thumbnailLimit else { return }
+        let order = Dictionary(uniqueKeysWithValues: session.info.pages.enumerated().map { ($1.id, $0) })
+        let here = order[id] ?? 0
+        let distance = { (id: String) in order[id].map { abs($0 - here) } ?? Int.max }
+        for old in thumbnails.keys.sorted(by: { distance($0) > distance($1) }).prefix(Self.thumbnailLimit / 4) {
+            thumbnails[old] = nil
         }
     }
 }
@@ -165,13 +191,18 @@ struct PaperSettingsView: View {
                     .disabled(page?.template == .blank)
                 }
                 Section("Size") {
-                    Picker("Size", selection: Binding(get: { PaperSize.matching(paper) ?? .a4 }, set: { size in
+                    Picker("Size", selection: Binding(get: { PaperSize.matching(paper) }, set: { size in
+                        guard let size else { return }
                         update { p in
                             let s = size.portrait
                             (p.width, p.height) = p.isLandscape ? (s.height, s.width) : (s.width, s.height)
                         }
                     })) {
-                        ForEach(PaperSize.allCases) { Text($0.rawValue).tag($0) }
+                        // Imported documents can have any size.
+                        if PaperSize.matching(paper) == nil {
+                            Text("\(Int(paper.width)) × \(Int(paper.height)) pt").tag(PaperSize?.none)
+                        }
+                        ForEach(PaperSize.allCases) { Text($0.rawValue).tag(PaperSize?.some($0)) }
                     }
                     Picker("Orientation", selection: Binding(get: { paper.isLandscape }, set: { landscape in
                         update { p in
@@ -250,7 +281,7 @@ enum Exporter {
         switch kind {
         case .png:
             let p = pages[min(max(page, 0), pages.count - 1)]
-            guard let cg = Thumbnails.shared.renderCGImage(session.core, page: p, pixelWidth: pixels(p)),
+            guard let cg = Thumbnails.shared.renderCGImage(session.core, page: p, package: session.url, pixelWidth: pixels(p)),
                   let data = UIImage(cgImage: cg).pngData() else { return nil }
             let url = dir.appendingPathComponent("\(safe) - page \(page + 1).png")
             return (try? data.write(to: url)) != nil ? url : nil
@@ -262,13 +293,33 @@ enum Exporter {
             let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first), format: format)
             do {
                 try renderer.writePDF(to: url) { ctx in
-                    for p in pages {
+                    for p in pages { autoreleasepool {
                         let rect = CGRect(origin: .zero, size: p.paper.size)
-                        ctx.beginPage(withBounds: rect, pageInfo: [:])
-                        if let cg = Thumbnails.shared.renderCGImage(session.core, page: p, pixelWidth: pixels(p)) {
+                        // The media box is given explicitly: a page the size of the
+                        // system default (US Letter) would otherwise inherit the
+                        // document's size.
+                        var box = rect
+                        let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size)
+                        ctx.beginPage(withBounds: rect, pageInfo: [kCGPDFContextMediaBox as String: boxData])
+                        if let bg = p.background, let pdfPage = PdfAssets.page(package: session.url, background: bg) {
+                            // Imported page stays vector (text remains selectable); ink on top.
+                            let cg = ctx.cgContext
+                            cg.setFillColor(PdfAssets.cgColor(p.paper.color))
+                            cg.fill(rect)
+                            cg.saveGState()
+                            cg.translateBy(x: 0, y: rect.height)
+                            cg.scaleBy(x: 1, y: -1)
+                            PdfAssets.draw(pdfPage, size: rect.size, in: cg)
+                            cg.restoreGState()
+                            // Pages without ink add no image to the file.
+                            if p.strokeCount > 0,
+                               let ink = Thumbnails.shared.renderInk(session.core, page: p, pixelWidth: pixels(p), transparent: true) {
+                                UIImage(cgImage: ink).draw(in: rect)
+                            }
+                        } else if let cg = Thumbnails.shared.renderCGImage(session.core, page: p, package: session.url, pixelWidth: pixels(p)) {
                             UIImage(cgImage: cg).draw(in: rect)
                         }
-                    }
+                    } }
                 }
                 return url
             } catch {

@@ -1,0 +1,165 @@
+import CoreGraphics
+import Foundation
+import Metal
+
+/// Imported PDFs: copied once into the notebook package (`assets/<uuid>.pdf`),
+/// opened on demand and drawn under the ink.
+enum PdfAssets {
+    static let directory = "assets"
+
+    struct Imported {
+        /// Package-relative path.
+        var path: String
+        /// Page sizes in points (crop box, rotation applied), one per document page.
+        var sizes: [CGSize]
+    }
+
+    // MARK: - Import
+
+    /// Copies a PDF into the package and reads its page sizes. Can wait for a
+    /// file provider or for sync: call off the main thread.
+    static func importPDF(from source: URL, into package: URL) throws -> Imported {
+        let accessing = source.startAccessingSecurityScopedResource()
+        defer { if accessing { source.stopAccessingSecurityScopedResource() } }
+        let path = "\(directory)/\(UUID().uuidString).pdf"
+        let dest = package.appendingPathComponent(path)
+        var coordinationError: NSError?
+        var result: Result<Imported, Error> = .failure(CoreError(message: "The PDF could not be read."))
+        NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges,
+                                       writingItemAt: dest, options: .forReplacing,
+                                       error: &coordinationError) { source, dest in
+            result = Result {
+                let sizes = try pageSizes(of: source)
+                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                // A clone when both are on the same volume: no data is copied.
+                try FileManager.default.copyItem(at: source, to: dest)
+                return Imported(path: path, sizes: sizes)
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        return try result.get()
+    }
+
+    /// Removes an imported file that no page refers to (the import was abandoned).
+    static func discard(_ imported: Imported, in package: URL) {
+        try? FileManager.default.removeItem(at: package.appendingPathComponent(imported.path))
+    }
+
+    private static func pageSizes(of url: URL) throws -> [CGSize] {
+        guard let doc = CGPDFDocument(url as CFURL) else {
+            throw CoreError(message: "This file is not a readable PDF.")
+        }
+        guard doc.isUnlocked else {
+            throw CoreError(message: "This PDF is protected with a password.")
+        }
+        guard doc.numberOfPages > 0 else {
+            throw CoreError(message: "This PDF has no pages.")
+        }
+        // One size per page, so that sizes and page numbers stay aligned.
+        return (1...doc.numberOfPages).map { n in
+            autoreleasepool {
+                let size = doc.page(at: n).map(pageSize) ?? .zero
+                return size.width > 0 && size.height > 0 ? size : PaperInfo.a4.size
+            }
+        }
+    }
+
+    /// Size of a page as displayed: crop box, rotated.
+    static func pageSize(_ page: CGPDFPage) -> CGSize {
+        let box = page.getBoxRect(.cropBox)
+        let rotated = abs(page.rotationAngle) % 180 == 90
+        return rotated ? CGSize(width: box.height, height: box.width) : box.size
+    }
+
+    // MARK: - Open documents
+
+    /// Few documents stay open: each keeps its parsed fonts and images.
+    private static let cache: NSCache<NSString, CGPDFDocument> = {
+        let c = NSCache<NSString, CGPDFDocument>()
+        c.countLimit = 3
+        return c
+    }()
+
+    /// The page for a background, or nil if its document is missing or not
+    /// downloaded yet (the download is requested; this never waits for it).
+    static func page(package: URL, background: BackgroundInfo) -> CGPDFPage? {
+        let url = package.appendingPathComponent(background.asset)
+        let key = url.path as NSString
+        if let d = cache.object(forKey: key) { return d.page(at: background.page + 1) }
+        let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+        if values?.isUbiquitousItem == true, values?.ubiquitousItemDownloadingStatus == .notDownloaded {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+            return nil
+        }
+        guard let d = CGPDFDocument(url as CFURL) else { return nil }
+        cache.setObject(d, forKey: key)
+        return d.page(at: background.page + 1)
+    }
+
+    // MARK: - Drawing
+
+    /// Canvas, thumbnails and export draw the same documents from different threads.
+    private static let drawLock = NSLock()
+
+    /// Draws a PDF page centered in `size`, as large as fits without distortion,
+    /// in a context whose origin is bottom-left (Core Graphics bitmap and PDF
+    /// contexts).
+    static func draw(_ page: CGPDFPage, size: CGSize, in ctx: CGContext) {
+        let natural = pageSize(page)
+        guard natural.width > 0, natural.height > 0 else { return }
+        drawLock.lock()
+        defer { drawLock.unlock() }
+        let scale = min(size.width / natural.width, size.height / natural.height)
+        ctx.saveGState()
+        ctx.translateBy(x: (size.width - natural.width * scale) / 2, y: (size.height - natural.height * scale) / 2)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: natural), rotate: 0, preserveAspectRatio: true))
+        ctx.clip(to: page.getBoxRect(.cropBox))
+        ctx.drawPDFPage(page)
+        ctx.restoreGState()
+    }
+
+    static func cgColor(_ rgba: UInt32) -> CGColor {
+        CGColor(srgbRed: CGFloat(rgba >> 24 & 0xFF) / 255, green: CGFloat(rgba >> 16 & 0xFF) / 255,
+                blue: CGFloat(rgba >> 8 & 0xFF) / 255, alpha: 1)
+    }
+
+    /// BGRA bitmap context.
+    static func bitmap(width: Int, height: Int) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    }
+
+    /// Part of a page on its paper, as a texture. `region` is in page points
+    /// from the top-left corner; only those pixels are allocated and drawn.
+    static func texture(_ page: CGPDFPage, paper: PaperInfo, region: CGRect, width: Int, height: Int, device: MTLDevice) -> MTLTexture? {
+        guard width > 0, height > 0, width <= 16384, height <= 16384,
+              let ctx = bitmap(width: width, height: height)
+        else { return nil }
+        ctx.setFillColor(cgColor(paper.color))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.interpolationQuality = .medium
+        ctx.scaleBy(x: CGFloat(width) / region.width, y: CGFloat(height) / region.height)
+        ctx.translateBy(x: -region.minX, y: region.maxY - paper.height)
+        draw(page, size: paper.size, in: ctx)
+        ctx.flush()
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.colorFormat, width: width, height: height, mipmapped: false)
+        d.storageMode = .shared
+        d.usage = .shaderRead
+        guard let pixels = ctx.data, let texture = device.makeTexture(descriptor: d) else { return nil }
+        texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: pixels, bytesPerRow: ctx.bytesPerRow)
+        return texture
+    }
+}
+
+/// Small page images for the page manager, one at a time off the main thread.
+/// Requests cancelled while waiting (cells scrolled away) cost nothing.
+actor PdfThumbnailer {
+    static let shared = PdfThumbnailer()
+
+    func image(package: URL, background: BackgroundInfo, paper: PaperInfo, pixelWidth w: Int) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        return Thumbnails.paperImage(package: package, background: background, paper: paper, pixelWidth: w)
+    }
+}

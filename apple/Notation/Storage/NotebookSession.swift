@@ -80,6 +80,28 @@ final class NotebookSession: NSObject, ObservableObject {
         onExternalChange?()
     }
 
+    /// Imports a PDF into the package and inserts its pages after `after`.
+    /// Returns the index of the first new page.
+    @discardableResult
+    func insertPDF(from source: URL, after: String?) async -> Int? {
+        do {
+            let package = url
+            let imported = try await Task.detached(priority: .userInitiated) {
+                try PdfAssets.importPDF(from: source, into: package)
+            }.value
+            guard isOpen, let id = core.insertDocumentPages(after: after, asset: imported.path, sizes: imported.sizes) else {
+                PdfAssets.discard(imported, in: package)
+                return nil
+            }
+            didEdit()
+            onExternalChange?()
+            return info.pages.firstIndex { $0.id == id }
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
+    }
+
     /// Inserts a page after `after` with its paper and template; returns its index.
     @discardableResult
     func insertPage(after: String?) -> Int? {
