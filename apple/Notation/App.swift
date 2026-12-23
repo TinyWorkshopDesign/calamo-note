@@ -22,7 +22,8 @@ extension NotebookSession: Identifiable {}
 ///   -importPhoto <path>  the same from a photo, as if scanned with the camera
 ///   -fileFirst <name>  move the most recent notebook outside folders into that folder
 ///   -showFolder <path>  open that folder in the list, e.g. School/Physics
-///   -showDeleted YES  open the deleted notebooks
+///   -showPlace <place>  open recents, favorites or deleted
+///   -notation.sidebar NO  hide the sidebar
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
@@ -37,20 +38,40 @@ struct RootView: View {
     @State private var session: NotebookSession?
     @State private var openError: String?
     @State private var autoOpened = false
-    /// What is shown over the main list, if anything.
+    /// What is beside the sidebar: any place but a folder, and the folders shown over it.
+    @State private var root = ListRoute.main
     @State private var path: [ListRoute] = []
+    @AppStorage("notation.sidebar") private var showsSidebar = true
+    /// In a narrow window, one at a time.
+    @State private var compactColumn = NavigationSplitViewColumn.detail
     /// First launch: ask for the writing hand (skipped by the debug auto-open).
     @State private var askHand = !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
 
     var body: some View {
-        NavigationStack(path: $path) {
-            NotebookListView(open: open)
-                .navigationDestination(for: ListRoute.self) { route in
-                    switch route {
-                    case .folder(let folder): NotebookListView(folder: folder, open: open, go: show)
-                    case .deleted: RecentlyDeletedView()
-                    }
-                }
+        NavigationSplitView(columnVisibility: Binding(get: { showsSidebar ? .all : .detailOnly }, set: { showsSidebar = $0 != .detailOnly }),
+                            preferredCompactColumn: $compactColumn) {
+            LibrarySidebar(current: path.last ?? root, go: show)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
+        } detail: {
+            NavigationStack(path: $path) {
+                screen(root)
+                    // Another place, not the same one changed: it starts from the top.
+                    .id(root)
+                    .navigationDestination(for: ListRoute.self, destination: screen)
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onReceive(store.foldersMoved) { moved in
+            path = path.map { if case .folder(let old) = $0, let new = moved[old] { .folder(new) } else { $0 } }
+        }
+        .onChange(of: path) { _, path in
+            if case .folder(let shown) = path.last { store.noteUsed(folder: shown) }
+        }
+        .onChange(of: store.folders.map(\.path)) { _, folders in
+            // One that is no longer there, deleted here or elsewhere.
+            if let gone = path.firstIndex(where: { if case .folder(let f) = $0 { !folders.contains(f) } else { false } }) {
+                path.removeSubrange(gone...)
+            }
         }
         .alert("Storage error", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -73,6 +94,10 @@ struct RootView: View {
             Text(openError ?? "")
         }
         .task {
+            if let name = UserDefaults.standard.string(forKey: "showPlace"),
+               let place = ["recents": ListRoute.recents, "favorites": .favorites, "deleted": .deleted][name] {
+                show(place)
+            }
             if let icon = UserDefaults.standard.string(forKey: "testIcon").flatMap(AppIconChoice.init) {
                 try? await Task.sleep(for: .seconds(1))
                 do { try await icon.apply() } catch { openError = error.localizedDescription }
@@ -97,11 +122,6 @@ struct RootView: View {
             if let name = UserDefaults.standard.string(forKey: "showFolder") {
                 autoOpened = true
                 show(name)
-                return
-            }
-            if UserDefaults.standard.bool(forKey: "showDeleted") {
-                autoOpened = true
-                path = [.deleted]
                 return
             }
             if let path = UserDefaults.standard.string(forKey: "importNotebook") {
@@ -132,10 +152,33 @@ struct RootView: View {
         }
     }
 
-    /// Shows a folder, with those it is in to go back to.
-    private func show(_ folder: String) {
-        path = NotebookFolder.chain(folder).map(ListRoute.folder)
+    @ViewBuilder
+    private func screen(_ place: ListRoute) -> some View {
+        if place == .deleted {
+            RecentlyDeletedView()
+        } else {
+            NotebookListView(place: place, open: open, go: show)
+        }
     }
+
+    /// Shows a place at once; a folder with those it is in to go back to.
+    private func show(_ place: ListRoute) {
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            if case .folder(let folder) = place {
+                root = .main
+                path = NotebookFolder.chain(folder).map(ListRoute.folder)
+            } else {
+                root = place
+                path = []
+            }
+        }
+        compactColumn = .detail
+    }
+
+    /// Shows a folder ("" = the main list).
+    private func show(_ folder: String) { show(folder.isEmpty ? .main : .folder(folder)) }
 
     /// Folders with colors and symbols, one inside another, for screenshots.
     private func makeFolderDemo() {
@@ -166,6 +209,7 @@ struct RootView: View {
     private func open(_ url: URL) {
         do {
             session = try NotebookSession.open(url: url)
+            store.noteOpened(url)
         } catch {
             openError = error.localizedDescription
         }

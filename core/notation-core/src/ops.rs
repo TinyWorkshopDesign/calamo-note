@@ -85,6 +85,8 @@ pub enum Change {
     /// When the notebook was put among the deleted ones, in milliseconds since
     /// 1970; 0 = it is not.
     SetDeleted { deleted: u64 },
+    /// Whether the notebook is among the favorites.
+    SetFavorite { favorite: bool },
     /// Cover shown in the list; an empty design shows the first page.
     SetCover { cover: Cover },
     AddPage {

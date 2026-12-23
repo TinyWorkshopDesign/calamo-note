@@ -105,7 +105,8 @@ To enable it:
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
-| `-showDeleted YES` | open the deleted notebooks |
+| `-showPlace <place>` | open `recents`, `favorites` or `deleted` |
+| `-notation.sidebar NO` | hide the sidebar |
 | `-showFolder <path>` | open that folder in the list, e.g. `School/Physics` |
 | `-folderDemo YES` | make some folders with colors and symbols |
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
@@ -179,6 +180,14 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
 
 ## Notebook list
 
+- Sidebar (`Notation/UI/LibrarySidebar.swift`), which can be hidden: all the
+  places of the library. Drop notebooks on a folder, on Favorites or on Recently
+  Deleted, or on Notebooks to take them out of their folder; folders too, but for
+  Favorites. Held over a closed folder, a drag opens it.
+- Recents: the 20 notebooks last opened on this device or changed on any.
+  The main list starts with the 6 folders last used, at any level: shown, or
+  with a notebook opened or changed. The sidebar has them all, by name.
+  Favorites: chosen in a notebook's menu, stored in its log, so they sync.
 - Folders, in two levels, each with a color and a symbol: New Folder in the +
   menu, Edit Folder in a folder's menu. Drag notebooks and folders onto a folder,
   or onto the path shown at the top of one to take them out; or use Move to
@@ -189,7 +198,7 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
 - The folder of a notebook is stored in its log, so it syncs with it and packages
   never move on disk. Empty folders, colors and symbols are in the library log
   beside the notebooks (`Storage/FolderLibrary.swift`), which syncs too.
-- Deleting a notebook puts it in Recently Deleted (the trash button) for 30 days,
+- Deleting a notebook puts it in Recently Deleted (in the sidebar) for 30 days,
   from its last change if another device wrote in it meanwhile; there it can be
   recovered, in the folder it was in, or removed at once. It is a mark in the
   notebook's log, so it syncs; the rules for removing expired packages are in

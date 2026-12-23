@@ -103,6 +103,7 @@ char *nt_notebook_info_json(const NtNotebook *nb);
 void nt_notebook_set_title(NtNotebook *nb, const char *title);
 void nt_notebook_set_folder(NtNotebook *nb, const char *folder);  // "" = none
 void nt_notebook_set_deleted(NtNotebook *nb, uint64_t deleted);   // ms since 1970, 0 = not deleted
+void nt_notebook_set_favorite(NtNotebook *nb, bool favorite);
 bool nt_notebook_set_cover(NtNotebook *nb, const char *cover);    // JSON, see nt_cover_render
 char *nt_notebook_add_page(NtNotebook *nb, uint32_t tmpl);
 // Inserts a page after `after` (NULL: first); tmpl < 0 copies the previous page's template.

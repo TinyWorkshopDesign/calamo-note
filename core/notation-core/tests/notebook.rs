@@ -195,6 +195,24 @@ fn deletion_can_be_taken_back_and_expires_after_the_last_change() {
 }
 
 #[test]
+fn favorite_merges_and_does_not_count_as_a_modification() {
+    let dir = temp_dir("favorite");
+    let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Blank).unwrap();
+    let modified = a.info().modified;
+    assert!(!a.info().favorite);
+    a.set_favorite(true);
+    a.flush().unwrap();
+    assert!(!a.can_undo());
+
+    let mut b = Notebook::open(&dir, "bbbb").unwrap();
+    assert_eq!((b.info().favorite, b.info().modified), (true, modified));
+    b.set_favorite(false);
+    b.flush().unwrap();
+    a.reload().unwrap();
+    assert!(!a.info().favorite);
+}
+
+#[test]
 fn cover_is_kept_and_does_not_count_as_a_modification() {
     let dir = temp_dir("cover");
     let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Genkoyoshi).unwrap();

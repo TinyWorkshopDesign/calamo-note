@@ -82,6 +82,7 @@ pub struct Document {
     pub folder: Register<String>,
     /// When it was deleted (0 = it is not), see `Change::SetDeleted`.
     pub deleted: Register<u64>,
+    pub favorite: Register<bool>,
     pub cover: Register<Cover>,
     /// All pages (including deleted ones) in creation order.
     pub pages: Vec<Page>,
@@ -96,6 +97,7 @@ impl Default for Document {
             title: Register::new(String::new(), OpId::zero()),
             folder: Register::new(String::new(), OpId::zero()),
             deleted: Register::new(0, OpId::zero()),
+            favorite: Register::new(false, OpId::zero()),
             cover: Register::new(Cover::default(), OpId::zero()),
             pages: Vec::new(),
             page_index: HashMap::new(),
@@ -193,6 +195,9 @@ impl Document {
             }
             Change::SetDeleted { deleted } => {
                 self.deleted.set(*deleted, id);
+            }
+            Change::SetFavorite { favorite } => {
+                self.favorite.set(*favorite, id);
             }
             Change::SetCover { cover } => {
                 self.cover.set(cover.clone(), id);
@@ -307,6 +312,7 @@ impl Document {
                 Change::SetTitle { .. } => Some(Change::SetTitle { title: self.title.value.clone() }),
                 Change::SetFolder { .. } => Some(Change::SetFolder { folder: self.folder.value.clone() }),
                 Change::SetDeleted { .. } => Some(Change::SetDeleted { deleted: self.deleted.value }),
+                Change::SetFavorite { .. } => Some(Change::SetFavorite { favorite: self.favorite.value }),
                 Change::SetCover { .. } => Some(Change::SetCover { cover: self.cover.value.clone() }),
                 Change::AddPage { page, .. } => Some(Change::SetPageVisible { page: page.clone(), visible: false }),
                 Change::SetPageTemplate { page, .. } => self
