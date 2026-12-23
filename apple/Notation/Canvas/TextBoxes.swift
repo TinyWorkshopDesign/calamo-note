@@ -161,6 +161,8 @@ struct TextBoxInfo: Equatable, Hashable, Identifiable {
     /// Without wrapping.
     var naturalWidth: CGFloat { TextLayout(self, width: nil).used.width }
 
+    static let minWidth: CGFloat = 24
+
     /// How wide it can grow on its page: to the edge, a little less.
     func room(on paper: CGSize) -> CGFloat {
         let margin: CGFloat = 16
@@ -173,7 +175,7 @@ struct TextBoxInfo: Equatable, Hashable, Identifiable {
             case .right: w = right - margin
             }
         }
-        return max(w, size.width, TextBoxEditor.minWidth)
+        return max(w, size.width, Self.minWidth)
     }
 
     /// With all of its text changed.

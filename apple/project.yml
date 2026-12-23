@@ -9,7 +9,89 @@ settings:
     SWIFT_VERSION: "5.0"
     # Rust core libraries are built outside the repo by scripts/build-core-apple.sh.
     NOTATION_BUILD_DIR: $(HOME)/.cache/build/notation
+# What the app and the Quick Look extensions have in common.
+targetTemplates:
+  QuickLook:
+    type: app-extension
+    platform: iOS
+    dependencies:
+      - target: NotationCore
+    sources:
+      - path: QuickLook/${provider}.swift
+      - path: Notation/Core/CoreNotebook.swift
+      - path: Notation/Storage/PdfAssets.swift
+      - path: Notation/UI/AppFonts.swift
+      - path: Notation/Canvas/Covers.swift
+      - path: Notation/Canvas/Exporter.swift
+      - path: Notation/Canvas/PaperTexture.swift
+      - path: Notation/Canvas/Renderer.swift
+      - path: Notation/Canvas/TextBoxes.swift
+      - path: Notation/Canvas/TextFormatting.swift
+      - path: Notation/Canvas/Thumbnails.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation.${target_name}
+        TARGETED_DEVICE_FAMILY: "2,6"
+        SUPPORTS_MACCATALYST: YES
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        "ARCHS[sdk=macosx*]": arm64
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": QuickLook/QuickLook-Mac.entitlements
+        "LIBRARY_SEARCH_PATHS[sdk=macosx*]": $(NOTATION_BUILD_DIR)/lib/maccatalyst
+        LIBRARY_SEARCH_PATHS: $(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/../core/notation-ffi/include
+        OTHER_LDFLAGS: -lnotation_ffi
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+aggregateTargets:
+  # Before the app and the extensions, which all link it.
+  NotationCore:
+    buildScripts:
+      - name: Build Rust core
+        script: '"${SRCROOT}/../scripts/xcode-build-core.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+        SUPPORTS_MACCATALYST: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
 targets:
+  NotationThumbnails:
+    templates: [QuickLook]
+    templateAttributes:
+      provider: ThumbnailProvider
+    info:
+      path: QuickLook/Thumbnails-Info.plist
+      properties:
+        CFBundleDisplayName: Notation Icons
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.quicklook.thumbnail
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ThumbnailProvider
+          NSExtensionAttributes:
+            QLSupportedContentTypes:
+              - design.tinyworkshop.notation.notebook
+            QLThumbnailMinimumDimension: 0
+  NotationPreview:
+    templates: [QuickLook]
+    templateAttributes:
+      provider: PreviewProvider
+    info:
+      path: QuickLook/Preview-Info.plist
+      properties:
+        CFBundleDisplayName: Notation Preview
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.quicklook.preview
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PreviewProvider
+          NSExtensionAttributes:
+            QLIsDataBasedPreview: true
+            QLSupportsSearchableItems: false
+            QLSupportedContentTypes:
+              - design.tinyworkshop.notation.notebook
   Notation:
     type: application
     platform: iOS
@@ -17,10 +99,10 @@ targets:
       - path: Notation
         excludes:
           - "*.entitlements"
-    preBuildScripts:
-      - name: Build Rust core
-        script: '"${SRCROOT}/../scripts/xcode-build-core.sh"'
-        basedOnDependencyAnalysis: false
+    dependencies:
+      - target: NotationCore
+      - target: NotationThumbnails
+      - target: NotationPreview
     info:
       path: Notation/Info.plist
       properties:

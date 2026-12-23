@@ -300,13 +300,8 @@ struct PaperSettingsView: View {
     }
 }
 
-/// Exports pages as PDF or PNG into a temporary file.
-enum Exporter {
-    enum Kind { case pdf, png }
-
-    /// Resolution of exported pages.
-    static let dpi: CGFloat = 250
-
+extension Exporter {
+    /// Pages of an open notebook, in a temporary file.
     @MainActor
     static func export(session: NotebookSession, kind: Kind, page: Int) -> URL? {
         let pages = session.info.pages
@@ -315,64 +310,17 @@ enum Exporter {
         let safe = title.replacingOccurrences(of: "/", with: "-")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        func pixels(_ p: PageInfo) -> Int { Int((p.paper.width / 72 * dpi).rounded()) }
-
+        let data: Data?, name: String
         switch kind {
         case .png:
-            let p = pages[min(max(page, 0), pages.count - 1)]
-            guard let cg = Thumbnails.shared.renderCGImage(session.core, page: p, package: session.url, pixelWidth: pixels(p)),
-                  let data = UIImage(cgImage: cg).pngData() else { return nil }
-            let url = dir.appendingPathComponent("\(safe) - page \(page + 1).png")
-            return (try? data.write(to: url)) != nil ? url : nil
+            name = "\(safe) - page \(page + 1).png"
+            data = png(session.core, page: pages[min(max(page, 0), pages.count - 1)], package: session.url)
         case .pdf:
-            let url = dir.appendingPathComponent("\(safe).pdf")
-            let format = UIGraphicsPDFRendererFormat()
-            format.documentInfo = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "Notation"]
-            let first = pages[0].paper.size
-            let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first), format: format)
-            do {
-                try renderer.writePDF(to: url) { ctx in
-                    for p in pages { autoreleasepool {
-                        let rect = CGRect(origin: .zero, size: p.paper.size)
-                        // The media box is given explicitly: a page the size of the
-                        // system default (US Letter) would otherwise inherit the
-                        // document's size.
-                        var box = rect
-                        let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size)
-                        ctx.beginPage(withBounds: rect, pageInfo: [kCGPDFContextMediaBox as String: boxData])
-                        let cg = ctx.cgContext
-                        // Typed text stays text; the ink goes over it.
-                        let drawWriting = {
-                            TextDrawing.draw(p.texts, in: cg)
-                            // Pages without ink add no image to the file.
-                            if p.strokeCount > 0,
-                               let ink = Thumbnails.shared.renderInk(session.core, page: p, pixelWidth: pixels(p), transparent: true, texts: false) {
-                                UIImage(cgImage: ink).draw(in: rect)
-                            }
-                        }
-                        if let bg = p.background, let pdfPage = PdfAssets.page(package: session.url, background: bg) {
-                            // Imported page stays vector (text remains selectable).
-                            cg.setFillColor(PdfAssets.cgColor(p.paper.color))
-                            cg.fill(rect)
-                            cg.saveGState()
-                            cg.translateBy(x: 0, y: rect.height)
-                            cg.scaleBy(x: 1, y: -1)
-                            PdfAssets.draw(pdfPage, size: rect.size, in: cg)
-                            cg.restoreGState()
-                            drawWriting()
-                        } else if !p.texts.isEmpty, let paper = Thumbnails.shared.renderPaper(page: p, pixelWidth: pixels(p)) {
-                            UIImage(cgImage: paper).draw(in: rect)
-                            drawWriting()
-                        } else if let cg = Thumbnails.shared.renderCGImage(session.core, page: p, package: session.url, pixelWidth: pixels(p)) {
-                            UIImage(cgImage: cg).draw(in: rect)
-                        }
-                    } }
-                }
-                return url
-            } catch {
-                return nil
-            }
+            name = "\(safe).pdf"
+            data = pdf(session.core, title: title, pages: pages, package: session.url)
         }
+        let url = dir.appendingPathComponent(name)
+        return (try? data?.write(to: url)) != nil ? url : nil
     }
 }
 

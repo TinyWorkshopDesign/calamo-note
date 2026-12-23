@@ -315,7 +315,10 @@ final class NotebookStore: ObservableObject {
                     }
                 }
             }
-            for nb in found { PackageConflicts.resolve(nb.url) }
+            for nb in found {
+                PackageConflicts.resolve(nb.url)
+                Self.date(nb)
+            }
             found.sort { $0.info.modified > $1.info.modified }
             let result = found.filter { !$0.info.isDeleted }
             let deleted = found.filter(\.info.isDeleted).sorted { $0.info.deleted > $1.info.deleted }
@@ -336,6 +339,17 @@ final class NotebookStore: ObservableObject {
                 if folders != nil { self.adoptOldFolders() }
             }
         }
+    }
+
+    /// Gives a package the date its notebook was last changed: that of a folder does not
+    /// follow the logs in it, and Finder and Files draw its icon again only when it changes.
+    nonisolated private static func date(_ notebook: NotebookSummary) {
+        var url = notebook.url
+        guard let old = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              notebook.info.modifiedDate.timeIntervalSince(old) > 1 else { return }
+        var values = URLResourceValues()
+        values.contentModificationDate = notebook.info.modifiedDate
+        try? url.setResourceValues(values)
     }
 
     // MARK: - Folders
