@@ -73,4 +73,6 @@ targets:
         OTHER_LDFLAGS: -lnotation_ffi
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
-        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The other icons people can choose (UI/AppIconSheet.swift).
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES

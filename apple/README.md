@@ -18,7 +18,8 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
 | `Notation/Canvas/Renderer.swift` | Metal: `CAMetalLayer`, 4x MSAA, depth test per stroke, shader compiled at runtime |
-| `Notation/UI/` | notebook list, tool bar, tool presets |
+| `Notation/UI/` | notebook list, tool bar, tool presets, choice of the app icon |
+| `Notation/Assets.xcassets` | app icons, written by `scripts/render-app-icons.swift`: do not edit by hand |
 
 ## Build
 
@@ -92,6 +93,8 @@ To enable it:
 | `-testTwist <degrees>`, `-testHold <s>` | turn it as two fingers would, holding before they lift |
 | `-testClick YES` | open the right click menu |
 | `-testSearch <text>` | search the imported documents |
+| `-showIcons YES` | open the choice of the app icon |
+| `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
 | `-showFolder <name>` | open that folder in the list |
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
@@ -149,6 +152,17 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   empty folders are only remembered on the device.
 - Sort menu: last modified, date created or title. Moving a notebook to a
   folder does not count as a modification.
+
+## App icon
+
+The palette button of the notebook list changes the icon: Nib (default),
+Blueprint, Anime, Terminal, Ribbon, Page, Dots, each with light, dark and tinted
+versions. They are drawn in code; after changing `scripts/render-app-icons.swift`:
+
+```sh
+swiftc -O scripts/render-app-icons.swift -o ~/.cache/build/notation/render-app-icons
+~/.cache/build/notation/render-app-icons apple/Notation/Assets.xcassets
+```
 
 ## Search
 
