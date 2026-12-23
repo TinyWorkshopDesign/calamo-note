@@ -1,5 +1,9 @@
 import Metal
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 enum TextBoxAlign: String, Codable, CaseIterable, Identifiable {
     case left, center, right
@@ -45,8 +49,9 @@ struct TextStyle: Equatable, Hashable {
 
     var uiFont: UIFont {
         let upright = font.font(size: size, weight: bold ? .bold : .regular)
-        guard italic, let d = upright.fontDescriptor.withSymbolicTraits(upright.fontDescriptor.symbolicTraits.union(.traitItalic)) else { return upright }
-        return UIFont(descriptor: d, size: size)
+        guard italic else { return upright }
+        let slanted: UIFontDescriptor? = upright.fontDescriptor.withSymbolicTraits(upright.fontDescriptor.symbolicTraits.union(.traitItalic))
+        return slanted.flatMap { UIFont.with($0, size: size) } ?? upright
     }
 
     /// Of the letters; those of the paragraph depend on all of it (`TextFormatting.dress`).

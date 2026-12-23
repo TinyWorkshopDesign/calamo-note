@@ -23,7 +23,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/Handwriting.swift` | on-device text recognition of handwriting, its cache and search |
 | `Notation/Core/CoreVault.swift`, `Notation/Storage/SecureNotes.swift`, `Notation/UI/SecureNotesView.swift` | secure notes: encryption by the core, keychain, automatic lock, screens |
 | `Notation/Assist/`, `Notation/UI/AssistantSettings.swift` | what Siri, Spotlight and AI apps can do, and how they are let in |
-| `Notation/Assist/SearchService.swift`, `LaunchAgents/` | the service of the Mac that keeps search ready with the app closed |
+| `Notation/Assist/SearchService.swift`, `SearchService/`, `LaunchAgents/` | the service of the Mac that keeps search ready with the app closed |
 | `Localization/` | the translations (see Languages) |
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
@@ -155,14 +155,27 @@ delete.
   handshake from 2025-03-26. Tools: `list_notebooks`, `search_notes`,
   `read_notebook`, `view_page`, `create_notebook`, `add_text`.
 
-- **Always ready** (`SearchService.swift`): on the Mac, a launch agent that runs this
-  same program with `-service`, without windows. It reads new handwriting and scans
+- **Always ready** (`SearchService.swift`): on the Mac, a launch agent that runs
+  `NotationSearch`, a program without windows inside the app. It reads new handwriting and scans
   20 seconds after they stop changing, one page at a time, not while the Mac is hot or
   saves its battery; looks for changes every 30 seconds and before each answer; and has
   the server in place of the app. In the logs of the notebooks it is a device of its own
   (`notation.serviceID`), so the app and it never write to the same file. It does not
   tidy the library, and never opens secure notebooks. Texts leave its memory after a
   minute. The app and it tell each other of changes with Darwin notifications.
+  It is made of the files of the app, but as a program of the Mac, without UIKit
+  (`SearchService/UIKitNames.swift` has the few names that are missing). It was the app
+  itself once, and stopped after the first pages: a program with UIKit is an app for the
+  system, that suspends it when a framework gives back the time it asked for to work,
+  as text recognition does. Tests did not show it, because a program started by hand or
+  with `launchctl` is not treated so before it asks. `NotationSearch` has the identifier
+  of the app, and with it its folder, preferences and texts; when the app finds a service of
+  another build, it registers it again.
+
+  To try it, start it as a child of something else, with a library and a port of its own:
+  `sh -c '…/Notation.app/Contents/MacOS/NotationSearch -testLibrary t -testPort 47899
+  -notation.assist.server YES -notation.assist.key k; true'`, and give it a scan with Arabic
+  text, which is what makes the system look at it.
 
 ### A signed build for the Mac
 
@@ -291,6 +304,7 @@ for Notation alone in the system settings.
 | `-openSecure YES` | open the first one |
 | `-closeAfter <n>`, `-leaveAfter <n>` | close the open notebook, show the main list |
 | `-lockAfter <n>` | lock after n seconds |
+| `-testPort <n>` | port for the AI apps, also of `NotationSearch` |
 | `-testService YES` | start the service with the test library, say in the log how it goes, and stop it |
 | `-testSpotlight YES` | give a test library to Spotlight too |
 | `-notation.sidebar NO` | hide the sidebar |
@@ -471,7 +485,8 @@ xcodebuild -project Notation.xcodeproj -scheme Notation \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual build
 ```
 
-- Apple silicon only; needs the Rust target `aarch64-apple-ios-macabi`.
+- Apple silicon only; needs the Rust targets `aarch64-apple-ios-macabi` and
+  `aarch64-apple-darwin` (for the service).
 - A mouse sends many events per frame: they only change what is drawn, and the
   canvas is drawn once per frame. Drawing at each event would wait for the screen.
 - The mouse draws, at a constant pressure; the trackpad scrolls and zooms; a

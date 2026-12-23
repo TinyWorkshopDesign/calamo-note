@@ -1,7 +1,12 @@
 import CoreText
+import Foundation
 import ImageIO
 import NotationCoreFFI
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// Cover of a notebook as stored in its log. An empty design shows the first page.
 struct CoverInfo: Codable, Hashable {
@@ -324,5 +329,24 @@ private struct TitleLayout {
         }
         CTFrameDraw(frame, ctx)
         ctx.restoreGState()
+    }
+}
+
+/// A cover being chosen, with the new picture if it is a photo.
+struct CoverDraft: Equatable {
+    var cover = CoverInfo.firstPage
+    /// Temporary file, copied into the notebook when it is saved.
+    var photo: URL?
+
+    private static let nextKey = "notation.nextCover"
+    /// Cover proposed for a new notebook: plain, a different color each time.
+    static var next: CoverDraft {
+        guard let plain = Covers.catalog.first, !plain.variants.isEmpty else { return CoverDraft() }
+        let i = UserDefaults.standard.integer(forKey: nextKey)
+        return CoverDraft(cover: CoverInfo(design: plain.id, color: plain.variants[i % plain.variants.count].color))
+    }
+
+    static func advance() {
+        UserDefaults.standard.set((UserDefaults.standard.integer(forKey: nextKey) + 1) % 1000, forKey: nextKey)
     }
 }

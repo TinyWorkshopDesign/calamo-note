@@ -1,6 +1,19 @@
 import Combine
 import Foundation
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
+
+/// The canvas, for the notebook: where a text box may be being written.
+@MainActor
+protocol TextEditing: AnyObject {
+    func finishText()
+    func saveText()
+    func undoTyping() -> Bool
+    func redoTyping() -> Bool
+}
 
 /// An open notebook: the core notebook plus file coordination. Local edits are
 /// appended to this device's log (debounced); changes to other devices' logs
@@ -17,8 +30,7 @@ final class NotebookSession: NSObject, ObservableObject {
     /// Called after the document changed for a reason other than a local edit
     /// made through the canvas (sync, undo from the toolbar...).
     var onExternalChange: (() -> Void)?
-    /// The canvas, where a text box may be being written.
-    weak var textEditing: CanvasView?
+    weak var textEditing: TextEditing?
     /// Text to show when the notebook opens, found from the library.
     var found: FoundText?
 

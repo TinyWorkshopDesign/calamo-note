@@ -1,5 +1,9 @@
 import Metal
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// Renders the first page of a notebook to an image with the same meshes and
 /// renderer as the canvas, offscreen.

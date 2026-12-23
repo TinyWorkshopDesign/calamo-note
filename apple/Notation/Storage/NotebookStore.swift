@@ -1,6 +1,10 @@
 import Combine
 import Foundation
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// Random id of this installation; names this device's log in every notebook.
 enum DeviceIdentity {

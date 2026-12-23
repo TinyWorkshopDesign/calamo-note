@@ -1,4 +1,4 @@
-#if targetEnvironment(macCatalyst)
+#if targetEnvironment(macCatalyst) || os(macOS)
 import Foundation
 import Network
 import Security
@@ -11,7 +11,8 @@ import Security
 @MainActor
 final class AssistantServer: ObservableObject {
     static let shared = AssistantServer()
-    static let port: UInt16 = 47_811
+    /// Tests can have another one: `-testPort <n>`.
+    static let port = UInt16(exactly: UserDefaults.standard.integer(forKey: "testPort")).flatMap { $0 == 0 ? nil : $0 } ?? 47_811
     static var address: String { "http://127.0.0.1:\(port)/mcp" }
 
     enum State: Equatable {

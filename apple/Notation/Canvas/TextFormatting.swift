@@ -1,4 +1,8 @@
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 extension NSAttributedString.Key {
     /// A `TextStyle`; fonts, colors and the rest are derived from it.

@@ -89,7 +89,7 @@ private final class WeakDisplayLinkTarget: NSObject {
 
 /// The notebook canvas: pages stacked vertically in a scroll view (fingers pan
 /// and pinch), drawn with Metal behind it; the Pencil draws and erases.
-final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
+final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
     static let pageGap: CGFloat = 24
     static let sideMargin: CGFloat = 24
     /// Around the pages.
@@ -1773,7 +1773,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     }
 
     /// Closes the editor; a box left empty is deleted.
-    func finishText(deleting: Bool = false) {
+    func finishText() { finishText(deleting: false) }
+
+    func finishText(deleting: Bool) {
         guard let session, let editor else { return }
         if !deleting { saveText() }
         let box = editor.box
