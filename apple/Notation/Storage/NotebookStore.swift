@@ -287,6 +287,7 @@ final class NotebookStore: ObservableObject {
         guard let root = rootURL else { return }
         let ext = Core.packageExtension
         let cached = thumbnails
+        let isLocal = location == .local
         lastRefresh += 1
         let number = lastRefresh
         Task.detached(priority: .userInitiated) {
@@ -317,7 +318,7 @@ final class NotebookStore: ObservableObject {
             }
             for nb in found {
                 PackageConflicts.resolve(nb.url)
-                Self.date(nb)
+                if isLocal { Self.date(nb) }
             }
             found.sort { $0.info.modified > $1.info.modified }
             let result = found.filter { !$0.info.isDeleted }
@@ -343,9 +344,12 @@ final class NotebookStore: ObservableObject {
 
     /// Gives a package the date its notebook was last changed: that of a folder does not
     /// follow the logs in it, and Finder and Files draw its icon again only when it changes.
+    /// Never in a folder that is synced: a service takes the new date for a change made
+    /// here, and may keep the old logs in place of those it is about to bring.
     nonisolated private static func date(_ notebook: NotebookSummary) {
         var url = notebook.url
-        guard let old = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+        guard !FileManager.default.isUbiquitousItem(at: url),
+              let old = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
               notebook.info.modifiedDate.timeIntervalSince(old) > 1 else { return }
         var values = URLResourceValues()
         values.contentModificationDate = notebook.info.modifiedDate

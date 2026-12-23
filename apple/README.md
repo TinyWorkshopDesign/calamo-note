@@ -132,8 +132,10 @@ code (the files are listed in the `QuickLook` template of `project.yml`):
   with the title of the notebook in the window.
 
 They only read. The system draws an icon again when the date of the package changes,
-and the date of a folder does not follow the logs in it: the list sets it to when the
-notebook was last changed (`NotebookStore.date`).
+and the date of a folder does not follow the logs in it: in the app's own folder on the
+device, the list sets it to when the notebook was last changed (`NotebookStore.date`).
+Never in a synced folder: iCloud Drive takes a new date for a change made here, and if
+it comes while a newer version is on its way, that one is not downloaded.
 
 The system finds the extensions once the app has been opened. On the Mac the service
 for icons (`com.apple.quicklook.ThumbnailsAgent`) picks an extension the first time it
