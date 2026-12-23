@@ -12,6 +12,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/NotebookStore.swift` | notebooks folder (iCloud Drive container or local Documents), list, create, rename, delete |
 | `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
 | `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
+| `Notation/Storage/DocumentSearch.swift` | text search in imported documents |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
 | `Notation/Canvas/Renderer.swift` | Metal: `CAMetalLayer`, 4x MSAA, depth test per stroke, shader compiled at runtime |
@@ -84,6 +85,9 @@ To enable it:
 | `-importTestPDF <path>` | insert that PDF after the first page and draw on it (once per notebook) |
 | `-testPage <n>` | go to page n (from 1) |
 | `-testZoom <x>` | zoom, relative to fit-to-width |
+| `-testSearch <text>` | search the imported documents |
+| `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
+| `-showFolder <name>` | open that folder in the list |
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
@@ -128,6 +132,27 @@ wide on the page, for precise corrections (the eraser works the same way).
 Pencil grain scales with the stroke width.
 
 All width and opacity curves are in `core/notation-core/src/ink.rs`.
+
+## Notebook list
+
+- Folders (one level): New Folder in the + menu; drag a notebook onto a folder
+  or use Move to Folder in its menu. A notebook created or imported inside a
+  folder goes there. Renaming a folder to the name of another merges them;
+  deleting one keeps its notebooks, outside any folder. The folder is stored in
+  the notebook's log, so it syncs with it and packages never move on disk;
+  empty folders are only remembered on the device.
+- Sort menu: last modified, date created or title. Moving a notebook to a
+  folder does not count as a modification.
+
+## Search
+
+- The magnifying glass (Cmd-F), shown when a notebook has imported pages,
+  searches their text ignoring case, accents and line breaks. It starts from the
+  page in view and wraps around; previous / next (Cmd-G) and a list of the
+  results with their context. At most 500 results.
+- Runs in the background, one page at a time, and is cancelled when the text
+  changes. Only the text of the pages is kept, until the search is closed.
+- Scanned pages have no text and handwriting is not recognized.
 
 ## Pages and export
 

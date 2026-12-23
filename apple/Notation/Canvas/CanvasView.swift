@@ -227,6 +227,54 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         documentChanged()
     }
 
+    // MARK: - Search results
+
+    private var searchHits: [String: [SearchHit]] = [:]
+    private var currentHit: Int?
+    /// Highlights of the pages drawn so far, with the paper they were made for.
+    private var searchMeshes: [String: (paper: PaperInfo, mesh: GPUMesh?)] = [:]
+
+    /// Highlights occurrences over the imported pages, `current` more strongly.
+    func showSearch(_ hits: [SearchHit], current: Int?) {
+        guard !(hits.isEmpty && searchHits.isEmpty) else { return }
+        searchHits = Dictionary(grouping: hits, by: \.pageID)
+        currentHit = current
+        searchMeshes.removeAll()
+        setNeedsRender()
+    }
+
+    private func searchMesh(_ page: PageInfo) -> GPUMesh? {
+        guard let hits = searchHits[page.id] else { return nil }
+        if let m = searchMeshes[page.id], m.paper == page.paper { return m.mesh }
+        let rects = hits.flatMap { hit in
+            let t = PdfAssets.fit(hit.pageSize, in: page.paper.size)
+            return hit.rects.map { (rect: $0.applying(t).insetBy(dx: -1, dy: -1), color: hit.id == currentHit ? UInt32(0xFF8A0080) : 0xFFD60A59) }
+        }
+        let mesh = GPUMesh(rects: rects, device: renderer.device)
+        searchMeshes[page.id] = (page.paper, mesh)
+        return mesh
+    }
+
+    /// Scrolls to an occurrence unless it is already well in view.
+    func reveal(_ hit: SearchHit) {
+        guard let i = pages.firstIndex(where: { $0.id == hit.pageID }), let first = hit.rects.first else { return }
+        let z = scrollView.zoomScale, view = scrollView.bounds.size
+        let onPage = first.applying(PdfAssets.fit(hit.pageSize, in: pages[i].paper.size))
+        let o = pageOrigin(i)
+        let r = CGRect(x: (o.x + onPage.minX) * z, y: (o.y + onPage.minY) * z, width: onPage.width * z, height: onPage.height * z)
+        let now = scrollView.contentOffset
+        // The lower part may be under the keyboard.
+        let clear = CGRect(x: now.x, y: now.y + 20, width: view.width, height: view.height * 0.5)
+        guard !clear.contains(r) else { return }
+        let inset = scrollView.contentInset
+        var target = now
+        if r.minX < now.x || r.maxX > now.x + view.width { target.x = r.midX - view.width / 2 }
+        target.x = min(max(target.x, -inset.left), max(-inset.left, scrollView.contentSize.width - view.width + inset.right))
+        target.y = min(max(r.midY - view.height * 0.25, 0), max(0, scrollView.contentSize.height - view.height))
+        // Far away, jump: animating over many pages would only show them blank.
+        scrollView.setContentOffset(target, animated: abs(target.y - now.y) < view.height * 2)
+    }
+
     /// Re-reads pages from the session (after undo, sync, page changes...).
     func documentChanged() {
         guard let session else { return }
@@ -423,6 +471,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             }
             for r in documentPages.rasters(for: pages[i]) {
                 frame.drawTexture(r.texture, rect: r.rect, scale: scale, offset: offset(i))
+            }
+            if let mesh = searchMesh(pages[i]) {
+                frame.draw(mesh, scale: scale, offset: offset(i), ink: false)
             }
         }
         for i in visiblePages {

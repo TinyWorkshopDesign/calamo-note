@@ -154,7 +154,60 @@ final class NotebookStore: ObservableObject {
         }
     }
 
-    func create(title: String, template: PageTemplate = .lined) -> URL? {
+    // MARK: - Folders
+
+    private static let foldersKey = "notation.folders"
+    /// Folders made or used on this device: kept in the list even when empty.
+    @Published private var rememberedFolders = Set(UserDefaults.standard.stringArray(forKey: foldersKey) ?? []) {
+        didSet { UserDefaults.standard.set(rememberedFolders.sorted(), forKey: Self.foldersKey) }
+    }
+
+    /// Every folder, by name. Folders are a property of the notebooks (see
+    /// docs/file-format.md), so those of other devices appear with their notebooks.
+    var folders: [String] {
+        rememberedFolders.union(notebooks.map(\.info.folder)).subtracting([""])
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Adds an empty folder; returns its name as listed (nil if the name is empty).
+    @discardableResult
+    func addFolder(_ name: String) -> String? {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        guard !clean.isEmpty else { return nil }
+        if let same = folders.first(where: { $0.localizedCaseInsensitiveCompare(clean) == .orderedSame }) { return same }
+        rememberedFolders.insert(clean)
+        return clean
+    }
+
+    /// Files notebooks in a folder ("" = none).
+    func move(_ items: [NotebookSummary], to folder: String) {
+        if !folder.isEmpty { rememberedFolders.insert(folder) }
+        // Stay listed when the last notebook leaves.
+        rememberedFolders.formUnion(items.map(\.info.folder).filter { !$0.isEmpty })
+        for item in items where item.info.folder != folder {
+            edit(item) { $0.setFolder(folder) }
+        }
+        refresh()
+    }
+
+    /// Renames a folder; the name of another folder merges the two.
+    func renameFolder(_ folder: String, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        guard !clean.isEmpty, clean != folder else { return }
+        let other = folders.first { $0 != folder && $0.localizedCaseInsensitiveCompare(clean) == .orderedSame }
+        move(notebooks.filter { $0.info.folder == folder }, to: other ?? clean)
+        rememberedFolders.remove(folder)
+    }
+
+    /// Removes a folder; its notebooks are kept, outside any folder.
+    func deleteFolder(_ folder: String) {
+        move(notebooks.filter { $0.info.folder == folder }, to: "")
+        rememberedFolders.remove(folder)
+    }
+
+    // MARK: - Notebooks
+
+    func create(title: String, template: PageTemplate = .lined, folder: String = "") -> URL? {
         guard let root = rootURL else { return nil }
         let id = UUID().uuidString
         let url = root.appendingPathComponent("\(id).\(Core.packageExtension)", isDirectory: true)
@@ -162,7 +215,9 @@ final class NotebookStore: ObservableObject {
         var created: URL?
         NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &error) { url in
             do {
-                _ = try CoreNotebook.create(at: url, device: DeviceIdentity.id, id: id, title: title, template: template)
+                let nb = try CoreNotebook.create(at: url, device: DeviceIdentity.id, id: id, title: title, template: template)
+                nb.setFolder(folder)
+                try nb.flush()
                 created = url
             } catch {
                 self.lastError = error.localizedDescription
@@ -174,12 +229,12 @@ final class NotebookStore: ObservableObject {
     }
 
     /// New notebook made of the pages of a PDF, titled after the file.
-    func importPDF(_ source: URL) async -> URL? {
+    func importPDF(_ source: URL, folder: String = "") async -> URL? {
         guard let root = rootURL else { return nil }
         let device = DeviceIdentity.id
         do {
             let url = try await Task.detached(priority: .userInitiated) {
-                try Self.makeNotebook(fromPDF: source, in: root, device: device)
+                try Self.makeNotebook(fromPDF: source, in: root, folder: folder, device: device)
             }.value
             refresh()
             return url
@@ -191,7 +246,7 @@ final class NotebookStore: ObservableObject {
 
     /// Builds the notebook in a temporary folder and moves it into `root` when it
     /// is complete, so that neither the list nor sync ever see half of it.
-    nonisolated private static func makeNotebook(fromPDF source: URL, in root: URL, device: String) throws -> URL {
+    nonisolated private static func makeNotebook(fromPDF source: URL, in root: URL, folder: String, device: String) throws -> URL {
         let fm = FileManager.default
         let id = UUID().uuidString
         let name = "\(id).\(Core.packageExtension)"
@@ -206,6 +261,7 @@ final class NotebookStore: ObservableObject {
         let imported = try PdfAssets.importPDF(from: source, into: draft)
         nb.insertDocumentPages(after: nil, asset: imported.path, sizes: imported.sizes)
         if let blank { nb.deletePage(blank) }
+        nb.setFolder(folder)
         try nb.flush()
 
         let dest = root.appendingPathComponent(name, isDirectory: true)
@@ -220,19 +276,25 @@ final class NotebookStore: ObservableObject {
     }
 
     func rename(_ notebook: NotebookSummary, to title: String) {
+        edit(notebook) { $0.setTitle(title) }
+        refresh()
+    }
+
+    /// Changes a notebook that is not open. Done at once: opening it before the
+    /// change is in the log would write two operations with the same clock.
+    private func edit(_ notebook: NotebookSummary, _ change: (CoreNotebook) -> Void) {
         let logURL = notebook.url.appendingPathComponent("ops/\(DeviceIdentity.id).jsonl")
         var error: NSError?
         NSFileCoordinator().coordinate(writingItemAt: logURL, options: .forMerging, error: &error) { _ in
             do {
                 let nb = try CoreNotebook.open(at: notebook.url, device: DeviceIdentity.id)
-                nb.setTitle(title)
+                change(nb)
                 try nb.flush()
             } catch {
                 self.lastError = error.localizedDescription
             }
         }
         if let error { lastError = error.localizedDescription }
-        refresh()
     }
 
     func delete(_ notebook: NotebookSummary) {
