@@ -53,6 +53,7 @@ struct PageManagerView: View {
                 .padding(20)
             }
             .navigationTitle("Pages")
+            .barTitleFont()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -76,7 +77,7 @@ struct PageManagerView: View {
                     .stroke(index == current ? Color.accentColor : Color.gray.opacity(0.3), lineWidth: index == current ? 3 : 1))
                 .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
                 .frame(height: 200)
-            Text("\(index + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Text("\(index + 1)").appFont(.caption1, digits: true).foregroundStyle(.secondary)
         }
         .contentShape(Rectangle())
         .onTapGesture { open(index) }
@@ -218,7 +219,7 @@ struct PaperSettingsView: View {
                                               set: { v in update { p in p.spacing = abs(v - defaultSpacing) < 0.5 ? 0 : v.rounded() } }),
                                in: 8...60)
                         Text(paper.spacing == 0 ? "Default" : "\(Int(paper.spacing)) pt")
-                            .font(.caption.monospacedDigit())
+                            .appFont(.caption1, digits: true)
                             .foregroundStyle(.secondary)
                             .frame(width: 60, alignment: .trailing)
                     }
@@ -275,6 +276,7 @@ struct PaperSettingsView: View {
                 }
             }
             .navigationTitle("Paper")
+            .barTitleFont()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

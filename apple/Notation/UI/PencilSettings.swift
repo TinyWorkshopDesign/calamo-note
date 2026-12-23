@@ -175,9 +175,9 @@ struct WritingHandSheet: View {
                 .font(.system(size: 54))
                 .foregroundStyle(.tint)
             VStack(spacing: 8) {
-                Text("Which hand do you write with?").font(.title2.bold())
+                Text("Which hand do you write with?").appFont(.title2, weight: .bold)
                 Text("Menus and previews appear on the side your hand leaves free. You can change this later in the Apple Pencil menu.")
-                    .font(.callout)
+                    .appFont(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -199,7 +199,7 @@ struct WritingHandSheet: View {
                 Image(systemName: symbol)
                     .font(.system(size: 40))
                     .scaleEffect(x: hand == .left ? -1 : 1, y: 1)
-                Text(hand.title).font(.headline)
+                Text(hand.title).appFont(.headline)
             }
             .frame(width: 150, height: 130)
         }

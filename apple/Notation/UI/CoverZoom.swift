@@ -78,7 +78,7 @@ private struct CoverZoomView: View {
             VStack(spacing: 20) {
                 CoverView(cover: zoomed.cover, title: zoomed.title, notebook: zoomed.notebook, photo: zoomed.photo,
                           width: width, sketchFirst: true)
-                Text(zoomed.name).font(.headline)
+                Text(zoomed.name).appFont(.headline)
             }
             .scaleEffect(shown ? 1 : 0.85)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

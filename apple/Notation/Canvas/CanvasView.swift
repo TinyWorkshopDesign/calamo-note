@@ -617,17 +617,21 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     /// Written above the first page, always at the same size.
     var title = "" {
-        didSet {
-            guard title != oldValue else { return }
-            titleSize = nil
-            var c = UIButton.Configuration.plain()
-            c.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 24, weight: .heavy)]))
-            c.titleLineBreakMode = .byTruncatingTail
-            c.baseForegroundColor = .label
-            c.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 8)
-            titleButton.configuration = c
-            placeTitle()
-        }
+        didSet { if title != oldValue { updateTitle() } }
+    }
+    var titleFont = UIFont.systemFont(ofSize: 24, weight: .heavy) {
+        didSet { if titleFont != oldValue { updateTitle() } }
+    }
+
+    private func updateTitle() {
+        titleSize = nil
+        var c = UIButton.Configuration.plain()
+        c.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: titleFont]))
+        c.titleLineBreakMode = .byTruncatingTail
+        c.baseForegroundColor = .label
+        c.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 8)
+        titleButton.configuration = c
+        placeTitle()
     }
     private let titleButton = UIButton()
     private var titleSize: CGSize?

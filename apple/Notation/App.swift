@@ -7,6 +7,7 @@ struct NotationApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .modifier(AppFontsRoot())
                 .environmentObject(store)
                 .onAppear { store.start() }
         }
@@ -24,6 +25,8 @@ extension NotebookSession: Identifiable {}
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
+///   -showSettings <screen>  open the settings: main, interfaceFont, folderFont or icon
+///   -font.interface <font>, -font.folders <font>  e.g. rounded, serif, "Avenir Next"
 ///   -showIcons YES   open the choice of the app icon
 ///   -testIcon <asset>  take that icon
 ///   -selftest YES     draw synthetic strokes into the opened notebook

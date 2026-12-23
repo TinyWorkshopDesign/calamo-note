@@ -49,7 +49,7 @@ struct NotebookListView: View {
     @State private var renameText = ""
     @State private var deleteTarget: NotebookSummary?
     @State private var coverTarget: NotebookSummary?
-    @State private var choosingIcon = UserDefaults.standard.bool(forKey: "showIcons")
+    @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
 
     private let columns = [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 28)]
 
@@ -64,7 +64,7 @@ struct NotebookListView: View {
         ScrollView {
             if folder == nil, let location = store.location {
                 Label(location.title, systemImage: location == .iCloud ? "icloud" : "ipad")
-                    .font(.subheadline)
+                    .appFont(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 28)
@@ -111,10 +111,11 @@ struct NotebookListView: View {
             .padding(28)
         }
         .navigationTitle(folder.map(NotebookFolder.name) ?? "Notebooks")
+        .barTitleFont(folder == nil ? .interface : .folders)
         .toolbar {
-            if folder == nil, UIApplication.shared.supportsAlternateIcons {
+            if folder == nil {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { choosingIcon = true } label: { Label("App Icon", systemImage: "paintpalette") }
+                    Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -189,7 +190,7 @@ struct NotebookListView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
         }
-        .sheet(isPresented: $choosingIcon) { AppIconSheet() }
+        .sheet(isPresented: $showingSettings) { SettingsSheet(screen: Self.settingsScreen) }
         .sheet(isPresented: $creating) {
             NewNotebookSheet { title, template, cover in
                 if let url = store.create(title: title, template: template, cover: cover, folder: folder ?? "") { open(url) }
@@ -225,6 +226,12 @@ struct NotebookListView: View {
         } message: {
             Text(store.location == .iCloud ? "It will be deleted from all your devices." : "This cannot be undone.")
         }
+    }
+
+    /// Launch arguments for screenshots.
+    private static var settingsScreen: SettingsSheet.Screen? {
+        let d = UserDefaults.standard
+        return d.bool(forKey: "showIcons") ? .icon : d.string(forKey: "showSettings").flatMap(SettingsSheet.Screen.init)
     }
 
     private func askFolder(for notebook: NotebookSummary?) {
@@ -335,10 +342,10 @@ private struct NotebookCard: View {
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
             }
             Text(notebook.title)
-                .font(.headline)
+                .appFont(.headline)
                 .lineLimit(1)
             Text("\(notebook.info.pages.count) \(notebook.info.pages.count == 1 ? "page" : "pages") · \(date.formatted(date: .abbreviated, time: .shortened))")
-                .font(.caption)
+                .appFont(.caption1)
                 .foregroundStyle(.secondary)
         }
     }
@@ -415,7 +422,7 @@ struct TemplateChooser: View {
                                 .background(Color.white)
                                 .overlay(RoundedRectangle(cornerRadius: 4)
                                     .stroke(template == t ? Color.accentColor : Color.gray.opacity(0.3), lineWidth: template == t ? 3 : 1))
-                            Text(t.title).font(.caption).fixedSize()
+                            Text(t.title).appFont(.caption1).fixedSize()
                         }
                     }
                     .buttonStyle(.plain)
@@ -447,6 +454,7 @@ private struct NewNotebookSheet: View {
                 }
             }
             .navigationTitle("New Notebook")
+            .barTitleFont()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

@@ -36,25 +36,21 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     }
 }
 
-struct AppIconSheet: View {
-    @Environment(\.dismiss) private var dismiss
+/// Choice of the icon, in the settings.
+struct AppIconView: View {
     @State private var current = AppIconChoice.current
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 20)], spacing: 28) {
-                    ForEach(AppIconChoice.allCases) { cell($0) }
-                }
-                .padding(28)
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 20)], spacing: 28) {
+                ForEach(AppIconChoice.allCases) { cell($0) }
             }
-            .navigationTitle("App Icon")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
+            .padding(28)
         }
+        .navigationTitle("App Icon")
+        .barTitleFont()
+        .navigationBarTitleDisplayMode(.inline)
         .alert("Could not change the icon", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -82,7 +78,7 @@ struct AppIconSheet: View {
                         if selected { RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.tint, lineWidth: 3) }
                     }
                 Text(icon.name)
-                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .appFont(.subheadline, weight: selected ? .semibold : .regular)
             }
             .contentShape(Rectangle())
         }
