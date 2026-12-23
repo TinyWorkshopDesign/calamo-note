@@ -118,6 +118,14 @@ actor DocumentIndex {
         return (found, unread)
     }
 
+    /// Text of a page of a document; that of a scan is recognized, if it was not before.
+    func pageText(package: URL, background bg: BackgroundInfo, recognizing: Bool = true) async -> String? {
+        guard let (own, isScan) = await text(package: package, background: bg) else { return nil }
+        guard isScan, recognizing else { return own }
+        await recognize(package: package, background: bg)
+        return await text(package: package, background: bg)?.text ?? own
+    }
+
     /// Recognizes a scanned page. Like a document, it is finished once started.
     func recognize(package: URL, background bg: BackgroundInfo) async {
         let task = recognizing[bg] ?? Task { await ScanReader.read(package: package, background: bg) }
