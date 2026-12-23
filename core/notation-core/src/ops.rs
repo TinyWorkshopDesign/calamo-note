@@ -2,9 +2,11 @@
 
 use crate::cover::Cover;
 use crate::model::{Background, InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
+use crate::text::{TextBox, TextContent, TextFrame};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 /// Total order of operations: Lamport clock, then device id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -114,6 +116,42 @@ pub enum Change {
     SetPageVisible { page: String, visible: bool },
     AddStroke { stroke: StrokeRecord },
     SetStrokeVisible { stroke: String, visible: bool },
+    AddText { text: TextBox },
+    SetTextFrame { text: String, frame: TextFrame },
+    SetTextContent { text: String, content: TextContent },
+    SetTextVisible { text: String, visible: bool },
+}
+
+impl Change {
+    /// The register it sets (which one, of what); None for creations.
+    fn register(&self) -> Option<(u8, &str)> {
+        Some(match self {
+            Change::AddPage { .. } | Change::AddStroke { .. } | Change::AddText { .. } => return None,
+            Change::SetTitle { .. } => (0, ""),
+            Change::SetFolder { .. } => (1, ""),
+            Change::SetDeleted { .. } => (2, ""),
+            Change::SetFavorite { .. } => (3, ""),
+            Change::SetCover { .. } => (4, ""),
+            Change::SetPagePosition { page, .. } => (5, page),
+            Change::SetPagePaper { page, .. } => (6, page),
+            Change::SetPageRotation { page, .. } => (7, page),
+            Change::SetPageTemplate { page, .. } => (8, page),
+            Change::SetPageVisible { page, .. } => (9, page),
+            Change::SetStrokeVisible { stroke, .. } => (10, stroke),
+            Change::SetTextFrame { text, .. } => (11, text),
+            Change::SetTextContent { text, .. } => (12, text),
+            Change::SetTextVisible { text, .. } => (13, text),
+        })
+    }
+}
+
+/// Changes made one after the other as those of a single operation, in which only
+/// the first to set a register counts: keeps the last one of each.
+pub fn merged(changes: &[Change]) -> Vec<Change> {
+    let mut seen = HashSet::new();
+    let mut out: Vec<Change> = changes.iter().rev().filter(|c| c.register().is_none_or(|r| seen.insert(r))).cloned().collect();
+    out.reverse();
+    out
 }
 
 fn is_zero(v: &u32) -> bool {

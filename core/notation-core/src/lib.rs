@@ -17,6 +17,7 @@ pub mod ops;
 pub mod placement;
 pub mod shapes;
 pub mod store;
+pub mod text;
 
 pub use cover::Cover;
 pub use erase::Eraser;
@@ -24,3 +25,4 @@ pub use ink::RawSample;
 pub use mesh::{Mesh, Vertex};
 pub use model::{Background, Color, Dash, InkPoint, Paper, PageTemplate, Stroke, StrokeStyle, Tool, PAGE_HEIGHT, PAGE_WIDTH};
 pub use notebook::{Notebook, NotebookInfo};
+pub use text::{TextAlign, TextBox, TextContent, TextFrame, TextRun};
