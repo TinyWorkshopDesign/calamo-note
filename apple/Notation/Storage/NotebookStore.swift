@@ -66,13 +66,15 @@ struct NotebookSummary: Identifiable, Equatable {
 /// Deleted ones stay in place, marked, until they expire.
 @MainActor
 final class NotebookStore: ObservableObject {
+    /// The one of the app, that can be started by Siri without a window.
+    static let shared = NotebookStore()
     static let iCloudContainer = "iCloud.design.tinyworkshop.notation"
 
     @Published private(set) var notebooks: [NotebookSummary] = []
     /// Those that can still be recovered, the last deleted first.
     @Published private(set) var deleted: [NotebookSummary] = []
     /// Encrypted ones, while they are unlocked. They are in no other list: what goes
-    /// through `notebooks` (search, folders, recents) never meets them.
+    /// through `notebooks` (search, folders, recents, assistants) never meets them.
     @Published private(set) var secure: [NotebookSummary] = []
     /// Those that are locked, and the vaults they are in.
     @Published private(set) var locked: [(url: URL, vault: String)] = []
@@ -350,6 +352,7 @@ final class NotebookStore: ObservableObject {
                 self.updateSecureState()
                 // Last: who waits for the notebooks finds the rest up to date.
                 self.notebooks = result
+                SpotlightIndex.shared.update(result)
                 self.isLoaded = true
                 // Only from a complete reading of the folder.
                 if error == nil { self.removeExpired() }
@@ -730,6 +733,33 @@ final class NotebookStore: ObservableObject {
         try? FileManager.default.removeItem(at: photo)
         cover.asset = path
         return cover
+    }
+
+    /// The notebook on the screen: changes from elsewhere go through it.
+    weak var openSession: NotebookSession?
+    /// A notebook is to be shown.
+    let asksToOpen = PassthroughSubject<URL, Never>()
+
+    /// Changes a notebook, open or not.
+    func change(_ notebook: NotebookSummary, _ change: (CoreNotebook) throws -> Void) throws {
+        if let session = openSession, session.url == notebook.url {
+            session.textEditing?.finishText()
+            // Also if it fails half way: what was done is there.
+            defer {
+                session.didEdit()
+                session.onExternalChange?()
+            }
+            return try change(session.core)
+        }
+        var failure: Error?
+        lastError = nil
+        edit(notebook) { core in do { try change(core) } catch { failure = error } }
+        refresh()
+        if let failure { throw failure }
+        if let why = lastError {
+            lastError = nil
+            throw CoreError(message: why)
+        }
     }
 
     /// Changes a notebook that is not open. Done at once: opening it before the

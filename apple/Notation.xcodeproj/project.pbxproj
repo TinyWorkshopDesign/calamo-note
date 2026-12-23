@@ -25,6 +25,7 @@
 /* Begin PBXBuildFile section */
 		022C7290D4C969BFB8DC0566 /* TextFormatMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F5005F9A57928161ECBEBD8 /* TextFormatMenu.swift */; };
 		0ADB70C734B1995127DBB909 /* AppCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59D02F740FFD41C48C93B8B8 /* AppCommands.swift */; };
+		0BA0DCC1805FE4E874DB1C34 /* AssistantServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C05FBB0BB1AF654BB8C4B7B /* AssistantServer.swift */; };
 		0BB036333E63E878359497C9 /* SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E74E2CCCA3337D2ED7E17BA /* SettingsSheet.swift */; };
 		0BDCF83B09DFFF3878BB2A59 /* CoreNotebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35EA22A962D693827412C5F0 /* CoreNotebook.swift */; };
 		0E4E981EB1F8D36FC2306C82 /* NotebookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1B6A1229449F8349B66956F /* NotebookStore.swift */; };
@@ -34,6 +35,7 @@
 		26995A5236DA6E16769280A6 /* CoreVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CF3641E2CF58DA676488CDD /* CoreVault.swift */; };
 		276CD3BEE07C0B1F1DF4120E /* TextFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEB9D67661C21EEF69C89183 /* TextFormatting.swift */; };
 		28CB2806FE703672A84DF531 /* Renderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A2D064E9D00406CE8FE5B9 /* Renderer.swift */; };
+		28E259FBEBB9C189BC7E78CC /* AssistantSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 984915847E402862A1A2CA0C /* AssistantSettings.swift */; };
 		301599EFB0DC7EFBA1690CC4 /* CoreVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CF3641E2CF58DA676488CDD /* CoreVault.swift */; };
 		30493563C14DD4335DB67E2C /* NotebookBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5274BCB3541B79B8167A6EFC /* NotebookBar.swift */; };
 		3116F2E383D6A8B88A4C3B0A /* AppIconSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26F9F816BA509B8B54984DB /* AppIconSheet.swift */; };
@@ -80,10 +82,12 @@
 		B0158C5423097EF7FBA2CEB6 /* Covers.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5F3209331BC80AE0FCACF0 /* Covers.swift */; };
 		B0E0F3BC5747802F149F9F70 /* PaperTexture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEF7F845010D03EEB1AE02C /* PaperTexture.swift */; };
 		B7236124C6510FD546F4F159 /* Handwriting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 680895585AF71AB274872D08 /* Handwriting.swift */; };
+		B83117C66642049FC240E2C1 /* Assistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1033AE45CB398DC0A231E804 /* Assistant.swift */; };
 		B9FF8AEB41E9846BFE4E9C10 /* PencilSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776911190133FD96FDBE2A66 /* PencilSettings.swift */; };
 		BB7B374E41EE311CEC87867F /* Exporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38931A5D4BF324735E12D52F /* Exporter.swift */; };
 		BC70B9ED6F71DC34D4F0A1F2 /* LibraryLocationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 832D32DF0857F2B9A32D55E9 /* LibraryLocationView.swift */; };
 		C5248F7EE4AA7B8086392587 /* FolderLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95E38AEC54F2EAE5F38E1F8A /* FolderLibrary.swift */; };
+		CA38A6E3139243948C9F9D4D /* SiriIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB92F37C6D4ADEF33348B378 /* SiriIntents.swift */; };
 		CAB7F2A9B4A0A7D2F160ADFA /* LibraryFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F28986FFE9E135EEE9595295 /* LibraryFolder.swift */; };
 		D0D570F45A6179CD5151F255 /* CanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37936481B29B6907D863AE8D /* CanvasView.swift */; };
 		D32D20D8AAC0BC19CBBCCCE9 /* LibrarySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAFFED6D959EDA5899E80514 /* LibrarySearch.swift */; };
@@ -154,6 +158,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		1033AE45CB398DC0A231E804 /* Assistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Assistant.swift; sourceTree = "<group>"; };
 		18F039298EB1D8D6B0754EAC /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		1E8C00953DD724DB11850BA3 /* ToolState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolState.swift; sourceTree = "<group>"; };
 		24F95DC77E25551E946965FA /* ThumbnailProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailProvider.swift; sourceTree = "<group>"; };
@@ -169,6 +174,7 @@
 		3AE023A54F3B1F8FEE87172C /* CoverPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverPicker.swift; sourceTree = "<group>"; };
 		3D28976ECD1338D7862B9818 /* PointerDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerDevice.swift; sourceTree = "<group>"; };
 		40A869210A122F6B85417FB1 /* TextBoxes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextBoxes.swift; sourceTree = "<group>"; };
+		4C05FBB0BB1AF654BB8C4B7B /* AssistantServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantServer.swift; sourceTree = "<group>"; };
 		4EC26550A1F6A7D4B6F16F24 /* DocumentPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentPages.swift; sourceTree = "<group>"; };
 		5274BCB3541B79B8167A6EFC /* NotebookBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookBar.swift; sourceTree = "<group>"; };
 		55896A442C29D4983D80274C /* SecureNotes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureNotes.swift; sourceTree = "<group>"; };
@@ -186,11 +192,13 @@
 		95E38AEC54F2EAE5F38E1F8A /* FolderLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderLibrary.swift; sourceTree = "<group>"; };
 		972F8DC3CCC1F7D27B7A15F3 /* ScanDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanDocument.swift; sourceTree = "<group>"; };
 		973DAE054CEB3166BE5A048B /* FileDrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDrop.swift; sourceTree = "<group>"; };
+		984915847E402862A1A2CA0C /* AssistantSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantSettings.swift; sourceTree = "<group>"; };
 		985890EA33E5EB85F2FF36D9 /* SearchBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchBar.swift; sourceTree = "<group>"; };
 		9BD5BBFC5E88BB80A2DF450E /* RulerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulerView.swift; sourceTree = "<group>"; };
 		9FB9441D620119489A53E9A4 /* FolderViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderViews.swift; sourceTree = "<group>"; };
 		A189334D299738845D712EDB /* DocumentCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentCamera.swift; sourceTree = "<group>"; };
 		AB5F3209331BC80AE0FCACF0 /* Covers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Covers.swift; sourceTree = "<group>"; };
+		AB92F37C6D4ADEF33348B378 /* SiriIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriIntents.swift; sourceTree = "<group>"; };
 		AEA12865454F054710743D59 /* LibraryResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryResults.swift; sourceTree = "<group>"; };
 		BAFFED6D959EDA5899E80514 /* LibrarySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySearch.swift; sourceTree = "<group>"; };
 		C0373DE696050CFFA9D926A0 /* NotationPreview.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotationPreview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -245,6 +253,7 @@
 				59D02F740FFD41C48C93B8B8 /* AppCommands.swift */,
 				FE579320AE2D58F1FCAB5C8B /* AppFonts.swift */,
 				D26F9F816BA509B8B54984DB /* AppIconSheet.swift */,
+				984915847E402862A1A2CA0C /* AssistantSettings.swift */,
 				3AE023A54F3B1F8FEE87172C /* CoverPicker.swift */,
 				287281E37B6FE111D2075662 /* CoverZoom.swift */,
 				A189334D299738845D712EDB /* DocumentCamera.swift */,
@@ -293,6 +302,7 @@
 				2CC3453642000FB938AAC579 /* App.swift */,
 				7C2A93E34717F68FCF1B1B36 /* Assets.xcassets */,
 				18F039298EB1D8D6B0754EAC /* Info.plist */,
+				C2B9778DB8263099527C49F8 /* Assist */,
 				1053B9759CDD739212C1F5E6 /* Canvas */,
 				AE6139DE02E455B44ECF2CDF /* Core */,
 				5D9E2FF85B0DCE98609E7B50 /* Storage */,
@@ -317,6 +327,16 @@
 				2CF3641E2CF58DA676488CDD /* CoreVault.swift */,
 			);
 			path = Core;
+			sourceTree = "<group>";
+		};
+		C2B9778DB8263099527C49F8 /* Assist */ = {
+			isa = PBXGroup;
+			children = (
+				1033AE45CB398DC0A231E804 /* Assistant.swift */,
+				4C05FBB0BB1AF654BB8C4B7B /* AssistantServer.swift */,
+				AB92F37C6D4ADEF33348B378 /* SiriIntents.swift */,
+			);
+			path = Assist;
 			sourceTree = "<group>";
 		};
 		C67FA2D3661CE74003644CEF /* Products */ = {
@@ -493,6 +513,9 @@
 				0ADB70C734B1995127DBB909 /* AppCommands.swift in Sources */,
 				50EF94A7CF8787A3ACAF111E /* AppFonts.swift in Sources */,
 				3116F2E383D6A8B88A4C3B0A /* AppIconSheet.swift in Sources */,
+				B83117C66642049FC240E2C1 /* Assistant.swift in Sources */,
+				0BA0DCC1805FE4E874DB1C34 /* AssistantServer.swift in Sources */,
+				28E259FBEBB9C189BC7E78CC /* AssistantSettings.swift in Sources */,
 				D0D570F45A6179CD5151F255 /* CanvasView.swift in Sources */,
 				E7EF20874893F38229E95B34 /* CoreNotebook.swift in Sources */,
 				301599EFB0DC7EFBA1690CC4 /* CoreVault.swift in Sources */,
@@ -531,6 +554,7 @@
 				398F615C4F7427278A71F6D5 /* SecureNotes.swift in Sources */,
 				5E027A91DFC435613A27AF28 /* SecureNotesView.swift in Sources */,
 				0BB036333E63E878359497C9 /* SettingsSheet.swift in Sources */,
+				CA38A6E3139243948C9F9D4D /* SiriIntents.swift in Sources */,
 				4D353DD931E44D13E7D4D775 /* TextBoxEditor.swift in Sources */,
 				E40435681A094304BBCE110F /* TextBoxes.swift in Sources */,
 				022C7290D4C969BFB8DC0566 /* TextFormatMenu.swift in Sources */,

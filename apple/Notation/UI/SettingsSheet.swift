@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Options of the app, from the notebook list.
 struct SettingsSheet: View {
-    enum Screen: String, Hashable { case library, secure, interfaceFont, folderFont, icon }
+    enum Screen: String, Hashable { case library, secure, assistants, interfaceFont, folderFont, icon }
 
     @EnvironmentObject private var store: NotebookStore
     @Environment(\.dismiss) private var dismiss
@@ -29,6 +29,11 @@ struct SettingsSheet: View {
                     }
                 }
                 Section {
+                    NavigationLink(value: Screen.assistants) { Text("Assistants") }
+                } footer: {
+                    Text("Siri, Spotlight, Shortcuts\(isMac ? " and AI apps" : "").").appFont(.footnote)
+                }
+                Section {
                     sample
                     fontRow("Interface", interface, .interface, .interfaceFont)
                     fontRow("Folders", folders, .folders, .folderFont)
@@ -53,6 +58,7 @@ struct SettingsSheet: View {
                 switch screen {
                 case .library: LibraryLocationView()
                 case .secure: SecureSettingsView()
+                case .assistants: AssistantSettingsView()
                 case .interfaceFont: FontChooser(title: "Interface Font", selection: $interface)
                 case .folderFont: FontChooser(title: "Folder Font", selection: $folders, inherits: interface)
                 case .icon: AppIconView()

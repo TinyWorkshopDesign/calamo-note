@@ -22,6 +22,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/UI/PointerDevice.swift` | whether a mouse is connected |
 | `Notation/Storage/Handwriting.swift` | on-device text recognition of handwriting, its cache and search |
 | `Notation/Core/CoreVault.swift`, `Notation/Storage/SecureNotes.swift`, `Notation/UI/SecureNotesView.swift` | secure notes: encryption by the core, keychain, automatic lock, screens |
+| `Notation/Assist/`, `Notation/UI/AssistantSettings.swift` | what Siri, Spotlight and AI apps can do, and how they are let in |
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
@@ -115,7 +116,8 @@ format in `docs/file-format.md`) with a password that works on every system. The
 Apple side is only the keychain and the screens:
 
 - `NotebookStore.secure` holds those that are unlocked and `locked` the others.
-  They are never in `notebooks`, which is what search, folders and recents go through.
+  They are never in `notebooks`, which is what search, folders, recents, Siri and AI
+  apps go through.
 - `BiometricKey` keeps the key of the vault in the keychain of the device, behind
   Face ID or Touch ID; it is gone if faces or fingers change. On the Mac this needs a
   build signed by a developer: with an ad-hoc signature only the password is offered.
@@ -132,6 +134,23 @@ Apple side is only the keychain and the screens:
 - Making a notebook secure makes a new package, compares it, and removes the old one.
   A sync service can keep the old version, in clear, for as long as it lets people
   recover files. Deleting a secure notebook is for good.
+
+## Assistants
+
+Off until turned on in Settings > Assistants. Everything goes through
+`Assist/Assistant.swift`, which can search, read, make notebooks and add text at the
+end of one, on a new page unless the last has only typed text. It can not change or
+delete.
+
+- **Siri, Shortcuts and Spotlight** (`SiriIntents.swift`): intents to search, open,
+  read, create and add. Spotlight gets titles, typed text and what was already
+  recognized; notebooks deleted or made secure are taken back.
+- **AI apps on the Mac** (`AssistantServer.swift`): a server for the Model Context
+  Protocol at `http://127.0.0.1:47811/mcp`, while the app is open. It listens to this
+  computer only, wants its key as a bearer token, and refuses web pages (`Origin` and
+  `Host` are checked). It speaks revision 2026-07-28 and those with the `initialize`
+  handshake from 2025-03-26. Tools: `list_notebooks`, `search_notes`,
+  `read_notebook`, `view_page`, `create_notebook`, `add_text`.
 
 ## Files from other apps
 
@@ -210,7 +229,7 @@ opens a preview.
 | `-showNew YES` | open the sheet for a new notebook |
 | `-showCover <title>` | open the cover of the notebook with that title |
 | `-coverDemo YES` | make a folder with a notebook for every cover design |
-| `-showSettings <screen>` | open the settings: `main`, `library`, `secure`, `interfaceFont`, `folderFont` or `icon` |
+| `-showSettings <screen>` | open the settings: `main`, `library`, `secure`, `assistants`, `interfaceFont`, `folderFont` or `icon` |
 | `-font.interface <font>`, `-font.folders <font>` | use a font, e.g. `rounded`, `serif`, `"Avenir Next"` (`interface` for folders: the same) |
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
@@ -224,6 +243,7 @@ opens a preview.
 | `-openSecure YES` | open the first one |
 | `-closeAfter <n>`, `-leaveAfter <n>` | close the open notebook, show the main list |
 | `-lockAfter <n>` | lock after n seconds |
+| `-testSpotlight YES` | give a test library to Spotlight too |
 | `-notation.sidebar NO` | hide the sidebar |
 | `-findText <text>` | search the library; with `-openFound <n>`, open the last place found after n seconds |
 | `-selectFirst <n>` | select the first notebooks of the list |

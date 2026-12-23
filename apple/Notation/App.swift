@@ -2,14 +2,19 @@ import SwiftUI
 
 @main
 struct NotationApp: App {
-    @StateObject private var store = NotebookStore()
+    @StateObject private var store = NotebookStore.shared
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .modifier(AppFontsRoot())
                 .environmentObject(store)
-                .onAppear { store.start() }
+                .onAppear {
+                    store.start()
+                    #if targetEnvironment(macCatalyst)
+                    AssistantServer.shared.update()
+                    #endif
+                }
         }
         .commands { AppCommands(actions: .shared) }
     }
@@ -39,7 +44,7 @@ extension NotebookSession: Identifiable {}
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
-///   -showSettings <screen>  open the settings: main, library, secure, interfaceFont, folderFont or icon
+///   -showSettings <screen>  open the settings: main, library, secure, assistants, interfaceFont, folderFont or icon
 ///   -font.interface <font>, -font.folders <font>  e.g. rounded, serif, "Avenir Next"
 ///   -showIcons YES   open the choice of the app icon
 ///   -testIcon <asset>  take that icon
@@ -82,6 +87,14 @@ struct RootView: View {
                 session = nil
                 // Locked again as soon as the note is closed.
                 if s.isSecure { store.lock() } else { store.refresh() }
+            }
+        }
+        .onChange(of: session?.url, initial: true) { store.openSession = session }
+        .onReceive(store.asksToOpen) { url in
+            Task {
+                if session?.url == url { return }
+                await clearScreen()
+                open(url)
             }
         }
         .onOpenURL { if $0.isFileURL { toOpen.append(OpenedFile($0)) } }
