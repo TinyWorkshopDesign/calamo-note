@@ -1,0 +1,102 @@
+import SwiftUI
+
+/// Search in the text of the imported documents: field, count, previous and
+/// next, and a list of the results with the text around them.
+struct SearchBar: View {
+    @ObservedObject var search: PageSearch
+    /// Notebook page number (from 1) by page id.
+    var pageNumber: (String) -> Int?
+    var onClose: () -> Void
+
+    @FocusState private var focused: Bool
+    @State private var showingList = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search in PDF", text: $search.query)
+                    .focused($focused)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .onSubmit {
+                        search.next()
+                        focused = false
+                    }
+                if search.isSearching { ProgressView().controlSize(.small) }
+                if !search.query.isEmpty {
+                    Button {
+                        search.query = ""
+                        focused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Clear")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+
+            Text(status)
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+
+            Group {
+                Button { search.previous() } label: { Image(systemName: "chevron.up") }
+                    .accessibilityLabel("Previous Result")
+                Button { search.next() } label: { Image(systemName: "chevron.down") }
+                    .keyboardShortcut("g", modifiers: .command)
+                    .accessibilityLabel("Next Result")
+                Button { showingList = true } label: { Image(systemName: "list.bullet") }
+                    .accessibilityLabel("All Results")
+                    .popover(isPresented: $showingList) { list }
+            }
+            .disabled(search.hits.isEmpty)
+
+            Button("Done", action: onClose)
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .onAppear { focused = true }
+    }
+
+    private var status: String {
+        if search.hits.isEmpty {
+            if search.hasNoText { return "No text (scanned pages?)" }
+            return search.isSearching || search.query.isEmpty ? "" : "Not found"
+        }
+        let count = search.hits.count >= PageSearch.limit ? "\(PageSearch.limit)+" : "\(search.hits.count)"
+        return search.current.map { "\($0 + 1) of \(count)" } ?? count
+    }
+
+    private var list: some View {
+        ScrollViewReader { proxy in
+            List(search.hits) { hit in
+                Button {
+                    search.current = hit.id
+                    showingList = false
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        (Text(hit.before) + Text(hit.match).bold().foregroundColor(.primary) + Text(hit.after))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        if let n = pageNumber(hit.pageID) {
+                            Text("Page \(n)").font(.caption).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                .listRowBackground(hit.id == search.current ? Color.accentColor.opacity(0.12) : nil)
+            }
+            .listStyle(.plain)
+            .onAppear { if let c = search.current { proxy.scrollTo(c, anchor: .center) } }
+        }
+        .frame(minWidth: 380, minHeight: 420)
+    }
+}

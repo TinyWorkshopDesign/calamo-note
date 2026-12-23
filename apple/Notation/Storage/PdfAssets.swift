@@ -109,14 +109,25 @@ enum PdfAssets {
         guard natural.width > 0, natural.height > 0 else { return }
         drawLock.lock()
         defer { drawLock.unlock() }
-        let scale = min(size.width / natural.width, size.height / natural.height)
         ctx.saveGState()
-        ctx.translateBy(x: (size.width - natural.width * scale) / 2, y: (size.height - natural.height * scale) / 2)
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: natural), rotate: 0, preserveAspectRatio: true))
+        ctx.concatenate(fit(natural, in: size))
+        ctx.concatenate(displayTransform(page))
         ctx.clip(to: page.getBoxRect(.cropBox))
         ctx.drawPDFPage(page)
         ctx.restoreGState()
+    }
+
+    /// PDF page space to the page as displayed (cropped and rotated, origin at the
+    /// bottom-left corner, `pageSize` large).
+    static func displayTransform(_ page: CGPDFPage) -> CGAffineTransform {
+        page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: pageSize(page)), rotate: 0, preserveAspectRatio: true)
+    }
+
+    /// Centers `natural` in `size`, as large as fits (origin at either corner).
+    static func fit(_ natural: CGSize, in size: CGSize) -> CGAffineTransform {
+        let scale = min(size.width / natural.width, size.height / natural.height)
+        return CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: (size.width - natural.width * scale) / 2,
+                                 ty: (size.height - natural.height * scale) / 2)
     }
 
     static func cgColor(_ rgba: UInt32) -> CGColor {

@@ -9,6 +9,8 @@ struct NotebookView: View {
 
     @StateObject private var tools = ToolState()
     @StateObject private var canvas = CanvasController()
+    @StateObject private var search: PageSearch
+    @State private var searching = false
     @State private var shownPage = 0
     @State private var scrollRequest: ScrollRequest?
     @State private var renaming = false
@@ -23,9 +25,28 @@ struct NotebookView: View {
     @State private var exporting = false
     @State private var shareItem: ShareItem?
 
+    init(session: NotebookSession, onClose: @escaping () -> Void) {
+        self.session = session
+        self.onClose = onClose
+        _search = StateObject(wrappedValue: PageSearch(session: session))
+    }
+
+    private func beginSearch() {
+        search.startPage = shownPage
+        searching = true
+    }
+
+    private func endSearch() {
+        search.close()
+        searching = false
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             toolbar
+            if searching {
+                SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } }, onClose: endSearch)
+            }
             Divider()
             CanvasRepresentable(session: session, tools: tools, controller: canvas, shownPage: $shownPage,
                                 scrollRequest: $scrollRequest,
@@ -33,6 +54,13 @@ struct NotebookView: View {
                 .ignoresSafeArea(edges: .bottom)
                 .overlay { SelectionMenu(controller: canvas) }
                 .overlay { floatingPalette }
+        }
+        // Cleared: the next search starts from the page now in view.
+        .onChange(of: search.query) { if search.query.isEmpty { search.startPage = shownPage } }
+        .onChange(of: search.hits) { canvas.canvas?.showSearch(search.hits, current: search.current) }
+        .onChange(of: search.current) {
+            canvas.canvas?.showSearch(search.hits, current: search.current)
+            if let i = search.current, search.hits.indices.contains(i) { canvas.canvas?.reveal(search.hits[i]) }
         }
         // Size preview next to the slider, on the side the writing hand leaves free.
         .overlayPreferenceValue(SizeSliderAnchor.self) { anchor in
@@ -99,6 +127,12 @@ struct NotebookView: View {
                 if d.double(forKey: "testZoom") > 0 {
                     try? await Task.sleep(for: .seconds(1))
                     canvas.canvas?.setZoom(relative: d.double(forKey: "testZoom"))
+                }
+                // `-testSearch <text>` searches the imported documents.
+                if let q = d.string(forKey: "testSearch") {
+                    try? await Task.sleep(for: .seconds(1))
+                    beginSearch()
+                    search.query = q
                 }
                 if d.bool(forKey: "showPages") { showingPages = true }
                 if d.bool(forKey: "exportTest"), let url = Exporter.export(session: session, kind: .pdf, page: 0) {
@@ -274,6 +308,12 @@ struct NotebookView: View {
             Button { session.redo() } label: { Image(systemName: "arrow.uturn.forward") }
                 .disabled(!session.info.canRedo)
                 .accessibilityLabel("Redo")
+            // Only imported documents have text to search.
+            if pages.contains(where: { $0.background != nil }) {
+                Button { searching ? endSearch() : beginSearch() } label: { Image(systemName: "magnifyingglass") }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .accessibilityLabel("Search")
+            }
 
             PencilSettingsMenu()
             exportMenu

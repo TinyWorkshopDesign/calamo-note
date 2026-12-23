@@ -18,6 +18,8 @@ extension NotebookSession: Identifiable {}
 /// Launch arguments (also settable in the Xcode scheme):
 ///   -openFirst YES    open the most recent notebook (creates one if there is none)
 ///   -importNotebook <path>  make a notebook from that PDF and open it
+///   -fileFirst <name>   move the most recent notebook outside folders into that folder
+///   -showFolder <name>  open that folder in the list
 ///   -selftest YES     draw synthetic strokes into the opened notebook
 ///   -fingerDraws YES  fingers draw too (simulator has no Pencil); scrolling then needs two fingers
 struct RootView: View {
@@ -25,12 +27,20 @@ struct RootView: View {
     @State private var session: NotebookSession?
     @State private var openError: String?
     @State private var autoOpened = false
+    /// Folder shown over the main list, if any.
+    @State private var path: [FolderRoute] = []
     /// First launch: ask for the writing hand (skipped by the debug auto-open).
     @State private var askHand = !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             NotebookListView(open: open)
+                .navigationDestination(for: FolderRoute.self) { NotebookListView(folder: $0.name, open: open) }
+        }
+        .alert("Storage error", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.lastError ?? "")
         }
         .sheet(isPresented: $askHand) {
             WritingHandSheet { askHand = false }
@@ -49,6 +59,17 @@ struct RootView: View {
         }
         .onReceive(store.$notebooks.dropFirst()) { list in
             guard !autoOpened else { return }
+            if let name = UserDefaults.standard.string(forKey: "fileFirst"), let first = list.first(where: { $0.info.folder.isEmpty }) {
+                autoOpened = true
+                // The published list is set after this call.
+                Task { store.move([first], to: name) }
+                return
+            }
+            if let name = UserDefaults.standard.string(forKey: "showFolder") {
+                autoOpened = true
+                path = [FolderRoute(name: name)]
+                return
+            }
             if let path = UserDefaults.standard.string(forKey: "importNotebook") {
                 autoOpened = true
                 Task { if let url = await store.importPDF(URL(fileURLWithPath: path)) { open(url) } }

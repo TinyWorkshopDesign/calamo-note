@@ -82,6 +82,8 @@ struct PageInfo: Decodable, Identifiable, Equatable {
 struct NotebookInfo: Decodable, Equatable {
     var id: String
     var title: String
+    /// Folder the notebook is listed in ("" = none).
+    var folder: String
     var created: Int64
     var modified: Int64
     var pages: [PageInfo]
@@ -90,6 +92,7 @@ struct NotebookInfo: Decodable, Equatable {
     var revision: UInt64
 
     var modifiedDate: Date { Date(timeIntervalSince1970: TimeInterval(modified) / 1000) }
+    var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(created) / 1000) }
 }
 
 struct CoreError: LocalizedError {
@@ -277,6 +280,7 @@ final class CoreNotebook {
     }
 
     func setTitle(_ title: String) { nt_notebook_set_title(raw, title) }
+    func setFolder(_ folder: String) { nt_notebook_set_folder(raw, folder) }
 
     @discardableResult
     func addPage(_ template: PageTemplate) -> String? { Core.takeString(nt_notebook_add_page(raw, template.index)) }

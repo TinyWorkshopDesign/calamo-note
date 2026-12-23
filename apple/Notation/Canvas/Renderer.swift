@@ -1,4 +1,5 @@
 import Metal
+import NotationCoreFFI
 import QuartzCore
 
 // Shader source compiled at runtime (device.makeLibrary(source:)) so the build
@@ -113,6 +114,25 @@ final class GPUMesh {
         vertices = v
         indices = i
         indexCount = mesh.indexCount
+    }
+
+    /// Filled rectangles, each with its color (0xRRGGBBAA).
+    init?(rects: [(rect: CGRect, color: UInt32)], device: MTLDevice) {
+        var vs: [NtVertex] = [], ix: [UInt32] = []
+        for (r, color) in rects {
+            let n = UInt32(vs.count)
+            for p in [(r.minX, r.minY), (r.maxX, r.minY), (r.minX, r.maxY), (r.maxX, r.maxY)] {
+                vs.append(NtVertex(x: Float(p.0), y: Float(p.1), z: 0, color: color.byteSwapped, material: 0, edge: 0, texture_scale: 1))
+            }
+            ix += [n, n + 1, n + 2, n + 1, n + 3, n + 2]
+        }
+        guard !ix.isEmpty,
+              let v = device.makeBuffer(bytes: vs, length: vs.count * MemoryLayout<NtVertex>.stride, options: .storageModeShared),
+              let i = device.makeBuffer(bytes: ix, length: ix.count * 4, options: .storageModeShared)
+        else { return nil }
+        vertices = v
+        indices = i
+        indexCount = ix.count
     }
 }
 
