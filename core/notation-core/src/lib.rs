@@ -19,6 +19,7 @@ pub mod shapes;
 pub mod store;
 pub mod text;
 pub mod transfer;
+pub mod writing;
 
 pub use cover::Cover;
 pub use erase::Eraser;

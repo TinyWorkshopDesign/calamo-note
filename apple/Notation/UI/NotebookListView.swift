@@ -107,7 +107,7 @@ struct NotebookListView: View {
         }
         // They would not be seen among the favorites.
         .listDrop(isTargeted: $filesOver, files: place == .favorites ? nil : { store.take($0, into: folder ?? "") })
-        .searchable(text: $search.query, isPresented: $searchShown, prompt: "Titles and documents")
+        .searchable(text: $search.query, isPresented: $searchShown, prompt: "Titles and contents")
         .onChange(of: search.query) {
             if search.isActive { selection = nil }
             search.start(in: store.notebooks)
@@ -324,17 +324,17 @@ struct NotebookListView: View {
                     .padding(.bottom, 14)
                 }
                 if !titles.isEmpty {
-                    resultsTitle("Notebooks")
+                    resultsTitle("Titles")
                     grid(titles, isMixed: true).padding(.bottom, 14)
                 }
                 if !search.found.isEmpty {
-                    resultsTitle("In Documents")
+                    resultsTitle("In Notebooks")
                     DocumentResults(search: search, open: openFound)
                 }
                 if search.isSearching {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text(search.scanning.map { "Reading scans \($0.done + 1) of \($0.total)…" } ?? "Searching documents…")
+                        Text(search.scanning.map { "Reading pages \($0.done + 1) of \($0.total)…" } ?? "Searching notebooks…")
                             .appFont(.subheadline, digits: true)
                             .foregroundStyle(.secondary)
                     }
@@ -342,7 +342,7 @@ struct NotebookListView: View {
                     .padding(.vertical, 16)
                 } else if folders.isEmpty, titles.isEmpty, search.found.isEmpty {
                     ContentUnavailableView("No Results for \"\(search.text)\"", systemImage: "magnifyingglass",
-                                           description: Text("Titles and the text of PDFs and scans are searched, not handwriting."))
+                                           description: Text("Titles, handwriting, text boxes, PDFs and scans are searched."))
                         .padding(.top, 100)
                 }
             }

@@ -853,6 +853,7 @@ final class NotebookStore: ObservableObject {
                 ScanReader.forget(asset: asset)
                 DocumentIndex.forget(asset: asset)
             }
+            HandwritingReader.forget(notebook: notebook.info.id)
         }
         deleted.removeAll { $0.url == notebook.url }
     }

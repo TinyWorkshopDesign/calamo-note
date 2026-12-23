@@ -12,6 +12,20 @@ struct ScannedText: Codable {
     /// Offset in `text` of each line.
     var lines: [Int32]
 
+    /// Adds recognized text after a space. `box`: where all of it is, in an image of
+    /// `region` of the page.
+    mutating func add(_ found: VNRecognizedText, box whole: CGRect, in region: CGRect) {
+        if !text.isEmpty { text += " " }
+        let before = text.utf16.count, s = found.string
+        for word in s.split(separator: " ") {
+            let box = (try? found.boundingBox(for: word.startIndex..<word.endIndex))?.boundingBox ?? whole
+            words += [Int32(before + s.utf16.distance(from: s.startIndex, to: word.startIndex)), Int32(word.utf16.count)]
+            words += [region.minX + box.minX * region.width, region.minY + (1 - box.maxY) * region.height, box.width * region.width, box.height * region.height]
+                .map { Int32(($0 * 10).rounded()) }
+        }
+        text += s
+    }
+
     /// Rectangles covering a range of `text`, one per line.
     func rects(for range: NSRange) -> [CGRect] {
         var byLine: [Int: CGRect] = [:]
@@ -83,7 +97,7 @@ enum ScanReader {
     }
 
     /// The system's languages first, then English; others are detected.
-    private static func languages(for request: VNRecognizeTextRequest) -> [String] {
+    static func languages(for request: VNRecognizeTextRequest) -> [String] {
         let supported = (try? request.supportedRecognitionLanguages()) ?? []
         var out: [String] = []
         for wanted in Locale.preferredLanguages + ["en-US"] {
@@ -119,24 +133,10 @@ enum ScanReader {
         do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch { return nil }
 
         var out = ScannedText(text: "", words: [], lines: [])
-        var length = 0
         for line in request.results ?? [] {
             guard let best = line.topCandidates(1).first, !best.string.isEmpty else { continue }
-            if length > 0 {
-                out.text += " "
-                length += 1
-            }
-            out.lines.append(Int32(length))
-            let s = best.string
-            for word in s.split(separator: " ") {
-                let box = (try? best.boundingBox(for: word.startIndex..<word.endIndex))?.boundingBox ?? line.boundingBox
-                let start = length + s.utf16.distance(from: s.startIndex, to: word.startIndex)
-                out.words += [Int32(start), Int32(word.utf16.count)]
-                out.words += [box.minX * size.width, (1 - box.maxY) * size.height, box.width * size.width, box.height * size.height]
-                    .map { Int32(($0 * 10).rounded()) }
-            }
-            out.text += s
-            length += s.utf16.count
+            out.lines.append(Int32(out.text.isEmpty ? 0 : out.text.utf16.count + 1))
+            out.add(best, box: line.boundingBox, in: CGRect(origin: .zero, size: size))
         }
         return out
     }

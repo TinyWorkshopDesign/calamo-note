@@ -81,6 +81,23 @@ typedef struct {
     size_t index_count;
 } NtMesh;
 
+// A line of handwriting: the key changes with its strokes, height is that of a
+// typical letter in points.
+typedef struct {
+    uint64_t key;
+    float height;
+    uint32_t stroke_count;
+} NtInkLine;
+
+// Lines from the top of the page; the strokes of all lines one after the other:
+// how many points each has, and their x, y in points of the page as shown.
+typedef struct {
+    const NtInkLine *lines;
+    size_t line_count;
+    const uint32_t *point_counts;
+    const float *xy;
+} NtInkLines;
+
 const char *nt_last_error(void);
 void nt_string_free(char *s);
 void nt_mesh_free(NtMesh *mesh);
@@ -206,6 +223,9 @@ NtMesh *nt_stroke_active_mesh(const NtNotebook *nb);
 
 // Meshes.
 NtMesh *nt_notebook_page_mesh(NtNotebook *nb, const char *page);
+// Handwriting (no highlighter) for text recognition. Free with nt_ink_lines_free.
+NtInkLines *nt_notebook_ink_lines(const NtNotebook *nb, const char *page);
+void nt_ink_lines_free(NtInkLines *lines);
 NtMesh *nt_template_mesh(uint32_t tmpl, float width, float height);
 NtMesh *nt_ring_mesh(float cx, float cy, float radius, float width, uint32_t color);
 
