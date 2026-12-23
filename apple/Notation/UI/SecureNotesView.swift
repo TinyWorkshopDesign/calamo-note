@@ -433,6 +433,9 @@ struct SecureSettingsView: View {
                 }
                 Section { Button("Lock Now") { store.lock() } }
             }
+            if BiometricKey.isUnderLid {
+                Section {} footer: { Text("Touch ID can be used while the lid of the Mac is open, or with a keyboard that has it.").appFont(.footnote) }
+            }
             Section {
                 Picker("Lock When Leaving the App", selection: $autoLock) { ForEach(AutoLock.allCases) { Text($0.name).tag($0) } }
             } footer: {

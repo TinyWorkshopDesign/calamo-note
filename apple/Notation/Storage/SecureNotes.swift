@@ -6,7 +6,9 @@ import UIKit
 /// only after a look at the face or the finger of its owner. It never leaves the
 /// device, and is gone if faces or fingers are changed: then the password is needed.
 enum BiometricKey {
-    private static let vaultKey = "notation.secure.biometricVault"
+    /// Tests have their own.
+    private static let test = UserDefaults.standard.string(forKey: "testLibrary").map { "-\($0)" } ?? ""
+    private static let vaultKey = "notation.secure.biometricVault" + test
 
     /// Vault whose key is kept; nil: none.
     static var vault: String? { UserDefaults.standard.string(forKey: vaultKey) }
@@ -24,12 +26,21 @@ enum BiometricKey {
         }
     }
 
+    /// It has Touch ID, but not now: under the lid of a Mac that is closed.
+    static var isUnderLid: Bool {
+        guard isMac, isAllowed else { return false }
+        let context = LAContext()
+        var error: NSError?
+        return !context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+            && context.biometryType == .touchID && error?.code != LAError.biometryNotEnrolled.rawValue
+    }
+
     static var symbol: String { name == "Touch ID" ? "touchid" : name == "Optic ID" ? "opticid" : "faceid" }
 
     private static let item: [CFString: Any] = [
         kSecClass: kSecClassGenericPassword,
         kSecAttrService: "design.tinyworkshop.notation.secure",
-        kSecAttrAccount: "vault",
+        kSecAttrAccount: "vault" + test,
         kSecUseDataProtectionKeychain: true,
     ]
 

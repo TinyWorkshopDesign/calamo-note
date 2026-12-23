@@ -120,7 +120,8 @@ Apple side is only the keychain and the screens:
   apps go through.
 - `BiometricKey` keeps the key of the vault in the keychain of the device, behind
   Face ID or Touch ID; it is gone if faces or fingers change. On the Mac this needs a
-  build signed by a developer: with an ad-hoc signature only the password is offered.
+  build signed by a developer (see below): with an ad-hoc signature only the password is
+  offered. Under a closed lid there is no Touch ID.
 - They lock when one is closed, when their list is left, and after a notebook was made
   secure from elsewhere. Face ID starts by itself only when the place is chosen.
 - `KnownVault` keeps the lock of the vault (nothing without the password), for a
@@ -151,6 +152,19 @@ delete.
   `Host` are checked). It speaks revision 2026-07-28 and those with the `initialize`
   handshake from 2025-03-26. Tools: `list_notebooks`, `search_notes`,
   `read_notebook`, `view_page`, `create_notebook`, `add_text`.
+
+### A signed build for the Mac
+
+Touch ID needs the keychain, and that a signature:
+
+```sh
+xcodebuild -project Notation.xcodeproj -scheme Notation -configuration Release \
+  -destination 'platform=macOS,variant=Mac Catalyst,arch=arm64' -derivedDataPath <folder> \
+  DEVELOPMENT_TEAM=<team> NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed -allowProvisioningUpdates build
+```
+
+Once a signed build has run, macOS keeps the data of the app from other programs, and
+from builds with another signature.
 
 ## Files from other apps
 
