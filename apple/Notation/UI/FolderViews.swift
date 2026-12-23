@@ -84,6 +84,8 @@ enum ListDrag {
 struct FolderCard: View {
     @EnvironmentObject private var store: NotebookStore
     var folder: NotebookFolder
+    /// Says which folder it is in, if any.
+    var showsParent = false
     @State private var targeted = false
 
     var body: some View {
@@ -109,6 +111,7 @@ struct FolderCard: View {
         let count = store.notebooks.reduce(0) { $0 + (folder.contains($1.info.folder) ? 1 : 0) }
         let inside = store.subfolders(of: folder.path).count
         let notebooks = "\(count) \(count == 1 ? "notebook" : "notebooks")"
+        if showsParent, !folder.parent.isEmpty { return "\(folder.parent) · \(notebooks)" }
         return inside == 0 ? notebooks : "\(inside) \(inside == 1 ? "folder" : "folders") · \(notebooks)"
     }
 }
@@ -187,6 +190,78 @@ struct FolderMenuItems: View {
 
     private func label(_ f: NotebookFolder, title: String) -> some View {
         Label(title, systemImage: FolderSymbol(rawValue: f.symbol)?.systemName ?? "folder")
+    }
+}
+
+/// Menu of a folder, in the list and in the sidebar.
+struct FolderMenu: View {
+    var store: NotebookStore
+    var folder: NotebookFolder
+    var edit: (FolderEdit) -> Void
+    /// Asks before deleting.
+    var delete: (NotebookFolder) -> Void
+
+    var body: some View {
+        Button {
+            edit(FolderEdit(folder: folder))
+        } label: {
+            Label("Edit Folder…", systemImage: "pencil")
+        }
+        if NotebookFolder.depth(folder.path) < NotebookFolder.maxDepth {
+            Button {
+                edit(FolderEdit(parent: folder.path))
+            } label: {
+                Label("New Folder Inside…", systemImage: "folder.badge.plus")
+            }
+        }
+        let places = store.subfolders(of: "").filter { store.canMove(folder, into: $0.path) }
+        if !places.isEmpty || !folder.parent.isEmpty {
+            Menu {
+                ForEach(places) { p in
+                    Button(p.name) { _ = store.drop([ListDrag.folder(folder.path)], into: p.path) }
+                }
+                if !folder.parent.isEmpty {
+                    Button("No Folder") { _ = store.drop([ListDrag.folder(folder.path)], into: "") }
+                }
+            } label: {
+                Label("Move to Folder", systemImage: "folder")
+            }
+        }
+        Button(role: .destructive) {
+            delete(folder)
+        } label: {
+            Label("Delete Folder", systemImage: "trash")
+        }
+    }
+}
+
+extension View {
+    /// The sheet and the question that `FolderMenu` needs.
+    func folderEditing(_ edit: Binding<FolderEdit?>, deleting: Binding<NotebookFolder?>) -> some View {
+        modifier(FolderEditing(edit: edit, deleting: deleting))
+    }
+}
+
+private struct FolderEditing: ViewModifier {
+    @EnvironmentObject private var store: NotebookStore
+    @Binding var edit: FolderEdit?
+    @Binding var deleting: NotebookFolder?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $edit) { FolderSheet(edit: $0) }
+            .confirmationDialog("Delete the folder \"\(deleting?.name ?? "")\"?",
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible) {
+                Button("Delete Folder", role: .destructive) { if let f = deleting { store.deleteFolder(f) } }
+            } message: {
+                if let f = deleting {
+                    let count = store.contents(of: f).count
+                    let inside = store.subfolders(of: f.path).isEmpty ? "" : "The folders inside are deleted too. "
+                    Text(count == 0 ? "\(inside)There are no notebooks in it."
+                         : "\(inside)\(count == 1 ? "Its notebook goes" : "Its \(count) notebooks go") to Recently Deleted for 30 days. Recovering \(count == 1 ? "it" : "them") brings the folder back.")
+                }
+            }
     }
 }
 

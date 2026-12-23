@@ -65,12 +65,13 @@ pub struct NotebookInfo {
     pub folder: String,
     pub cover: Cover,
     pub created: u64,
-    /// Last change to the notebook itself (folder, cover and deletion do not count).
+    /// Last change to the notebook itself (folder, cover, favorite and deletion do not count).
     pub modified: u64,
     /// When it was deleted; 0 = it is not.
     pub deleted: u64,
     /// From when a deleted notebook can be removed for good; 0 = it is not deleted.
     pub expires: u64,
+    pub favorite: bool,
     pub pages: Vec<PageInfo>,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -326,6 +327,13 @@ impl Notebook {
     pub fn set_deleted(&mut self, deleted: u64) {
         if self.doc.deleted.value != deleted {
             self.commit(vec![Change::SetDeleted { deleted }]);
+        }
+    }
+
+    /// Puts the notebook among the favorites, or takes it out. Not an undoable action.
+    pub fn set_favorite(&mut self, favorite: bool) {
+        if self.doc.favorite.value != favorite {
+            self.commit(vec![Change::SetFavorite { favorite }]);
         }
     }
 
@@ -662,7 +670,9 @@ impl Notebook {
     }
 
     pub fn info(&self) -> NotebookInfo {
-        let listing = |c: &Change| matches!(c, Change::SetFolder { .. } | Change::SetCover { .. } | Change::SetDeleted { .. });
+        let listing = |c: &Change| {
+            matches!(c, Change::SetFolder { .. } | Change::SetCover { .. } | Change::SetDeleted { .. } | Change::SetFavorite { .. })
+        };
         let modified = self
             .ops
             .iter()
@@ -679,6 +689,7 @@ impl Notebook {
             cover: self.doc.cover.value.clone(),
             modified,
             deleted,
+            favorite: self.doc.favorite.value,
             // Written in meanwhile on another device, it is kept longer.
             expires: if deleted == 0 { 0 } else { deleted.max(modified).saturating_add(DELETED_KEPT_MS) },
             pages: self

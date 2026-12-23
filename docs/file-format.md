@@ -96,6 +96,7 @@ Pages and strokes are named after the operation that created them:
 | `setTitle` | `title` | sets the notebook title (register) |
 | `setFolder` | `folder` | lists the notebook in a folder, `""` for none (register) |
 | `setDeleted` | `deleted` | puts the notebook among the deleted ones since that time (milliseconds since 1970), or takes it back with 0 (register) |
+| `setFavorite` | `favorite` | puts the notebook among the favorites, or takes it out (register) |
 | `setCover` | `cover` | sets the cover shown in lists (register) |
 | `addPage` | `page`, `template`, optional `position`, `paper`, `background`, `rotation` | creates a page, visible, with a template |
 | `setPagePosition` | `page`, `position` | moves a page (register) |

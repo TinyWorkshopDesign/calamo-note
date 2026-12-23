@@ -165,8 +165,9 @@ final class NotebookStore: ObservableObject {
                 self.appliedRefresh = number
                 if let folders { self.library = folders }
                 self.thumbnails = images
-                self.notebooks = result
                 self.deleted = deleted
+                // Last: who waits for the notebooks finds the rest up to date.
+                self.notebooks = result
                 // Only from a complete reading of the folder.
                 if error == nil { self.removeExpired() }
                 if folders != nil { self.adoptOldFolders() }
@@ -219,6 +220,7 @@ final class NotebookStore: ObservableObject {
         let path = NotebookFolder.join(parent, clean)
         if let same = folder(named: path) { return same.path }
         changeLibrary(listing(path) + [.style(path, color: color, symbol: symbol)])
+        noteUsed(folder: path)
         return path
     }
 
@@ -228,6 +230,7 @@ final class NotebookStore: ObservableObject {
         let involved = Set([folder] + items.map(\.info.folder)).subtracting([""])
         changeLibrary(involved.sorted().flatMap(listing))
         file(items, in: folder)
+        noteUsed(folder: folder)
         refresh()
     }
 
@@ -262,11 +265,16 @@ final class NotebookStore: ObservableObject {
         }
         changeLibrary(changes)
         // Deleted notebooks can be in folders that went with them.
+        foldersMoved.send(moved)
+        setOpenedFolders(Dictionary(openedFolders.map { (moved[$0.key] ?? $0.key, $0.value) }, uniquingKeysWith: max))
         for (from, items) in Dictionary(grouping: notebooks + deleted, by: \.info.folder) where folder.contains(from) {
             file(items, in: moved[from] ?? (moved[folder.path] ?? target) + from.dropFirst(folder.path.count))
         }
         refresh()
     }
+
+    /// Old and new paths of folders that were renamed or moved.
+    let foldersMoved = PassthroughSubject<[String: String], Never>()
 
     /// Whether a folder can go inside another ("" = at the top).
     func canMove(_ folder: NotebookFolder, into parent: String) -> Bool {
@@ -283,8 +291,7 @@ final class NotebookStore: ObservableObject {
             change(f, name: f.name, parent: path, color: f.color, symbol: f.symbol)
             accepted = true
         }
-        let ids = Set(items)
-        let dropped = notebooks.filter { ids.contains($0.info.id) && $0.info.folder != path }
+        let dropped = notebooks(in: items).filter { $0.info.folder != path }
         if !dropped.isEmpty { move(dropped, to: path) }
         return accepted || !dropped.isEmpty
     }
@@ -452,6 +459,66 @@ final class NotebookStore: ObservableObject {
             }
         }
         if let error { lastError = error.localizedDescription }
+    }
+
+    // MARK: - Recents and favorites
+
+    /// When notebooks were last opened on this device, by the name of their package.
+    @Published private var opened = UserDefaults.standard.dictionary(forKey: openedKey) as? [String: Double] ?? [:]
+    private static let openedKey = "notation.opened"
+    private static let recentCount = 20
+    /// The same for folders, by their path.
+    @Published private var openedFolders = UserDefaults.standard.dictionary(forKey: openedFoldersKey) as? [String: Double] ?? [:]
+    private static let openedFoldersKey = "notation.openedFolders"
+    private static let recentFolderCount = 6
+
+    func noteOpened(_ url: URL) {
+        opened[url.lastPathComponent] = Date.now.timeIntervalSince1970
+        let kept = opened.sorted { $0.value > $1.value }.prefix(2 * Self.recentCount)
+        opened = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        UserDefaults.standard.set(opened, forKey: Self.openedKey)
+    }
+
+    /// A folder was shown, made or given something.
+    func noteUsed(folder path: String) {
+        guard !path.isEmpty else { return }
+        setOpenedFolders(openedFolders.merging([path: Date.now.timeIntervalSince1970]) { $1 })
+    }
+
+    private func setOpenedFolders(_ dates: [String: Double]) {
+        let kept = dates.sorted { $0.value > $1.value }.prefix(4 * Self.recentFolderCount)
+        openedFolders = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        UserDefaults.standard.set(openedFolders, forKey: Self.openedFoldersKey)
+    }
+
+    private func lastUse(_ notebook: NotebookSummary) -> Double {
+        max(opened[notebook.url.lastPathComponent] ?? 0, notebook.info.modifiedDate.timeIntervalSince1970)
+    }
+
+    /// The last opened on this device or changed on any, the latest first.
+    var recents: [NotebookSummary] {
+        notebooks.map { ($0, lastUse($0)) }.sorted { $0.1 > $1.1 }.prefix(Self.recentCount).map(\.0)
+    }
+
+    /// The folders last used, at any level, the latest first: by when they were
+    /// shown or a notebook right inside was opened or changed. Then the others by name.
+    var recentFolders: [NotebookFolder] {
+        var used = openedFolders
+        for nb in notebooks where !nb.info.folder.isEmpty { used[nb.info.folder] = max(used[nb.info.folder] ?? 0, lastUse(nb)) }
+        // The order of equal ones is kept, but only the index guarantees it.
+        return folders.enumerated().map { ($0.element, used[$0.element.path] ?? 0, $0.offset) }
+            .sorted { ($1.1, $0.2) < ($0.1, $1.2) }.prefix(Self.recentFolderCount).map(\.0)
+    }
+
+    func setFavorite(_ items: [NotebookSummary], _ favorite: Bool) {
+        for item in items where item.info.favorite != favorite { edit(item) { $0.setFavorite(favorite) } }
+        refresh()
+    }
+
+    /// The notebooks among dragged items (see `ListDrag`).
+    func notebooks(in items: [String]) -> [NotebookSummary] {
+        let ids = Set(items)
+        return notebooks.filter { ids.contains($0.info.id) }
     }
 
     // MARK: - Deleting

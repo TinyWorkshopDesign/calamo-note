@@ -1,0 +1,151 @@
+import SwiftUI
+
+/// The places of the library. Notebooks and folders can be dropped on them.
+struct LibrarySidebar: View {
+    @EnvironmentObject private var store: NotebookStore
+    /// What is shown beside it.
+    var current: ListRoute
+    var go: (ListRoute) -> Void
+
+    /// Paths of the folders shown without those inside, one per line.
+    @AppStorage("notation.sidebar.closed") private var closedPaths = ""
+    @State private var folderEdit: FolderEdit?
+    @State private var deletedFolder: NotebookFolder?
+
+    private var closed: Set<String> { Set(closedPaths.split(separator: "\n").map(String.init)) }
+
+    var body: some View {
+        // Computed once: the store builds the list every time.
+        let folders = store.folders, closed = closed
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                row(.main, "Notebooks", icon: "books.vertical", count: store.notebooks.count) { store.drop($0, into: "") }
+                row(.recents, "Recents", icon: "clock")
+                row(.favorites, "Favorites", icon: "star", count: store.notebooks.filter(\.info.favorite).count) { items in
+                    let dropped = store.notebooks(in: items)
+                    store.setFavorite(dropped, true)
+                    return !dropped.isEmpty
+                }
+                HStack {
+                    Text("Folders").appFont(.footnote, weight: .semibold).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { folderEdit = FolderEdit() } label: {
+                        Image(systemName: "plus").font(.footnote.weight(.semibold)).frame(width: 32, height: 32).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("New Folder")
+                    .disabled(store.location == nil)
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 4)
+                .padding(.top, 14)
+                ForEach(folders.filter { f in !closed.contains { f.path.hasPrefix($0 + "/") } }) { f in
+                    folderRow(f, hasInside: folders.contains { $0.parent == f.path }, isClosed: closed.contains(f.path))
+                }
+                row(.deleted, "Recently Deleted", icon: "trash", count: store.deleted.count, drop: delete)
+                    .padding(.top, 18)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+        .navigationTitle("Library")
+        .barTitleFont()
+        .navigationBarTitleDisplayMode(.inline)
+        .folderEditing($folderEdit, deleting: $deletedFolder)
+    }
+
+    private func row(_ place: ListRoute, _ name: String, icon: String, count: Int = 0, drop: (([String]) -> Bool)? = nil) -> some View {
+        SidebarRow(name: name, icon: icon, count: count, isCurrent: current == place, drop: drop) { go(place) }
+    }
+
+    private func folderRow(_ f: NotebookFolder, hasInside: Bool, isClosed: Bool) -> some View {
+        SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.systemName ?? "folder.fill", color: FolderColor.color(f.color),
+                   count: store.contents(of: f).count, isCurrent: current == .folder(f.path), role: .folders,
+                   level: NotebookFolder.depth(f.path) - 1, isClosed: hasInside ? isClosed : nil,
+                   toggle: { setClosed(f.path, !isClosed) }, drop: { store.drop($0, into: f.path) }) { go(.folder(f.path)) }
+            .draggable(ListDrag.folder(f.path))
+            .contextMenu { FolderMenu(store: store, folder: f) { folderEdit = $0 } delete: { deletedFolder = $0 } }
+    }
+
+    private func setClosed(_ path: String, _ isClosed: Bool) {
+        var paths = closed
+        if isClosed { paths.insert(path) } else { paths.remove(path) }
+        withAnimation(.snappy(duration: 0.2)) { closedPaths = paths.sorted().joined(separator: "\n") }
+    }
+
+    /// Notebooks go at once, they can be recovered; for a folder it asks.
+    private func delete(_ items: [String]) -> Bool {
+        let dropped = store.notebooks(in: items)
+        if !dropped.isEmpty { store.delete(dropped) }
+        let folder = items.lazy.compactMap(ListDrag.folder(in:)).compactMap { path in store.folders.first { $0.path == path } }.first
+        if let folder { deletedFolder = folder }
+        return !dropped.isEmpty || folder != nil
+    }
+}
+
+private struct SidebarRow: View {
+    var name: String
+    var icon: String
+    var color = Color.accentColor
+    var count = 0
+    var isCurrent: Bool
+    var role = AppFonts.Role.interface
+    /// How deep inside other folders.
+    var level = 0
+    /// Whether what is inside is hidden; nil if there is nothing.
+    var isClosed: Bool?
+    var toggle: () -> Void = {}
+    /// nil: nothing can be dropped here.
+    var drop: (([String]) -> Bool)?
+    var action: () -> Void
+    @State private var targeted = false
+
+    var body: some View {
+        if let drop {
+            content
+                .dropDestination(for: String.self) { items, _ in drop(items) } isTargeted: { targeted = $0 }
+                .task(id: targeted) {
+                    // Held over a closed folder, a drag opens it.
+                    guard targeted, isClosed == true, (try? await Task.sleep(for: .seconds(0.7))) != nil else { return }
+                    toggle()
+                }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: 10) {
+                    Image(systemName: icon)
+                        .font(.system(size: 17))
+                        .foregroundStyle(color)
+                        .frame(width: 26)
+                    Text(name).appFont(.body, weight: isCurrent ? .semibold : .regular, for: role).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if count > 0 { Text("\(count)").appFont(.subheadline, digits: true).foregroundStyle(.secondary) }
+                }
+                .padding(.leading, 10 + CGFloat(level) * 24)
+                .padding(.trailing, isClosed == nil ? 12 : 0)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            if let isClosed {
+                Button(action: toggle) {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isClosed ? 0 : 90))
+                        .frame(width: 36, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isClosed ? "Show folders inside" : "Hide folders inside")
+            }
+        }
+        .background(targeted ? Color.accentColor.opacity(0.25) : isCurrent ? Color.primary.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .hoverEffect(.highlight)
+    }
+}

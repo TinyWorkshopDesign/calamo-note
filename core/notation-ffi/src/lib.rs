@@ -283,6 +283,11 @@ pub unsafe extern "C" fn nt_notebook_set_deleted(nb: *mut NtNotebook, deleted: u
     (*nb).nb.set_deleted(deleted);
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_set_favorite(nb: *mut NtNotebook, favorite: bool) {
+    (*nb).nb.set_favorite(favorite);
+}
+
 /// Cover as JSON, see `nt_cover_render`. False if it does not parse.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_set_cover(nb: *mut NtNotebook, cover: *const c_char) -> bool {

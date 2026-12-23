@@ -22,18 +22,21 @@ enum NotebookSort: String, CaseIterable, Identifiable {
     }
 }
 
-/// What is pushed on the navigation stack.
+/// A screen of the library. Those of the folders are pushed over `main`.
 enum ListRoute: Hashable {
+    /// The folders last used and the notebooks in none.
+    case main
+    case recents
+    case favorites
     /// A folder, by its path.
     case folder(String)
     case deleted
 }
 
-/// The folders and notebooks in a folder; without one, those in none.
+/// The folders and notebooks in one place of the library.
 struct NotebookListView: View {
     @EnvironmentObject private var store: NotebookStore
-    /// Path of the folder.
-    var folder: String?
+    var place = ListRoute.main
     var open: (URL) -> Void
     /// Shows another folder ("" = the main list).
     var go: (String) -> Void = { _ in }
@@ -52,16 +55,35 @@ struct NotebookListView: View {
     @State private var coverTarget: NotebookSummary?
     @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
 
-    private var folders: [NotebookFolder] { store.subfolders(of: folder ?? "") }
+    /// Path of the folder, if it is one.
+    private var folder: String? { if case .folder(let path) = place { path } else { nil } }
+    /// Notebooks from any folder.
+    private var isMixed: Bool { place == .recents || place == .favorites }
+    private var folders: [NotebookFolder] {
+        if place == .main { return store.recentFolders }
+        return isMixed ? [] : store.subfolders(of: folder ?? "")
+    }
     private var canAddFolder: Bool { NotebookFolder.depth(folder ?? "") < NotebookFolder.maxDepth }
     private var notebooks: [NotebookSummary] {
-        sort.sorted(store.notebooks.filter { $0.info.folder == folder ?? "" })
+        switch place {
+        case .recents: return store.recents
+        case .favorites: return sort.sorted(store.notebooks.filter(\.info.favorite))
+        default: return sort.sorted(store.notebooks.filter { $0.info.folder == folder ?? "" })
+        }
+    }
+
+    private var title: String {
+        switch place {
+        case .recents: return "Recents"
+        case .favorites: return "Favorites"
+        default: return folder.map(NotebookFolder.name) ?? "Notebooks"
+        }
     }
 
     var body: some View {
         let folders = folders, notebooks = notebooks
         ScrollView {
-            if folder == nil, let location = store.location {
+            if place == .main, let location = store.location {
                 Label(location.title, systemImage: location == .iCloud ? "icloud" : "ipad")
                     .appFont(.subheadline)
                     .foregroundStyle(.secondary)
@@ -76,31 +98,47 @@ struct NotebookListView: View {
                     .padding(.top, 4)
             }
             if store.location != nil && notebooks.isEmpty && folders.isEmpty {
-                ContentUnavailableView {
-                    Label(folder == nil ? "No Notebooks" : "Empty Folder", systemImage: folder == nil ? "book.closed" : "folder")
-                } description: {
-                    Text("Create a notebook to start writing, or import a PDF to write on.")
-                } actions: {
-                    Button("New Notebook") { creating = true }
-                        .buttonStyle(.borderedProminent)
-                    Button("Import PDF…") { importing = true }
-                    if DocumentCamera.isSupported { Button("Scan Document…") { scanning = true } }
+                if isMixed {
+                    ContentUnavailableView(place == .recents ? "No Recent Notebooks" : "No Favorites",
+                                           systemImage: place == .recents ? "clock" : "star",
+                                           description: Text(place == .recents ? "Notebooks you open or change are listed here."
+                                                             : "Choose Add to Favorites in the menu of a notebook, or drag it onto Favorites in the sidebar."))
+                    .padding(.top, 120)
+                } else {
+                    ContentUnavailableView {
+                        Label(folder == nil ? "No Notebooks" : "Empty Folder", systemImage: folder == nil ? "book.closed" : "folder")
+                    } description: {
+                        Text("Create a notebook to start writing, or import a PDF to write on.")
+                    } actions: {
+                        Button("New Notebook") { creating = true }
+                            .buttonStyle(.borderedProminent)
+                        Button("Import PDF…") { importing = true }
+                        if DocumentCamera.isSupported { Button("Scan Document…") { scanning = true } }
+                    }
+                    .padding(.top, 120)
                 }
-                .padding(.top, 120)
             }
             if !folders.isEmpty {
+                if place == .main {
+                    Text("Recent Folders")
+                        .appFont(.subheadline, weight: .semibold)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 28)
+                        .padding(.top, 18)
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(folders) { folderCard($0) }
                 }
                 .padding(.horizontal, 28)
-                .padding(.top, 16)
+                .padding(.top, place == .main ? 2 : 16)
             }
             LazyVGrid(columns: NotebookCard.columns, alignment: .leading, spacing: 32) {
                 ForEach(notebooks) { nb in
                     Button {
                         open(nb.url)
                     } label: {
-                        NotebookCard(notebook: nb, showsCreated: sort == .created)
+                        NotebookCard(notebook: nb, detail: detail(nb), showsCreated: sort == .created)
                     }
                     .buttonStyle(.plain)
                     .draggable(nb.info.id)
@@ -109,61 +147,62 @@ struct NotebookListView: View {
             }
             .padding(28)
         }
-        .navigationTitle(folder.map(NotebookFolder.name) ?? "Notebooks")
+        .navigationTitle(title)
         .barTitleFont(folder == nil ? .interface : .folders)
         .toolbar {
-            if folder == nil {
+            if place == .main {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                 }
+            }
+            if place != .recents {
                 ToolbarItem(placement: .primaryAction) {
-                    NavigationLink(value: ListRoute.deleted) { Label("Recently Deleted", systemImage: "trash") }
+                    Menu {
+                        Picker("Sort By", selection: $sort) {
+                            ForEach(NotebookSort.allCases) { Text($0.name).tag($0) }
+                        }
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                    }
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Picker("Sort By", selection: $sort) {
-                        ForEach(NotebookSort.allCases) { Text($0.name).tag($0) }
-                    }
-                } label: {
-                    Label("Sort", systemImage: "arrow.up.arrow.down")
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button {
-                        creating = true
-                    } label: {
-                        Label("New Notebook", systemImage: "book.closed")
-                    }
-                    Button {
-                        importing = true
-                    } label: {
-                        Label("Import PDF…", systemImage: "doc.richtext")
-                    }
-                    if DocumentCamera.isSupported {
+            if !isMixed {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
                         Button {
-                            scanning = true
+                            creating = true
                         } label: {
-                            Label("Scan Document…", systemImage: "doc.viewfinder")
+                            Label("New Notebook", systemImage: "book.closed")
                         }
-                    }
-                    if canAddFolder {
                         Button {
-                            askFolder(for: nil)
+                            importing = true
                         } label: {
-                            Label("New Folder…", systemImage: "folder.badge.plus")
+                            Label("Import PDF…", systemImage: "doc.richtext")
                         }
+                        if DocumentCamera.isSupported {
+                            Button {
+                                scanning = true
+                            } label: {
+                                Label("Scan Document…", systemImage: "doc.viewfinder")
+                            }
+                        }
+                        if canAddFolder {
+                            Button {
+                                askFolder(for: nil)
+                            } label: {
+                                Label("New Folder…", systemImage: "folder.badge.plus")
+                            }
+                        }
+                    } label: {
+                        Label("Add", systemImage: "plus")
                     }
-                } label: {
-                    Label("Add", systemImage: "plus")
+                    .disabled(store.location == nil)
                 }
-                .disabled(store.location == nil)
             }
         }
         .onReceive(store.$notebooks) { list in
             // Launch argument for screenshots: the cover of the notebook with that title.
-            if folder == nil, coverTarget == nil, let title = UserDefaults.standard.string(forKey: "showCover") {
+            if place == .main, coverTarget == nil, let title = UserDefaults.standard.string(forKey: "showCover") {
                 coverTarget = list.first { $0.title == title }
             }
         }
@@ -201,19 +240,7 @@ struct NotebookListView: View {
         .sheet(item: $coverTarget) { nb in
             CoverSheet(notebook: nb) { store.setCover($0, of: nb) }
         }
-        .sheet(item: $folderEdit) { FolderSheet(edit: $0) }
-        .confirmationDialog("Delete the folder \"\(deletedFolder?.name ?? "")\"?",
-                            isPresented: Binding(get: { deletedFolder != nil }, set: { if !$0 { deletedFolder = nil } }),
-                            titleVisibility: .visible) {
-            Button("Delete Folder", role: .destructive) { if let f = deletedFolder { store.deleteFolder(f) } }
-        } message: {
-            if let f = deletedFolder {
-                let count = store.contents(of: f).count
-                let inside = store.subfolders(of: f.path).isEmpty ? "" : "The folders inside are deleted too. "
-                Text(count == 0 ? "\(inside)There are no notebooks in it."
-                     : "\(inside)\(count == 1 ? "Its notebook goes" : "Its \(count) notebooks go") to Recently Deleted for 30 days. Recovering \(count == 1 ? "it" : "them") brings the folder back.")
-            }
-        }
+        .folderEditing($folderEdit, deleting: $deletedFolder)
         .alert("Rename Notebook", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
             TextField("Title", text: $renameText)
             Button("Cancel", role: .cancel) {}
@@ -229,45 +256,20 @@ struct NotebookListView: View {
         return d.bool(forKey: "showIcons") ? .icon : d.string(forKey: "showSettings").flatMap(SettingsSheet.Screen.init)
     }
 
+    /// Where it is, among notebooks from any folder.
+    private func detail(_ nb: NotebookSummary) -> String? {
+        guard isMixed, !nb.info.folder.isEmpty else { return nil }
+        return "\(nb.info.folder) · \((sort == .created && place != .recents ? nb.info.createdDate : nb.info.modifiedDate).formatted(date: .abbreviated, time: .omitted))"
+    }
+
     private func askFolder(for notebook: NotebookSummary?) {
         folderEdit = FolderEdit(parent: canAddFolder ? folder ?? "" : NotebookFolder.parent(folder ?? ""), notebook: notebook)
     }
 
     private func folderCard(_ f: NotebookFolder) -> some View {
-        FolderCard(folder: f)
+        FolderCard(folder: f, showsParent: place == .main)
             .draggable(ListDrag.folder(f.path))
-            .contextMenu {
-                Button {
-                    folderEdit = FolderEdit(folder: f)
-                } label: {
-                    Label("Edit Folder…", systemImage: "pencil")
-                }
-                if NotebookFolder.depth(f.path) < NotebookFolder.maxDepth {
-                    Button {
-                        folderEdit = FolderEdit(parent: f.path)
-                    } label: {
-                        Label("New Folder Inside…", systemImage: "folder.badge.plus")
-                    }
-                }
-                let places = store.subfolders(of: "").filter { store.canMove(f, into: $0.path) }
-                if !places.isEmpty || !f.parent.isEmpty {
-                    Menu {
-                        ForEach(places) { p in
-                            Button(p.name) { _ = store.drop([ListDrag.folder(f.path)], into: p.path) }
-                        }
-                        if !f.parent.isEmpty {
-                            Button("No Folder") { _ = store.drop([ListDrag.folder(f.path)], into: "") }
-                        }
-                    } label: {
-                        Label("Move to Folder", systemImage: "folder")
-                    }
-                }
-                Button(role: .destructive) {
-                    deletedFolder = f
-                } label: {
-                    Label("Delete Folder", systemImage: "trash")
-                }
-            }
+            .contextMenu { FolderMenu(store: store, folder: f) { folderEdit = $0 } delete: { deletedFolder = $0 } }
     }
 
     @ViewBuilder
@@ -282,6 +284,11 @@ struct NotebookListView: View {
             coverTarget = nb
         } label: {
             Label("Cover…", systemImage: "book.closed")
+        }
+        Button {
+            store.setFavorite([nb], !nb.info.favorite)
+        } label: {
+            Label(nb.info.favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: nb.info.favorite ? "star.slash" : "star")
         }
         Menu {
             FolderMenuItems(store: store, current: nb.info.folder) { store.move([nb], to: $0) }
@@ -341,9 +348,17 @@ struct NotebookCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
             }
-            Text(notebook.title)
-                .appFont(.headline)
-                .lineLimit(1)
+            HStack(spacing: 5) {
+                Text(notebook.title)
+                    .appFont(.headline)
+                    .lineLimit(1)
+                if notebook.info.favorite {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                        .accessibilityLabel("Favorite")
+                }
+            }
             Text(detail ?? "\(notebook.info.pages.count) \(notebook.info.pages.count == 1 ? "page" : "pages") · \(date.formatted(date: .abbreviated, time: .shortened))")
                 .appFont(.caption1)
                 .foregroundStyle(.secondary)
