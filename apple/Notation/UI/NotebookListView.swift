@@ -22,9 +22,11 @@ enum NotebookSort: String, CaseIterable, Identifiable {
     }
 }
 
-/// A folder pushed on the navigation stack.
-struct FolderRoute: Hashable {
-    var path: String
+/// What is pushed on the navigation stack.
+enum ListRoute: Hashable {
+    /// A folder, by its path.
+    case folder(String)
+    case deleted
 }
 
 /// The folders and notebooks in a folder; without one, those in none.
@@ -47,11 +49,8 @@ struct NotebookListView: View {
     @State private var busy = false
     @State private var renameTarget: NotebookSummary?
     @State private var renameText = ""
-    @State private var deleteTarget: NotebookSummary?
     @State private var coverTarget: NotebookSummary?
     @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
-
-    private let columns = [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 28)]
 
     private var folders: [NotebookFolder] { store.subfolders(of: folder ?? "") }
     private var canAddFolder: Bool { NotebookFolder.depth(folder ?? "") < NotebookFolder.maxDepth }
@@ -96,7 +95,7 @@ struct NotebookListView: View {
                 .padding(.horizontal, 28)
                 .padding(.top, 16)
             }
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 32) {
+            LazyVGrid(columns: NotebookCard.columns, alignment: .leading, spacing: 32) {
                 ForEach(notebooks) { nb in
                     Button {
                         open(nb.url)
@@ -116,6 +115,9 @@ struct NotebookListView: View {
             if folder == nil {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink(value: ListRoute.deleted) { Label("Recently Deleted", systemImage: "trash") }
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -206,8 +208,10 @@ struct NotebookListView: View {
             Button("Delete Folder", role: .destructive) { if let f = deletedFolder { store.deleteFolder(f) } }
         } message: {
             if let f = deletedFolder {
-                let what = store.subfolders(of: f.path).isEmpty ? "Its notebooks are kept" : "The folders inside go too; all notebooks are kept"
-                Text(f.parent.isEmpty ? "\(what), outside any folder." : "\(what), in \"\(NotebookFolder.name(f.parent))\".")
+                let count = store.contents(of: f).count
+                let inside = store.subfolders(of: f.path).isEmpty ? "" : "The folders inside are deleted too. "
+                Text(count == 0 ? "\(inside)There are no notebooks in it."
+                     : "\(inside)\(count == 1 ? "Its notebook goes" : "Its \(count) notebooks go") to Recently Deleted for 30 days. Recovering \(count == 1 ? "it" : "them") brings the folder back.")
             }
         }
         .alert("Rename Notebook", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
@@ -216,15 +220,6 @@ struct NotebookListView: View {
             Button("Rename") {
                 if let t = renameTarget { store.rename(t, to: renameText.trimmingCharacters(in: .whitespaces)) }
             }
-        }
-        .confirmationDialog("Delete \"\(deleteTarget?.title ?? "")\"?",
-                            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
-                            titleVisibility: .visible) {
-            Button("Delete Notebook", role: .destructive) {
-                if let t = deleteTarget { store.delete(t) }
-            }
-        } message: {
-            Text(store.location == .iCloud ? "It will be deleted from all your devices." : "This cannot be undone.")
         }
     }
 
@@ -306,15 +301,20 @@ struct NotebookListView: View {
             Label("Move to Folder", systemImage: "folder")
         }
         Button(role: .destructive) {
-            deleteTarget = nb
+            // Without asking: it can be recovered.
+            store.delete([nb])
         } label: {
             Label("Delete", systemImage: "trash")
         }
     }
 }
 
-private struct NotebookCard: View {
+struct NotebookCard: View {
+    static let columns = [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 28)]
+
     var notebook: NotebookSummary
+    /// Under the title, instead of pages and date.
+    var detail: String?
     /// Shows the creation date instead of the last change.
     var showsCreated = false
 
@@ -344,7 +344,7 @@ private struct NotebookCard: View {
             Text(notebook.title)
                 .appFont(.headline)
                 .lineLimit(1)
-            Text("\(notebook.info.pages.count) \(notebook.info.pages.count == 1 ? "page" : "pages") · \(date.formatted(date: .abbreviated, time: .shortened))")
+            Text(detail ?? "\(notebook.info.pages.count) \(notebook.info.pages.count == 1 ? "page" : "pages") · \(date.formatted(date: .abbreviated, time: .shortened))")
                 .appFont(.caption1)
                 .foregroundStyle(.secondary)
         }

@@ -105,6 +105,7 @@ To enable it:
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
+| `-showDeleted YES` | open the deleted notebooks |
 | `-showFolder <path>` | open that folder in the list, e.g. `School/Physics` |
 | `-folderDemo YES` | make some folders with colors and symbols |
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
@@ -183,11 +184,16 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   or onto the path shown at the top of one to take them out; or use Move to
   Folder in their menu. A notebook created or imported inside a folder goes
   there. Giving a folder the name of another in the same place merges them;
-  deleting one deletes those inside it and keeps the notebooks, in the folder it
-  was in.
+  deleting one deletes those inside it and puts the notebooks in Recently
+  Deleted; recovering them brings the folder back.
 - The folder of a notebook is stored in its log, so it syncs with it and packages
   never move on disk. Empty folders, colors and symbols are in the library log
   beside the notebooks (`Storage/FolderLibrary.swift`), which syncs too.
+- Deleting a notebook puts it in Recently Deleted (the trash button) for 30 days,
+  from its last change if another device wrote in it meanwhile; there it can be
+  recovered, in the folder it was in, or removed at once. It is a mark in the
+  notebook's log, so it syncs; the rules for removing expired packages are in
+  `docs/file-format.md`.
 - Sort menu: last modified, date created or title. Moving a notebook to a
   folder does not count as a modification.
 

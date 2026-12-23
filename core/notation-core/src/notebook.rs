@@ -65,13 +65,20 @@ pub struct NotebookInfo {
     pub folder: String,
     pub cover: Cover,
     pub created: u64,
-    /// Last change to the notebook itself (folder and cover do not count).
+    /// Last change to the notebook itself (folder, cover and deletion do not count).
     pub modified: u64,
+    /// When it was deleted; 0 = it is not.
+    pub deleted: u64,
+    /// From when a deleted notebook can be removed for good; 0 = it is not deleted.
+    pub expires: u64,
     pub pages: Vec<PageInfo>,
     pub can_undo: bool,
     pub can_redo: bool,
     pub revision: u64,
 }
+
+/// How long deleted notebooks can be recovered.
+pub const DELETED_KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 pub struct Notebook {
     dir: PathBuf,
@@ -311,6 +318,14 @@ impl Notebook {
     pub fn set_folder(&mut self, folder: &str) {
         if self.doc.folder.value != folder {
             self.commit(vec![Change::SetFolder { folder: folder.into() }]);
+        }
+    }
+
+    /// Puts the notebook among the deleted ones since `deleted` (milliseconds since
+    /// 1970), or takes it back (0). Nothing is removed. Not an undoable action.
+    pub fn set_deleted(&mut self, deleted: u64) {
+        if self.doc.deleted.value != deleted {
+            self.commit(vec![Change::SetDeleted { deleted }]);
         }
     }
 
@@ -647,19 +662,25 @@ impl Notebook {
     }
 
     pub fn info(&self) -> NotebookInfo {
+        let listing = |c: &Change| matches!(c, Change::SetFolder { .. } | Change::SetCover { .. } | Change::SetDeleted { .. });
+        let modified = self
+            .ops
+            .iter()
+            .filter(|o| !o.changes.iter().all(listing))
+            .map(|o| o.time)
+            .max()
+            .unwrap_or(self.manifest.created);
+        let deleted = self.doc.deleted.value;
         NotebookInfo {
             id: self.manifest.id.clone(),
             title: self.doc.title.value.clone(),
             created: self.manifest.created,
             folder: self.doc.folder.value.clone(),
             cover: self.doc.cover.value.clone(),
-            modified: self
-                .ops
-                .iter()
-                .filter(|o| !o.changes.iter().all(|c| matches!(c, Change::SetFolder { .. } | Change::SetCover { .. })))
-                .map(|o| o.time)
-                .max()
-                .unwrap_or(self.manifest.created),
+            modified,
+            deleted,
+            // Written in meanwhile on another device, it is kept longer.
+            expires: if deleted == 0 { 0 } else { deleted.max(modified).saturating_add(DELETED_KEPT_MS) },
             pages: self
                 .doc
                 .visible_pages()

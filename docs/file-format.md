@@ -95,6 +95,7 @@ Pages and strokes are named after the operation that created them:
 | --- | --- | --- |
 | `setTitle` | `title` | sets the notebook title (register) |
 | `setFolder` | `folder` | lists the notebook in a folder, `""` for none (register) |
+| `setDeleted` | `deleted` | puts the notebook among the deleted ones since that time (milliseconds since 1970), or takes it back with 0 (register) |
 | `setCover` | `cover` | sets the cover shown in lists (register) |
 | `addPage` | `page`, `template`, optional `position`, `paper`, `background`, `rotation` | creates a page, visible, with a template |
 | `setPagePosition` | `page`, `position` | moves a page (register) |
@@ -110,6 +111,17 @@ notebook on one device can not clash with writing in it on another. A folder
 exists as long as a notebook names it or the library lists it (see below).
 `/` separates a folder from those inside it, as in `School/Physics`; the folders
 a listed one is in exist too. Names have no spaces around them and are not empty.
+
+A deleted notebook stays where it is, with everything in it, and is only shown
+apart. It expires 30 days after `deleted`, or after the last change to its
+content if that is later (another device may have written in it without knowing).
+Then any device may remove the package, once it is sure to have read every log:
+the app waits another day from when it first sees the notebook expired, and for
+sync to have downloaded all of its logs.
+
+Deleting a folder deletes the notebooks in it and stops listing it. They keep
+their `folder`, so recovering one brings the folder back, with the color and the
+symbol still in the library.
 
 `cover` is `{"design": "seigaiha", "color": "#1f3f68", "label": "slip-round"}`:
 

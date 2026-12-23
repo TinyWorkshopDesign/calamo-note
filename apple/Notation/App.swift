@@ -22,6 +22,7 @@ extension NotebookSession: Identifiable {}
 ///   -importPhoto <path>  the same from a photo, as if scanned with the camera
 ///   -fileFirst <name>  move the most recent notebook outside folders into that folder
 ///   -showFolder <path>  open that folder in the list, e.g. School/Physics
+///   -showDeleted YES  open the deleted notebooks
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
@@ -36,15 +37,20 @@ struct RootView: View {
     @State private var session: NotebookSession?
     @State private var openError: String?
     @State private var autoOpened = false
-    /// Folder shown over the main list, if any.
-    @State private var path: [FolderRoute] = []
+    /// What is shown over the main list, if anything.
+    @State private var path: [ListRoute] = []
     /// First launch: ask for the writing hand (skipped by the debug auto-open).
     @State private var askHand = !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
 
     var body: some View {
         NavigationStack(path: $path) {
             NotebookListView(open: open)
-                .navigationDestination(for: FolderRoute.self) { NotebookListView(folder: $0.path, open: open, go: show) }
+                .navigationDestination(for: ListRoute.self) { route in
+                    switch route {
+                    case .folder(let folder): NotebookListView(folder: folder, open: open, go: show)
+                    case .deleted: RecentlyDeletedView()
+                    }
+                }
         }
         .alert("Storage error", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -93,6 +99,11 @@ struct RootView: View {
                 show(name)
                 return
             }
+            if UserDefaults.standard.bool(forKey: "showDeleted") {
+                autoOpened = true
+                path = [.deleted]
+                return
+            }
             if let path = UserDefaults.standard.string(forKey: "importNotebook") {
                 autoOpened = true
                 Task { if let url = await store.importPDF(URL(fileURLWithPath: path)) { open(url) } }
@@ -123,7 +134,7 @@ struct RootView: View {
 
     /// Shows a folder, with those it is in to go back to.
     private func show(_ folder: String) {
-        path = NotebookFolder.chain(folder).map(FolderRoute.init)
+        path = NotebookFolder.chain(folder).map(ListRoute.folder)
     }
 
     /// Folders with colors and symbols, one inside another, for screenshots.
