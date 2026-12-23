@@ -4,7 +4,8 @@ A notebook is a folder (a package) with the extension `.notation`. It is designe
 for file-sync services (iCloud Drive today, anything that syncs files later):
 
 - every file has exactly one writer, so sync never has to merge a file;
-- the only file that ever changes is append-only;
+- the only file that ever changes is append-only (but for the lock of secure
+  notebooks, see below);
 - loading merges everything deterministically, so all devices converge on the
   same notebook once they have the same files, whatever order they arrived in.
 
@@ -35,9 +36,10 @@ Physics.notation/                 any folder name; the app uses <uuid>.notation
 | Field | Meaning |
 | --- | --- |
 | `format` | always `notation-notebook` |
-| `version` | format version; readers refuse a version newer than they know |
+| `version` | format version, 1, or 2 for secure notebooks; readers refuse a version newer than they know |
 | `id` | notebook id chosen by the creating app (a UUID) |
 | `created` | creation time, milliseconds since 1970 (informational) |
+| `secure` | `true` for [secure notebooks](#secure-notebooks), else absent |
 
 The manifest holds nothing that can change, so it never conflicts. The title is
 an operation in the logs.
@@ -315,3 +317,67 @@ nothing is lost but empty folders, colors and symbols.
 - `symbol`: `book`, `school`, `science`, `math`, `language`, `history`, `music`,
   `art`, `work`, `home`, `travel`, `idea`, `heart`, `star`, `code`, `sport`,
   `health`, `food`, `money` or `archive`; `""` for none, as for unknown ones.
+
+## Secure notebooks
+
+A secure notebook is a package with `version` 2 and `secure` true in its manifest.
+Everything but its id, its creation date and the sizes and number of its
+operations and documents is encrypted. It works without any service: the
+password alone opens it, on any system. The implementation is
+`core/notation-core/src/vault.rs`.
+
+Binary values are in standard Base64 with padding. **Sealed** means encrypted
+with XChaCha20-Poly1305: a random nonce of 24 bytes, then the ciphertext with its
+tag. The additional data given for each is not stored, and binds it to its place.
+
+### Keys
+
+- A **vault** is made when a password is first chosen: a random id (16 hex
+  digits) and a random key of 32 bytes. Its notebooks open with one password.
+- Every notebook has its own random key of 32 bytes.
+
+`lock.json`, beside the manifest, carries both, sealed:
+
+```json
+{
+  "vault": "eb9123fbc3df3924",
+  "revision": 1798040173409,
+  "kdf": { "name": "argon2id", "memory": 65536, "passes": 3, "lanes": 1, "salt": "…" },
+  "vaultKey": "…",
+  "proof": "…",
+  "notebookKey": "…"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `revision` | when the password was set, milliseconds since 1970, always greater than the one before |
+| `kdf` | Argon2id (version 0x13), `memory` in KiB; makes a key of 32 bytes of the password, in UTF-8 and Unicode normalization form C. Readers refuse more than 1 GiB, 16 passes or 16 lanes |
+| `vaultKey` | key of the vault sealed with the key made of the password; additional data `notation-vault:<vault>` |
+| `proof` | nothing, sealed with the key of the vault; additional data `notation-lock:<vault>:<revision>:<name>:<memory>:<passes>:<lanes>:<salt>:<vaultKey>` |
+| `notebookKey` | key of the notebook sealed with that of the vault; additional data `notation-notebook:<id>` |
+
+This is the one file that is written again. A new password seals the same vault
+key again, with a higher `revision`; every notebook of the vault takes it, at once
+or when it is next seen by a device where the vault is unlocked. Only a lock whose
+`proof` is right is copied to others. Of two copies of a lock, for the same vault
+and with the same `notebookKey`, the one with the higher `revision` is kept.
+Whoever has an old copy of a notebook can still open that copy with the old
+password.
+
+### Contents
+
+A line of a log is `{"lamport":12,"sealed":"…"}`, where the sealed text is the
+line it would be in a notebook that is not secure, with additional data
+`notation-op:<device>:<lamport>`. Copies can be joined without the key. Lines that
+are not sealed, or do not open, are ignored.
+
+A file in `assets/` is `NTSEAL1\n`, 16 random bytes, then the document in parts of
+1 MiB (the last can be shorter), each followed by its tag of 16 bytes. The nonce
+of a part is the 16 bytes, the number of the part (32 bits, big-endian, from 0),
+three zeros, and 1 for the last part or else 0. The additional data is the path in
+the package, such as `assets/<uuid>.pdf`.
+
+A notebook becomes secure, or stops being so, as a new package with a new id; the
+old one is removed once the new one has been read and compared. A package with a
+`lock.json` whose manifest does not say `secure` is refused, not written in clear.

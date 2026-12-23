@@ -12,3 +12,4 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 notation-core = { path = "../notation-core" }
 serde_json = "1"
+zeroize = "1"

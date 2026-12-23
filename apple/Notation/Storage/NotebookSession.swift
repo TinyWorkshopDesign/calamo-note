@@ -10,6 +10,8 @@ final class NotebookSession: NSObject, ObservableObject {
     let url: URL
     let core: CoreNotebook
     @Published private(set) var info: NotebookInfo
+    /// Encrypted: nothing of it is kept outside its package.
+    let isSecure: Bool
     @Published var lastError: String?
 
     /// Called after the document changed for a reason other than a local edit
@@ -50,6 +52,7 @@ final class NotebookSession: NSObject, ObservableObject {
     private init(url: URL, core: CoreNotebook) {
         self.url = url
         self.core = core
+        isSecure = Core.isSecure(url)
         let info = core.info
         self.info = info
         inkBefore = Dictionary(info.pages.map { ($0.id, $0.ink) }, uniquingKeysWith: { a, _ in a })
@@ -79,7 +82,7 @@ final class NotebookSession: NSObject, ObservableObject {
     /// Reads what was written, so that searches find it at once.
     private func readWriting() {
         let written = info.pages.filter { $0.ink != 0 && $0.ink != inkBefore[$0.id] }.map { ($0, core.inkLines($0.id)) }
-        guard !written.isEmpty else { return }
+        guard !written.isEmpty, !isSecure else { return }
         let id = info.id
         Task.detached(priority: .utility) {
             for (page, lines) in written { _ = await HandwritingReader.shared.read(page, lines: lines, of: id) }

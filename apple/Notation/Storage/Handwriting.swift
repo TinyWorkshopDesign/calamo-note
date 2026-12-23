@@ -107,7 +107,7 @@ actor HandwritingReader {
 
     /// Reads a page whose lines are given. It is finished once started, also if the
     /// search that asked for it is cancelled.
-    func read(_ page: PageInfo, lines: [InkLine], of notebook: String) async -> PageWriting {
+    func read(_ page: PageInfo, lines: [InkLine], of notebook: String, isSecure: Bool = false) async -> PageWriting {
         if let ready = known(page, of: notebook) { return ready }
         let id = "\(notebook)/\(page.id)/\(page.ink)"
         if let task = reading[id] { return await task.value }
@@ -117,6 +117,8 @@ actor HandwritingReader {
         let writing = await task.value
         reading[id] = nil
         known.setObject(Known(writing), forKey: "\(notebook)/\(page.id)" as NSString)
+        // Text of secure notebooks stays in memory, until they are locked.
+        if isSecure { return writing }
         let file = Self.file(page.id, of: notebook)
         if let data = try? JSONEncoder().encode(writing) {
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -133,6 +135,9 @@ actor HandwritingReader {
         guard let core = opened?.core, let now = core.info.pages.first(where: { $0.id == page.id }) else { return nil }
         return await read(now, lines: core.inkLines(now.id), of: core.info.id)
     }
+
+    /// Forgets what is only in memory.
+    func forgetMemory() { known.removeAllObjects() }
 
     /// Frees the notebook kept open for the next page.
     func closeNotebook() { opened = nil }

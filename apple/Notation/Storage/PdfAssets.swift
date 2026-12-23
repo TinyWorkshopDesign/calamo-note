@@ -47,17 +47,29 @@ enum PdfAssets {
         var result: Result<Imported, Error> = .failure(CoreError(message: "The PDF could not be read."))
         NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges,
                                        writingItemAt: dest, options: .forReplacing,
-                                       error: &coordinationError) { source, dest in
+                                       error: &coordinationError) { source, _ in
             result = Result {
                 let sizes = try pageSizes(of: source)
-                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                // A clone when both are on the same volume: no data is copied.
-                try FileManager.default.copyItem(at: source, to: dest)
+                try store(source, as: path, in: package)
                 return Imported(path: path, sizes: sizes)
             }
         }
         if let coordinationError { throw coordinationError }
         return try result.get()
+    }
+
+    /// Copies a file into a package, encrypted if it is a secure one.
+    static func store(_ source: URL, as path: String, in package: URL) throws {
+        if Core.isSecure(package) { return try Core.addDocument(source, as: path, to: package) }
+        let dest = package.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // A clone when both are on the same volume: no data is copied.
+        try FileManager.default.copyItem(at: source, to: dest)
+    }
+
+    /// A document of a package, read from its file, or from memory if it is secure.
+    static func open<Document>(_ path: String, in package: URL, file: (URL) -> Document?, data: (Data) -> Document?) -> Document? {
+        Core.isSecure(package) ? Core.document(path, in: package).flatMap(data) : file(package.appendingPathComponent(path))
     }
 
     /// Removes an imported file that no page refers to (the import was abandoned).
@@ -96,11 +108,15 @@ enum PdfAssets {
     /// The page for a background, or nil if its document is missing or not
     /// downloaded yet (the download is requested; this never waits for it).
     static func page(package: URL, background: BackgroundInfo) -> DocumentPage? {
-        document(package.appendingPathComponent(background.asset))?.page(at: background.page + 1)
+        document(background.asset, in: package)?.page(at: background.page + 1)
             .map { DocumentPage(ref: $0, turns: background.turns) }
     }
 
-    private static func document(_ url: URL) -> CGPDFDocument? {
+    /// Closes the documents, those of secure notebooks too.
+    static func closeAll() { cache.removeAllObjects() }
+
+    private static func document(_ path: String, in package: URL) -> CGPDFDocument? {
+        let url = package.appendingPathComponent(path)
         let key = url.path as NSString
         if let d = cache.object(forKey: key) { return d }
         let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
@@ -108,7 +124,9 @@ enum PdfAssets {
             try? FileManager.default.startDownloadingUbiquitousItem(at: url)
             return nil
         }
-        guard let d = CGPDFDocument(url as CFURL) else { return nil }
+        let opened = open(path, in: package, file: { CGPDFDocument($0 as CFURL) },
+                          data: { CGDataProvider(data: $0 as CFData).flatMap { CGPDFDocument($0) } })
+        guard let d = opened else { return nil }
         cache.setObject(d, forKey: key)
         return d
     }

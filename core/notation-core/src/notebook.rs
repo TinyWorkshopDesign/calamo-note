@@ -14,6 +14,7 @@ use crate::ops::{merged, Change, Op, OpId, StrokeRecord};
 use crate::placement::{turned_paper, Placement};
 use crate::store::{self, Manifest};
 use crate::text::TextBox;
+use crate::vault;
 use crate::writing::{self, InkLine};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -101,6 +102,8 @@ pub struct Notebook {
     dir: PathBuf,
     device: String,
     manifest: Manifest,
+    /// Of a secure notebook.
+    key: Option<vault::Key>,
     /// Every known op, sorted by (lamport, device).
     ops: Vec<Op>,
     /// Number of ops read so far from each device log (logs are append-only).
@@ -156,20 +159,28 @@ fn is_writing(s: &&Stroke) -> bool {
 impl Notebook {
     /// Creates a new notebook package at `dir` (which must not exist yet) with one page.
     pub fn create(dir: &Path, device: &str, id: &str, title: &str, template: PageTemplate) -> io::Result<Notebook> {
+        Notebook::create_in(None, dir, device, id, title, template)
+    }
+
+    /// The same, secure, in a vault that is unlocked.
+    pub fn create_secure(vault: &str, dir: &Path, device: &str, id: &str, title: &str, template: PageTemplate) -> io::Result<Notebook> {
+        if !vault::unlocked_vaults().iter().any(|v| v == vault) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "secure notebooks are locked"));
+        }
+        Notebook::create_in(Some(vault), dir, device, id, title, template)
+    }
+
+    fn create_in(vault: Option<&str>, dir: &Path, device: &str, id: &str, title: &str, template: PageTemplate) -> io::Result<Notebook> {
         if !store::is_valid_device_id(device) {
             return Err(invalid("invalid device id"));
         }
         if dir.exists() {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "notebook already exists"));
         }
-        let manifest = Manifest {
-            format: store::FORMAT_NAME.into(),
-            version: store::FORMAT_VERSION,
-            id: id.into(),
-            created: now_ms(),
-        };
+        let manifest = Manifest::new(id, now_ms(), vault.is_some());
         store::write_manifest(dir, &manifest)?;
         let mut nb = Notebook::empty(dir, device, manifest);
+        nb.key = vault.map(|v| vault::make_lock(dir, id, v)).transpose()?;
         let page = nb.next_id().entity(0);
         nb.commit(vec![Change::SetTitle { title: title.into() }, Change::AddPage { page, template, position: None, paper: None, background: None, rotation: 0 }]);
         nb.flush()?;
@@ -181,7 +192,9 @@ impl Notebook {
             return Err(invalid("invalid device id"));
         }
         let manifest = store::read_manifest(dir)?;
+        let key = vault::notebook_key(dir, &manifest)?;
         let mut nb = Notebook::empty(dir, device, manifest);
+        nb.key = key;
         nb.reload_inner(true)?;
         Ok(nb)
     }
@@ -191,6 +204,7 @@ impl Notebook {
             dir: dir.to_path_buf(),
             device: device.into(),
             manifest,
+            key: None,
             ops: Vec::new(),
             known: HashMap::new(),
             doc: Document::default(),
@@ -225,7 +239,7 @@ impl Notebook {
     }
 
     fn reload_inner(&mut self, include_own: bool) -> io::Result<bool> {
-        let logs = store::read_logs(&self.dir)?;
+        let logs = store::read_logs_with(&self.dir, self.key.as_ref())?;
         let mut added = false;
         for (device, ops) in logs {
             if device == self.device && !include_own {
@@ -250,7 +264,7 @@ impl Notebook {
 
     /// Appends local operations not yet written to this device's log.
     pub fn flush(&mut self) -> io::Result<()> {
-        store::append_ops(&self.dir, &self.device, &self.pending)?;
+        store::append_ops_with(&self.dir, &self.device, &self.pending, self.key.as_ref())?;
         self.pending.clear();
         Ok(())
     }

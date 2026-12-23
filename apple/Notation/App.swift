@@ -27,14 +27,19 @@ extension NotebookSession: Identifiable {}
 ///   -importPhoto <path>  the same from a photo, as if scanned with the camera
 ///   -fileFirst <name>  move the most recent notebook outside folders into that folder
 ///   -showFolder <path>  open that folder in the list, e.g. School/Physics
-///   -showPlace <place>  open recents, favorites or deleted
+///   -showPlace <place>  open recents, favorites, secure or deleted
+///   -securePassword <password>  choose it for the secure notes, or unlock them with it
+///   -protectFirst <n>  then make the first notebooks of the list secure; -openSecure YES opens the first one
+///   -newPassword <password>  then change it; -unprotectFirst YES takes the protection of the first one away
+///   -testKey YES      then keep the key for Face ID or Touch ID, and say whether it could
+///   -lockAfter <n>    then lock after n seconds; -closeAfter <n> closes the open notebook, -leaveAfter <n> shows the main list
 ///   -notation.sidebar NO  hide the sidebar
 ///   -findText <text>  search the library; -openFound <n> opens the last place found after n seconds
 ///   -selectFirst <n>  select the first notebooks of the list
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
-///   -showSettings <screen>  open the settings: main, library, interfaceFont, folderFont or icon
+///   -showSettings <screen>  open the settings: main, library, secure, interfaceFont, folderFont or icon
 ///   -font.interface <font>, -font.folders <font>  e.g. rounded, serif, "Avenir Next"
 ///   -showIcons YES   open the choice of the app icon
 ///   -testIcon <asset>  take that icon
@@ -47,6 +52,8 @@ struct RootView: View {
     @State private var autoOpened = false
     /// Given by the system to open, until it can be done.
     @State private var toOpen: [OpenedFile] = []
+    /// A secure notebook to open as soon as the password is given.
+    @State private var opensUnlocked: URL?
     /// A notebook that is somewhere else, to be added or not.
     @State private var outside: OutsideNotebook?
     /// What is beside the sidebar: any place but a folder, and the folders shown over it.
@@ -58,33 +65,9 @@ struct RootView: View {
     /// First launch: ask for the writing hand (skipped by the debug auto-open). The mouse has none.
     @State private var askHand = !isMac && !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
 
+    // In two parts: the compiler gives up on all of it at once.
     var body: some View {
-        NavigationSplitView(columnVisibility: Binding(get: { showsSidebar ? .all : .detailOnly }, set: { showsSidebar = $0 != .detailOnly }),
-                            preferredCompactColumn: $compactColumn) {
-            LibrarySidebar(current: path.last ?? root, go: show)
-                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
-        } detail: {
-            NavigationStack(path: $path) {
-                screen(root)
-                    // Another place, not the same one changed: it starts from the top.
-                    .id(root)
-                    .navigationDestination(for: ListRoute.self, destination: screen)
-            }
-        }
-        .navigationSplitViewStyle(.balanced)
-        .onReceive(store.foldersMoved) { moved in
-            path = path.map { if case .folder(let old) = $0, let new = moved[old] { .folder(new) } else { $0 } }
-        }
-        .onChange(of: root, initial: true) { AppActions.shared.canAdd = root != .deleted && root != .favorites }
-        .onChange(of: path) { _, path in
-            if case .folder(let shown) = path.last { store.noteUsed(folder: shown) }
-        }
-        .onChange(of: store.folders.map(\.path)) { _, folders in
-            // One that is no longer there, deleted here or elsewhere.
-            if let gone = path.firstIndex(where: { if case .folder(let f) = $0 { !folders.contains(f) } else { false } }) {
-                path.removeSubrange(gone...)
-            }
-        }
+        browser
         .alert("Notebooks", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -97,7 +80,8 @@ struct RootView: View {
             NotebookView(session: s) {
                 s.close()
                 session = nil
-                store.refresh()
+                // Locked again as soon as the note is closed.
+                if s.isSecure { store.lock() } else { store.refresh() }
             }
         }
         .onOpenURL { if $0.isFileURL { toOpen.append(OpenedFile($0)) } }
@@ -122,7 +106,7 @@ struct RootView: View {
         }
         .task {
             if let name = UserDefaults.standard.string(forKey: "showPlace"),
-               let place = ["recents": ListRoute.recents, "favorites": .favorites, "deleted": .deleted][name] {
+               let place = ["recents": ListRoute.recents, "favorites": .favorites, "secure": .secure, "deleted": .deleted][name] {
                 show(place)
             }
             if let icon = UserDefaults.standard.string(forKey: "testIcon").flatMap(AppIconChoice.init) {
@@ -177,6 +161,11 @@ struct RootView: View {
                 }
                 return
             }
+            if let password = UserDefaults.standard.string(forKey: "securePassword") {
+                autoOpened = true
+                Task { await testSecure(password, list) }
+                return
+            }
             guard UserDefaults.standard.bool(forKey: "openFirst") else { return }
             autoOpened = true
             if let first = list.first {
@@ -187,10 +176,60 @@ struct RootView: View {
         }
     }
 
+    private var browser: some View {
+        NavigationSplitView(columnVisibility: Binding(get: { showsSidebar ? .all : .detailOnly }, set: { showsSidebar = $0 != .detailOnly }),
+                            preferredCompactColumn: $compactColumn) {
+            LibrarySidebar(current: path.last ?? root, go: show)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
+        } detail: {
+            NavigationStack(path: $path) {
+                screen(root)
+                    // Another place, not the same one changed: it starts from the top.
+                    .id(root)
+                    .navigationDestination(for: ListRoute.self, destination: screen)
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onReceive(store.foldersMoved) { moved in
+            path = path.map { if case .folder(let old) = $0, let new = moved[old] { .folder(new) } else { $0 } }
+        }
+        .onChange(of: root == .secure ? store.secureState == .unlocked : root != .deleted && root != .favorites, initial: true) { _, canAdd in
+            AppActions.shared.canAdd = canAdd
+        }
+        .onChange(of: session.map(\.isSecure) ?? (root == .secure), initial: true) { _, shows in
+            store.showsSecure = shows
+            if session == nil { store.lockIfNotShown() }
+        }
+        .onReceive(store.locking) {
+            guard let open = session, open.isSecure else { return }
+            open.close()
+            // Nothing of it is seen going away.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { session = nil }
+        }
+        .onChange(of: store.secureState) { _, state in
+            guard state == .unlocked, let url = opensUnlocked else { return }
+            opensUnlocked = nil
+            open(url)
+        }
+        .onChange(of: path) { _, path in
+            if case .folder(let shown) = path.last { store.noteUsed(folder: shown) }
+        }
+        .onChange(of: store.folders.map(\.path)) { _, folders in
+            // One that is no longer there, deleted here or elsewhere.
+            if let gone = path.firstIndex(where: { if case .folder(let f) = $0 { !folders.contains(f) } else { false } }) {
+                path.removeSubrange(gone...)
+            }
+        }
+    }
+
     @ViewBuilder
     private func screen(_ place: ListRoute) -> some View {
         if place == .deleted {
             RecentlyDeletedView()
+        } else if place == .secure {
+            SecureNotesView(open: open)
         } else {
             NotebookListView(place: place, open: open, openFound: { open($0, at: $1) }, go: show)
         }
@@ -214,6 +253,45 @@ struct RootView: View {
 
     /// Shows a folder ("" = the main list).
     private func show(_ folder: String) { show(folder.isEmpty ? .main : .folder(folder)) }
+
+    /// See the launch arguments.
+    private func testSecure(_ password: String, _ list: [NotebookSummary]) async {
+        let d = UserDefaults.standard
+        do {
+            if store.secureState == .locked {
+                if try await !store.unlock(password: password) { openError = "Wrong password" }
+            } else {
+                try await store.setUpVault(password: password, biometric: false)
+            }
+        } catch {
+            openError = error.localizedDescription
+        }
+        if d.integer(forKey: "protectFirst") > 0 { await store.protect(Array(list.prefix(d.integer(forKey: "protectFirst")))) }
+        try? await Task.sleep(for: .seconds(2))
+        do {
+            if let new = d.string(forKey: "newPassword") { try await store.changePassword(from: password, to: new) }
+            if d.bool(forKey: "testKey"), let vault = store.vault {
+                try BiometricKey.save(vault: vault)
+                openError = "Key kept for \(BiometricKey.name ?? "nothing")"
+            }
+        } catch {
+            openError = error.localizedDescription
+        }
+        if d.bool(forKey: "unprotectFirst"), let first = store.secure.first { await store.protect([first], false) }
+        if d.bool(forKey: "openSecure"), let first = store.secure.first { open(first.url) }
+        if d.integer(forKey: "closeAfter") > 0 {
+            try? await Task.sleep(for: .seconds(d.integer(forKey: "closeAfter")))
+            AppActions.shared.notebook.send(.close)
+        }
+        if d.integer(forKey: "leaveAfter") > 0 {
+            try? await Task.sleep(for: .seconds(d.integer(forKey: "leaveAfter")))
+            show(.main)
+        }
+        if d.integer(forKey: "lockAfter") > 0 {
+            try? await Task.sleep(for: .seconds(d.integer(forKey: "lockAfter")))
+            store.lock()
+        }
+    }
 
     /// Folders with colors and symbols, one inside another, for screenshots.
     private func makeFolderDemo() {
@@ -281,7 +359,7 @@ struct RootView: View {
         if let open = session {
             open.close()
             session = nil
-            store.refresh()
+            if open.isSecure { store.lock() } else { store.refresh() }
         }
         AppActions.shared.library.send(.closeSheets)
         let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
@@ -291,11 +369,16 @@ struct RootView: View {
     private func open(_ url: URL) { open(url, at: nil) }
 
     private func open(_ url: URL, at found: FoundText?) {
+        if store.locked.contains(where: { $0.url == url }) {
+            opensUnlocked = url
+            show(.secure)
+            return
+        }
         do {
             let opened = try NotebookSession.open(url: url)
             opened.found = found
             session = opened
-            store.noteOpened(url)
+            if !opened.isSecure { store.noteOpened(url) }
         } catch {
             openError = error.localizedDescription
         }

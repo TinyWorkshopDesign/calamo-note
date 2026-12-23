@@ -21,6 +21,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/UI/TextFormatMenu.swift`, `Notation/Canvas/TextFormatting.swift` | formatting of text: menus and options, and the changes themselves |
 | `Notation/UI/PointerDevice.swift` | whether a mouse is connected |
 | `Notation/Storage/Handwriting.swift` | on-device text recognition of handwriting, its cache and search |
+| `Notation/Core/CoreVault.swift`, `Notation/Storage/SecureNotes.swift`, `Notation/UI/SecureNotesView.swift` | secure notes: encryption by the core, keychain, automatic lock, screens |
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
@@ -107,6 +108,31 @@ To enable it:
 2. Build with `CODE_SIGN_ENTITLEMENTS=Notation/Notation-iCloud.entitlements`
    (or set it in `project.yml`).
 
+## Secure notes
+
+Notebooks in Secure Notes are encrypted by the core (`core/notation-core/src/vault.rs`,
+format in `docs/file-format.md`) with a password that works on every system. The
+Apple side is only the keychain and the screens:
+
+- `NotebookStore.secure` holds those that are unlocked and `locked` the others.
+  They are never in `notebooks`, which is what search, folders and recents go through.
+- `BiometricKey` keeps the key of the vault in the keychain of the device, behind
+  Face ID or Touch ID; it is gone if faces or fingers change. On the Mac this needs a
+  build signed by a developer: with an ad-hoc signature only the password is offered.
+- They lock when one is closed, when their list is left, and after a notebook was made
+  secure from elsewhere. Face ID starts by itself only when the place is chosen.
+- `KnownVault` keeps the lock of the vault (nothing without the password), for a
+  password chosen before there are notebooks.
+- `LeavingWatch` locks when the app is left (on the Mac 5 minutes after another app is
+  used; both can be changed), and covers what is shown before the system pictures the
+  app for its switcher. Screens can not be closed in the background: they are when
+  the app is back, still under the cover.
+- Nothing of a secure notebook is written elsewhere: recognized text and thumbnails
+  stay in memory and are dropped at the lock. Documents are decrypted in memory.
+- Making a notebook secure makes a new package, compares it, and removes the old one.
+  A sync service can keep the old version, in clear, for as long as it lets people
+  recover files. Deleting a secure notebook is for good.
+
 ## Files from other apps
 
 - PDFs and notebooks can be dragged from Finder or Files onto the list, a folder, a
@@ -184,12 +210,20 @@ opens a preview.
 | `-showNew YES` | open the sheet for a new notebook |
 | `-showCover <title>` | open the cover of the notebook with that title |
 | `-coverDemo YES` | make a folder with a notebook for every cover design |
-| `-showSettings <screen>` | open the settings: `main`, `library`, `interfaceFont`, `folderFont` or `icon` |
+| `-showSettings <screen>` | open the settings: `main`, `library`, `secure`, `interfaceFont`, `folderFont` or `icon` |
 | `-font.interface <font>`, `-font.folders <font>` | use a font, e.g. `rounded`, `serif`, `"Avenir Next"` (`interface` for folders: the same) |
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
-| `-showPlace <place>` | open `recents`, `favorites` or `deleted` |
+| `-showPlace <place>` | open `recents`, `favorites`, `secure` or `deleted` |
+| `-securePassword <password>` | choose it for the secure notes, or unlock them with it; then, in this order: |
+| `-protectFirst <n>` | make the first notebooks of the list secure |
+| `-newPassword <password>` | change the password |
+| `-testKey YES` | keep the key for Face ID or Touch ID, and say whether it could |
+| `-unprotectFirst YES` | take the protection of the first one away |
+| `-openSecure YES` | open the first one |
+| `-closeAfter <n>`, `-leaveAfter <n>` | close the open notebook, show the main list |
+| `-lockAfter <n>` | lock after n seconds |
 | `-notation.sidebar NO` | hide the sidebar |
 | `-findText <text>` | search the library; with `-openFound <n>`, open the last place found after n seconds |
 | `-selectFirst <n>` | select the first notebooks of the list |

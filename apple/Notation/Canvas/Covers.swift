@@ -137,7 +137,12 @@ enum Covers {
 
     /// Upright, at most `maxPixels` on the long side.
     private static func decode(_ url: URL, maxPixels: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        func read(_ file: URL) -> CGImageSource? { CGImageSourceCreateWithURL(file as CFURL, nil) }
+        let package = url.deletingLastPathComponent().deletingLastPathComponent()
+        let isInPackage = package.pathExtension == Core.packageExtension
+        let source = isInPackage ? PdfAssets.open("\(PdfAssets.directory)/\(url.lastPathComponent)", in: package, file: read,
+                                                  data: { CGImageSourceCreateWithData($0 as CFData, nil) }) : read(url)
+        guard let source else { return nil }
         return thumbnail(source, maxPixels: maxPixels)
     }
 

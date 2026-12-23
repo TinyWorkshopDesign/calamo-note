@@ -12,6 +12,8 @@
 use notation_core::cover::{self, Cover, CoverImage};
 use notation_core::geometry::Affine;
 use notation_core::library;
+use notation_core::vault;
+use zeroize::Zeroize;
 use notation_core::mesh::{self, Mesh, Vertex};
 use notation_core::{TextBox, Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
@@ -379,6 +381,180 @@ pub unsafe extern "C" fn nt_package_merge(from: *const c_char, into: *const c_ch
         set_error(e);
     }
     result.is_ok()
+}
+
+// MARK: - Secure notebooks
+
+fn out_result(result: std::io::Result<String>) -> *mut c_char {
+    result.map(out_string).unwrap_or_else(|e| {
+        set_error(e);
+        ptr::null_mut()
+    })
+}
+
+fn is_done<T>(result: std::io::Result<T>) -> bool {
+    result.map_err(set_error).is_ok()
+}
+
+/// Makes a vault, unlocked; returns its id.
+#[no_mangle]
+pub unsafe extern "C" fn nt_vault_create(password: *const c_char) -> *mut c_char {
+    out_result(vault::create(str_arg(password).unwrap_or_default()))
+}
+
+/// Unlocks the vault of a secure notebook; returns its id.
+#[no_mangle]
+pub unsafe extern "C" fn nt_vault_unlock(package: *const c_char, password: *const c_char) -> *mut c_char {
+    let (Some(package), Some(password)) = (str_arg(package), str_arg(password)) else { return ptr::null_mut() };
+    out_result(vault::unlock(Path::new(package), password))
+}
+
+/// What `nt_vault_restore` takes to unlock it again: for the system's keychain only.
+#[no_mangle]
+pub unsafe extern "C" fn nt_vault_secret(id: *const c_char) -> *mut c_char {
+    out_result(vault::secret(str_arg(id).unwrap_or_default()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_vault_restore(secret: *const c_char) -> *mut c_char {
+    out_result(vault::restore(str_arg(secret).unwrap_or_default()))
+}
+
+/// The lock of an unlocked vault, that says nothing without the password.
+#[no_mangle]
+pub unsafe extern "C" fn nt_vault_lock_json(id: *const c_char) -> *mut c_char {
+    out_result(vault::lock_of(str_arg(id).unwrap_or_default()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_vault_unlock_json(lock: *const c_char, password: *const c_char) -> *mut c_char {
+    out_result(vault::unlock_with(str_arg(lock).unwrap_or_default(), str_arg(password).unwrap_or_default()))
+}
+
+/// Ids of the unlocked vaults (JSON).
+#[no_mangle]
+pub extern "C" fn nt_vaults_unlocked_json() -> *mut c_char {
+    out_string(serde_json::to_string(&vault::unlocked_vaults()).unwrap_or_default())
+}
+
+#[no_mangle]
+pub extern "C" fn nt_vaults_lock() {
+    vault::lock_all();
+}
+
+/// 1: it is the password of that vault, 0: it is not, -1: error.
+#[no_mangle]
+pub unsafe extern "C" fn nt_vault_is_password(id: *const c_char, password: *const c_char) -> i32 {
+    match vault::is_password(str_arg(id).unwrap_or_default(), str_arg(password).unwrap_or_default()) {
+        Ok(is) => is as i32,
+        Err(e) => {
+            set_error(e);
+            -1
+        }
+    }
+}
+
+/// Then `nt_package_update_lock` on each notebook.
+#[no_mangle]
+pub unsafe extern "C" fn nt_vault_change_password(id: *const c_char, password: *const c_char) -> bool {
+    is_done(vault::change_password(str_arg(id).unwrap_or_default(), str_arg(password).unwrap_or_default()))
+}
+
+/// `{"id":…,"vault":…}`, readable while locked; `vault` is null if it is not a secure notebook.
+#[no_mangle]
+pub unsafe extern "C" fn nt_package_json(package: *const c_char) -> *mut c_char {
+    let package = Path::new(str_arg(package).unwrap_or_default());
+    out_result(notation_core::store::read_manifest(package).and_then(|m| {
+        Ok(serde_json::json!({ "id": m.id, "vault": vault::vault_of(package)? }).to_string())
+    }))
+}
+
+/// Whether its vault, unlocked, has a newer password.
+#[no_mangle]
+pub unsafe extern "C" fn nt_package_is_lock_old(package: *const c_char) -> bool {
+    vault::is_lock_old(Path::new(str_arg(package).unwrap_or_default()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_package_update_lock(package: *const c_char) -> bool {
+    is_done(vault::update_lock(Path::new(str_arg(package).unwrap_or_default())))
+}
+
+/// Makes at `into` a copy with another id: secure in that vault, or not secure if
+/// `id_of_vault` is NULL. `from` is not changed.
+#[no_mangle]
+pub unsafe extern "C" fn nt_package_convert(from: *const c_char, into: *const c_char, id: *const c_char, id_of_vault: *const c_char) -> bool {
+    let (Some(from), Some(into), Some(id)) = (str_arg(from), str_arg(into), str_arg(id)) else { return false };
+    is_done(match str_arg(id_of_vault) {
+        Some(v) => vault::protect(Path::new(from), Path::new(into), id, v),
+        None => vault::unprotect(Path::new(from), Path::new(into), id),
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_create_secure(
+    vault: *const c_char,
+    path: *const c_char,
+    device: *const c_char,
+    id: *const c_char,
+    title: *const c_char,
+    template: u32,
+) -> *mut NtNotebook {
+    let (Some(vault), Some(path), Some(device), Some(id), Some(title)) = (str_arg(vault), str_arg(path), str_arg(device), str_arg(id), str_arg(title))
+    else {
+        set_error("invalid argument");
+        return ptr::null_mut();
+    };
+    match Notebook::create_secure(vault, Path::new(path), device, id, title, PageTemplate::from_index(template)) {
+        Ok(nb) => Box::into_raw(Box::new(NtNotebook { nb })),
+        Err(e) => {
+            set_error(e);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[repr(C)]
+pub struct NtBytes {
+    pub data: *const u8,
+    pub count: usize,
+}
+
+#[repr(C)]
+struct BytesBox {
+    header: NtBytes,
+    bytes: Vec<u8>,
+}
+
+/// A document of a notebook in clear.
+#[no_mangle]
+pub unsafe extern "C" fn nt_asset_read(package: *const c_char, path: *const c_char) -> *mut NtBytes {
+    let (Some(package), Some(path)) = (str_arg(package), str_arg(path)) else { return ptr::null_mut() };
+    match vault::read_asset(Path::new(package), path) {
+        Ok(bytes) => {
+            let header = NtBytes { data: bytes.as_ptr(), count: bytes.len() };
+            Box::into_raw(Box::new(BytesBox { header, bytes })) as *mut NtBytes
+        }
+        Err(e) => {
+            set_error(e);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_bytes_free(bytes: *mut NtBytes) {
+    if !bytes.is_null() {
+        let mut b = Box::from_raw(bytes as *mut BytesBox);
+        b.bytes.zeroize();
+    }
+}
+
+/// Copies a file into a notebook, encrypted if it is a secure one.
+#[no_mangle]
+pub unsafe extern "C" fn nt_asset_add(package: *const c_char, path: *const c_char, source: *const c_char) -> bool {
+    let (Some(package), Some(path), Some(source)) = (str_arg(package), str_arg(path), str_arg(source)) else { return false };
+    is_done(vault::add_asset(Path::new(package), path, Path::new(source)))
 }
 
 // MARK: - Covers
@@ -901,6 +1077,23 @@ mod tests {
             assert_eq!(nt_notebook_flush(nb), 0);
             let copy = CString::new(dir.join("copy.notation").to_str().unwrap()).unwrap();
             assert!(nt_package_merge(path.as_ptr(), copy.as_ptr()) && !nt_package_merge(root.as_ptr(), copy.as_ptr()));
+            // A secure copy of it, read and locked again.
+            let vault_id = nt_vault_create(c"password".as_ptr());
+            let sealed = CString::new(dir.join("sealed.notation").to_str().unwrap()).unwrap();
+            assert!(nt_package_convert(path.as_ptr(), sealed.as_ptr(), c"id2".as_ptr(), vault_id));
+            let source = CString::new(dir.join("source").to_str().unwrap()).unwrap();
+            std::fs::write(dir.join("source"), b"document").unwrap();
+            assert!(nt_asset_add(sealed.as_ptr(), c"assets/a.pdf".as_ptr(), source.as_ptr()));
+            let bytes = nt_asset_read(sealed.as_ptr(), c"assets/a.pdf".as_ptr());
+            assert_eq!(std::slice::from_raw_parts((*bytes).data, (*bytes).count), b"document");
+            nt_bytes_free(bytes);
+            nt_vaults_lock();
+            assert!(nt_notebook_summary_json(sealed.as_ptr()).is_null() && nt_vault_unlock(sealed.as_ptr(), c"other".as_ptr()).is_null());
+            let about = nt_package_json(sealed.as_ptr());
+            let json: serde_json::Value = serde_json::from_str(CStr::from_ptr(about).to_str().unwrap()).unwrap();
+            assert!(json["id"] == "id2" && json["vault"] == CStr::from_ptr(vault_id).to_str().unwrap());
+            nt_string_free(about);
+            nt_string_free(vault_id);
             let photo = nt_cover_render_photo(c"{\"design\":\"photo\"}".as_ptr(), (*image).pixels, 54, 75, NtTitleSize { width: 0.5, height: 0.3 });
             assert!(!photo.is_null());
             nt_cover_image_free(photo);
