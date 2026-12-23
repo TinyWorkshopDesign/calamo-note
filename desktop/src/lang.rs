@@ -1,0 +1,63 @@
+//! Texts of the interface, from the catalog shared with the Apple app: the English
+//! text is the key. Texts used only here are in it as `"extractionState": "manual"`.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+static TEXTS: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+/// Takes the language of the system, or `language` if given.
+pub fn start(language: Option<&str>) {
+    let system = || ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty()));
+    let name = language.map(str::to_owned).or_else(system).unwrap_or_default();
+    let code = name.split(['_', '.', '-']).next().unwrap_or_default();
+    let _ = TEXTS.set(read(code));
+}
+
+fn read(language: &str) -> HashMap<String, String> {
+    if matches!(language, "" | "en" | "C" | "POSIX") {
+        return HashMap::new();
+    }
+    let catalog: serde_json::Value = serde_json::from_str(include_str!("../../apple/Localization/Localizable.xcstrings")).expect("catalog of texts");
+    let texts = catalog["strings"].as_object().expect("texts");
+    // `OK` is the same everywhere.
+    let same = |key: &String, t: &serde_json::Value| (t["shouldTranslate"] == false).then(|| key.clone());
+    let translated = |t: &serde_json::Value| t["localizations"][language]["stringUnit"]["value"].as_str().map(str::to_owned);
+    texts.iter().filter_map(|(key, t)| Some((key.clone(), translated(t).or_else(|| same(key, t))?))).collect()
+}
+
+pub fn tr(text: &str) -> String {
+    TEXTS.get().and_then(|t| t.get(text)).cloned().unwrap_or_else(|| text.to_owned())
+}
+
+/// With a number in the place of `%lld`.
+pub fn tr_count(text: &str, n: usize) -> String {
+    tr(text).replacen("%lld", &n.to_string(), 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every text of the interface is in the catalog, translated.
+    #[test]
+    fn texts_are_translated() {
+        let italian = read("it");
+        let mut missing = Vec::new();
+        for source in [include_str!("ui.rs"), include_str!("app.rs"), include_str!("tools.rs")] {
+            for call in ["tr(\"", "tr_count(\""] {
+                for part in source.split(call).skip(1) {
+                    let text = part.split("\")").next().unwrap().split("\",").next().unwrap();
+                    if !italian.contains_key(text) {
+                        missing.push(text.to_owned());
+                    }
+                }
+            }
+        }
+        for kind in crate::tools::KINDS {
+            missing.extend((!italian.contains_key(kind.name())).then(|| kind.name().to_owned()));
+        }
+        missing.extend(crate::tools::PENS.iter().filter(|p| !italian.contains_key(p.1)).map(|p| p.1.to_owned()));
+        assert!(missing.is_empty(), "not in the catalog: {missing:?}");
+    }
+}

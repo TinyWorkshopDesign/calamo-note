@@ -1071,6 +1071,18 @@
         }
       }
     },
+    "Choose the folder they are kept in on your other devices, or a new one." : {
+      "comment" : "Only used by desktop/.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli la cartella in cui si trovano sugli altri dispositivi, o una nuova."
+          }
+        }
+      }
+    },
     "Choose the same folder on your other devices, in iCloud Drive or in another place that is kept in sync, to have the same notebooks on all of them." : {
       "localizations" : {
         "it" : {
@@ -4358,6 +4370,18 @@
         }
       }
     },
+    "Secure notebooks that can not be opened here yet: %lld" : {
+      "comment" : "Only used by desktop/.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quaderni protetti che qui non si possono ancora aprire: %lld"
+          }
+        }
+      }
+    },
     "Secure notes always lock when you close one or leave their list." : {
       "localizations" : {
         "it" : {
@@ -4967,6 +4991,18 @@
         }
       }
     },
+    "The document under this page is not shown here yet." : {
+      "comment" : "Only used by desktop/.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il documento sotto questa pagina qui non viene ancora mostrato."
+          }
+        }
+      }
+    },
     "The faces or fingers of this device have changed. Unlock with the password." : {
       "localizations" : {
         "it" : {
@@ -5527,6 +5563,18 @@
         }
       }
     },
+    "Use This Folder" : {
+      "comment" : "Only used by desktop/.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa questa cartella"
+          }
+        }
+      }
+    },
     "Use “%@”?" : {
       "localizations" : {
         "it" : {
@@ -5605,6 +5653,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Come si intitola?"
+          }
+        }
+      }
+    },
+    "Where are your notebooks?" : {
+      "comment" : "Only used by desktop/.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dove sono i tuoi quaderni?"
           }
         }
       }

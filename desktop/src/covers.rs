@@ -1,0 +1,268 @@
+//! Covers of the notebooks in the list: drawn by the core, with the title written
+//! here, or the first page.
+
+use crate::fonts;
+use crate::gfx::{Draw, Gfx, Place};
+use crate::library::{Entry, Job, Library};
+use egui::{Align, Color32, ColorImage, FontFamily, FontId, Galley, Painter, Pos2, Rect, TextureHandle, TextureId, Vec2, pos2, vec2};
+use notation_core::cover::{self, CoverImage, TitleArea};
+use notation_core::{Cover, Mesh};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+
+/// Height for a width of one.
+pub const TALL: f32 = (cover::COVER_HEIGHT / cover::COVER_WIDTH) as f32;
+/// Of a cover, for the core.
+const WIDTH: f32 = cover::COVER_WIDTH as f32;
+/// Distance between lines, in font sizes.
+const LEADING: f32 = 1.22;
+
+enum Picture {
+    Asked,
+    /// It could not be drawn.
+    Missing,
+    Cover { texture: TextureHandle, area: TitleArea },
+    /// Width over height of the page.
+    Page { id: TextureId, shape: f32 },
+}
+
+struct Item {
+    title: Option<Title>,
+    picture: Picture,
+}
+
+#[derive(Default)]
+pub struct Covers {
+    items: HashMap<String, Item>,
+}
+
+/// Only photos and designs of newer versions show the first page instead.
+fn is_drawn(cover: &Cover) -> bool {
+    cover::catalog().iter().any(|d| d.id == cover.design)
+}
+
+fn key(e: &Entry, title: &str, width: usize) -> String {
+    let c = &e.info.cover;
+    if is_drawn(c) {
+        format!("{} {} {} {} {width} {title}", e.info.id, c.design, c.color, c.label)
+    } else {
+        let page = e.info.pages.first();
+        format!("{} page r{} {:?} {width}", e.info.id, page.map_or(0, |p| p.revision ^ p.ink), page.map(|p| (p.template, p.stroke_count)))
+    }
+}
+
+impl Covers {
+    /// Shows the cover of a notebook in `rect`; asks for it if it is not there yet.
+    pub fn show(&mut self, painter: &Painter, rect: Rect, e: &Entry, title: &str, jobs: &Sender<Job>) {
+        let width = (rect.width() * painter.pixels_per_point()).round() as usize;
+        let key = key(e, title, width);
+        let item = self.items.entry(key.clone()).or_insert_with(|| {
+            let cover = e.info.cover.clone();
+            if is_drawn(&cover) {
+                let title = Title::fit(painter, title, &cover, rect.width());
+                let job = Job::Cover { key, cover, notebook: e.info.id.clone(), width, title: title.as_ref().map(Title::units) };
+                let _ = jobs.send(job);
+                Item { title, picture: Picture::Asked }
+            } else {
+                let _ = jobs.send(Job::FirstPage { key, dir: e.dir.clone() });
+                Item { title: None, picture: Picture::Asked }
+            }
+        });
+        let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        match &item.picture {
+            Picture::Asked | Picture::Missing => {
+                painter.rect_filled(rect, 4.0, Color32::from_gray(if painter.ctx().theme() == egui::Theme::Dark { 60 } else { 225 }));
+            }
+            Picture::Cover { texture, area } => {
+                painter.image(texture.id(), rect, all, Color32::WHITE);
+                if let Some(t) = &item.title {
+                    t.draw(painter, rect, area);
+                }
+            }
+            Picture::Page { id, shape } => {
+                let size = if rect.width() / shape <= rect.height() { vec2(rect.width(), rect.width() / shape) } else { vec2(rect.height() * shape, rect.height()) };
+                let page = Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, rect.bottom() - size.y), size);
+                painter.image(*id, page, all, Color32::WHITE);
+                painter.rect_stroke(page, 0.0, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Outside);
+            }
+        }
+    }
+
+    pub fn drawn(&mut self, ctx: &egui::Context, key: &str, image: Option<CoverImage>) {
+        let Some(item) = self.items.get_mut(key) else { return };
+        item.picture = match image {
+            Some(i) => {
+                let picture = ColorImage::from_rgba_unmultiplied([i.width, i.height], &i.pixels);
+                Picture::Cover { texture: ctx.load_texture("cover", picture, egui::TextureOptions::LINEAR), area: i.title }
+            }
+            None => Picture::Missing,
+        };
+    }
+
+    pub fn page_drawn(&mut self, gfx: &mut Gfx, renderer: &mut egui_wgpu::Renderer, key: &str, meshes: Option<(Mesh, Mesh, (f32, f32))>) {
+        let Some(item) = self.items.get_mut(key) else { return };
+        let Some((paper, ink, page)) = meshes else {
+            item.picture = Picture::Missing;
+            return;
+        };
+        let width = key.rsplit(' ').next().and_then(|w| w.parse().ok()).unwrap_or(300.0f32);
+        let scale = (width / page.0).min(width * TALL / page.1);
+        let size = ((page.0 * scale).round().max(1.0) as u32, (page.1 * scale).round().max(1.0) as u32);
+        let texture = gfx.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: gfx.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let place = Place { scale, x: 0.0, y: 0.0 };
+        let draws: Vec<Draw> = [(paper, false), (ink, true)]
+            .into_iter()
+            .filter_map(|(m, ink)| Some(Draw { mesh: gfx.upload(&m)?, place, ink, clip: None }))
+            .collect();
+        gfx.render(&view, size, [1.0; 3], &draws, None);
+        let id = renderer.register_native_texture(&gfx.device, &view, wgpu::FilterMode::Linear);
+        item.picture = Picture::Page { id, shape: page.0 / page.1 };
+    }
+
+    /// Forgets those of notebooks that changed or are no longer there.
+    pub fn keep(&mut self, library: &Library, title: impl Fn(&Entry) -> String, renderer: &mut egui_wgpu::Renderer) {
+        let keys: Vec<String> = library.notebooks.iter().map(|e| key(e, &title(e), 0)).collect();
+        // Whatever their width.
+        let plain = |k: &str| -> String { k.split(' ').filter(|p| p.parse::<usize>().is_err()).collect::<Vec<_>>().join(" ") };
+        let keys: std::collections::HashSet<String> = keys.iter().map(|k| plain(k)).collect();
+        self.items.retain(|k, item| {
+            let stays = keys.contains(&plain(k));
+            if let (false, Picture::Page { id, .. }) = (stays, &item.picture) {
+                renderer.free_texture(id);
+            }
+            stays
+        });
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.items.values().any(|i| matches!(i.picture, Picture::Asked))
+    }
+}
+
+enum Lines {
+    Flat(Arc<Galley>),
+    /// Running down, turned.
+    Turned(Arc<Galley>),
+    /// Characters one under the other, columns from the right: where the middle of each is.
+    Stacked(Vec<(Vec2, Arc<Galley>)>),
+}
+
+/// A title in lines, as large as looks well: first in the usual room of its label,
+/// then letting the label grow, and only then in smaller letters.
+struct Title {
+    lines: Lines,
+    /// Room it takes on the cover, points.
+    size: Vec2,
+    cover: Vec2,
+}
+
+impl Title {
+    /// None if the cover shows no title. `width`: of the cover, in points.
+    fn fit(painter: &Painter, text: &str, cover: &Cover, width: f32) -> Option<Title> {
+        let room = cover::title_room(cover)?;
+        let designs = cover::catalog();
+        let design = designs.iter().find(|d| d.id == cover.design)?;
+        let label = if cover.label.is_empty() { design.label } else { cover.label.trim_end_matches("-round") };
+        let family = if design.group == "simple" && !matches!(label, "slip" | "plate") { fonts::bold() } else { fonts::serif() };
+        let cover = vec2(width, width * TALL);
+        let unit = width / WIDTH;
+        let sides = |(w, h): (f32, f32)| {
+            let (w, h) = (w * unit, h * unit);
+            if room.vertical { (h, w) } else { (w, h) }
+        };
+        let (usual, most) = (sides(room.usual), sides(room.max));
+        let (largest, comfortable) = if room.vertical { (46.0, 32.0) } else { (58.0, 36.0) };
+        let smallest = 19.0;
+        let steps = |from: f32, to: f32| std::iter::successors(Some(from), move |s| (*s > to).then(|| (s * 0.93).max(to)));
+        let attempt = |size: f32, text: &str, room_: (f32, f32), breaks: bool| {
+            Title::lay(painter, text, &family, size * unit, room_, room.vertical, breaks, cover)
+        };
+        steps(largest, comfortable)
+            .find_map(|s| attempt(s, text, usual, false))
+            .or_else(|| steps(comfortable, smallest).find_map(|s| attempt(s, text, most, false)))
+            .or_else(|| steps(28.0, smallest).find_map(|s| attempt(s, text, most, true)))
+            .or_else(|| {
+                let letters: Vec<char> = text.chars().collect();
+                (1..letters.len()).rev().find_map(|n| {
+                    let cut: String = letters[..n].iter().collect();
+                    attempt(smallest, &format!("{}…", cut.trim_end()), most, true)
+                })
+            })
+    }
+
+    /// None if it does not fit. `room`: how long lines can be, and how deep all of them.
+    #[allow(clippy::too_many_arguments)]
+    fn lay(painter: &Painter, text: &str, family: &FontFamily, size: f32, room: (f32, f32), vertical: bool, breaks: bool, cover: Vec2) -> Option<Title> {
+        let font = FontId::new(size, family.clone());
+        let slack = 4.0 * cover.x / WIDTH;
+        let most = room.0 - slack;
+        let white = Color32::PLACEHOLDER;
+        if vertical && text.chars().any(|c| c as u32 >= 0x2E80) {
+            let rows = ((most / size) as usize).max(1);
+            let letters: Vec<char> = text.chars().collect();
+            let columns = letters.len().div_ceil(rows);
+            let across = columns as f32 * size * LEADING;
+            if across > room.1 + 0.5 {
+                return None;
+            }
+            let place = |i: usize| vec2(across - ((i / rows) as f32 + 0.5) * size * LEADING, ((i % rows) as f32 + 0.5) * size);
+            let glyphs = letters.iter().enumerate().map(|(i, c)| (place(i), painter.layout_no_wrap(c.to_string(), font.clone(), white))).collect();
+            return Some(Title { lines: Lines::Stacked(glyphs), size: vec2(across, letters.len().min(rows) as f32 * size + slack), cover });
+        }
+        if !breaks && text.split_whitespace().any(|w| w.is_ascii() && painter.layout_no_wrap(w.into(), font.clone(), white).size().x > most) {
+            return None;
+        }
+        let mut job = egui::text::LayoutJob::simple(text.into(), font, white, most);
+        job.sections[0].format.line_height = Some(size * LEADING);
+        if !vertical {
+            job.halign = Align::Center;
+        }
+        let galley = painter.layout_job(job);
+        let size = galley.size() + vec2(slack, 0.0);
+        if size.y > room.1 + 0.5 {
+            return None;
+        }
+        Some(if vertical { Title { lines: Lines::Turned(galley), size: size.yx(), cover } } else { Title { lines: Lines::Flat(galley), size, cover } })
+    }
+
+    /// Room it takes, as the core measures covers.
+    fn units(&self) -> (f32, f32) {
+        let unit = self.cover.x / WIDTH;
+        (self.size.x / unit, self.size.y / unit)
+    }
+
+    fn draw(&self, painter: &Painter, cover: Rect, area: &TitleArea) {
+        let at = |x: f32, y: f32| cover.min + vec2(x, y) * (cover.width() / WIDTH);
+        let room = Rect::from_min_max(at(area.x, area.y), at(area.x + area.width, area.y + area.height));
+        let [r, g, b, a] = area.color.to_be_bytes();
+        let color = Color32::from_rgba_unmultiplied(r, g, b, a);
+        match &self.lines {
+            Lines::Flat(galley) => {
+                // Lines are centered on where they are put.
+                let x = if area.centered { room.center().x } else { room.left() + galley.size().x / 2.0 };
+                painter.galley(pos2(x, room.center().y - galley.size().y / 2.0), galley.clone(), color);
+            }
+            Lines::Turned(galley) => {
+                let corner: Pos2 = pos2(room.center().x + galley.size().y / 2.0, room.top());
+                painter.add(egui::epaint::TextShape::new(corner, galley.clone(), color).with_angle(std::f32::consts::FRAC_PI_2));
+            }
+            Lines::Stacked(letters) => {
+                let corner = pos2(room.center().x - self.size.x / 2.0, room.top());
+                for (middle, g) in letters {
+                    painter.galley(corner + *middle - g.size() / 2.0, g.clone(), color);
+                }
+            }
+        }
+    }
+}

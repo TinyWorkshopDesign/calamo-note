@@ -1,6 +1,6 @@
 # Notation — guide for agents
 
-Handwriting notes app (pen-first) for iPad, iPhone, Mac, later Linux.
+Handwriting notes app (pen-first) for iPad, iPhone, Mac (`apple/`) and Linux (`desktop/`), on one core in Rust (`core/`).
 
 - Repository is English only: code, comments, docs, commit messages.
   Translations of the interface are only in `apple/Localization`.

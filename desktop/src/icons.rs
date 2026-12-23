@@ -1,0 +1,82 @@
+//! Small drawings for buttons, on a grid of 24.
+
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Icon {
+    Back,
+    Undo,
+    Redo,
+    Plus,
+    Pen,
+    Pencil,
+    Highlighter,
+    Eraser,
+    Books,
+}
+
+pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
+    let k = rect.width() / 24.0;
+    let p = |x: f32, y: f32| pos2(rect.left() + x * k, rect.top() + y * k);
+    let stroke = Stroke::new(1.7 * k, color);
+    let line = |points: &[(f32, f32)]| {
+        painter.add(Shape::line(points.iter().map(|q| p(q.0, q.1)).collect(), stroke));
+    };
+    let closed = |points: &[(f32, f32)]| {
+        painter.add(Shape::closed_line(points.iter().map(|q| p(q.0, q.1)).collect(), stroke));
+    };
+    let turn = |mirror: bool| {
+        let x = |v: f32| if mirror { 24.0 - v } else { v };
+        line(&[(x(8.5), 4.5), (x(4.5), 8.5), (x(8.5), 12.5)]);
+        let mut arc = vec![(x(4.5), 8.5), (x(14.5), 8.5)];
+        arc.extend((0..=12).map(|i| {
+            let a = -std::f32::consts::FRAC_PI_2 + i as f32 / 12.0 * std::f32::consts::PI;
+            (x(14.5 + 5.0 * a.cos()), 13.5 + 5.0 * a.sin())
+        }));
+        arc.push((x(9.0), 18.5));
+        line(&arc);
+    };
+    match icon {
+        Icon::Back => line(&[(14.5, 5.0), (7.5, 12.0), (14.5, 19.0)]),
+        Icon::Undo => turn(false),
+        Icon::Redo => turn(true),
+        Icon::Plus => {
+            line(&[(12.0, 5.0), (12.0, 19.0)]);
+            line(&[(5.0, 12.0), (19.0, 12.0)]);
+        }
+        // A felt tip: the point down to the left.
+        Icon::Pen => {
+            closed(&[(16.5, 3.5), (20.5, 7.5), (10.0, 18.0), (6.0, 14.0)]);
+            line(&[(6.0, 14.0), (4.0, 20.0), (10.0, 18.0)]);
+        }
+        Icon::Pencil => {
+            closed(&[(17.0, 3.0), (21.0, 7.0), (8.0, 20.0), (3.0, 21.0), (4.0, 16.0)]);
+            line(&[(14.0, 6.0), (18.0, 10.0)]);
+        }
+        Icon::Highlighter => {
+            closed(&[(15.0, 3.0), (21.0, 9.0), (13.0, 16.0), (8.0, 11.0)]);
+            closed(&[(8.0, 11.0), (13.0, 16.0), (10.5, 18.0), (6.0, 18.0), (6.0, 13.0)]);
+            line(&[(3.0, 21.5), (21.0, 21.5)]);
+        }
+        Icon::Eraser => {
+            closed(&[(13.5, 4.0), (20.5, 11.0), (12.5, 19.0), (8.0, 19.0), (3.5, 14.5)]);
+            line(&[(8.5, 9.0), (15.5, 16.0)]);
+            line(&[(8.0, 19.0), (20.0, 19.0)]);
+        }
+        Icon::Books => {
+            closed(&[(4.0, 4.0), (8.0, 4.0), (8.0, 20.0), (4.0, 20.0)]);
+            closed(&[(8.0, 4.0), (12.0, 4.0), (12.0, 20.0), (8.0, 20.0)]);
+            closed(&[(13.5, 5.0), (17.0, 4.0), (20.5, 19.0), (17.0, 20.0)]);
+        }
+    }
+}
+
+/// A folder of that color.
+pub fn folder(painter: &Painter, rect: Rect, color: Color32) {
+    let (w, h) = (rect.width(), rect.width() * 0.76);
+    let top = rect.center().y - h / 2.0;
+    let r = |x: f32, y: f32, x2: f32, y2: f32| Rect::from_min_max(Pos2::new(rect.left() + x * w, top + y * h), Pos2::new(rect.left() + x2 * w, top + y2 * h));
+    painter.rect_filled(r(0.0, 0.0, 0.45, 0.5), w * 0.08, color);
+    painter.rect_filled(r(0.0, 0.13, 1.0, 1.0), w * 0.09, color);
+    painter.rect_filled(r(0.07, 0.25, 0.93, 0.32), w * 0.03, Color32::from_white_alpha(210));
+}
