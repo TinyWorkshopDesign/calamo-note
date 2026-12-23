@@ -75,7 +75,7 @@ final class RulerView: UIView, UIGestureRecognizerDelegate {
         updateReadout()
 
         isAccessibilityElement = true
-        accessibilityLabel = "Ruler"
+        accessibilityLabel = loc("Ruler")
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (ruler: RulerView, _: UITraitCollection) in
             ruler.setNeedsDisplay()
         }
@@ -145,7 +145,7 @@ final class RulerView: UIView, UIGestureRecognizerDelegate {
 
     private func updateReadout() {
         if let drawnLength {
-            readout.text = String(format: "%.1f cm", drawnLength / Self.millimeter / 10)
+            readout.text = "\(decimal(drawnLength / Self.millimeter / 10)) cm"
         } else {
             readout.text = "\(degrees)°"
             accessibilityValue = readout.text

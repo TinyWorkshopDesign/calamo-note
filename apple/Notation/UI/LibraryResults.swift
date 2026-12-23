@@ -65,8 +65,8 @@ struct DocumentResults: View {
     }
 
     private func count(_ matches: [LibrarySearch.Match]) -> String {
-        if matches.count >= LibrarySearch.limit { return "\(LibrarySearch.limit)+ results" }
-        return matches.count == 1 ? "1 result" : "\(matches.count) results"
+        if matches.count >= LibrarySearch.limit { return loc("\(LibrarySearch.limit)+ results") }
+        return matches.count == 1 ? loc("1 result") : loc("\(matches.count) results")
     }
 }
 

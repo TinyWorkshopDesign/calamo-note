@@ -19,10 +19,10 @@ enum ScanDocument {
         date.locale = Locale(identifier: "en_US_POSIX")
         date.dateFormat = "yyyy-MM-dd HH.mm"
         // The notebook takes its title from the file name.
-        let url = folder.appendingPathComponent("Scan \(date.string(from: Date())).pdf")
+        let url = folder.appendingPathComponent("\(loc("Scan")) \(date.string(from: Date())).pdf")
         var written = 0
         do {
-            guard let pdf = CGContext(url as CFURL, mediaBox: nil, nil) else { throw CoreError(message: "Could not save the scan.") }
+            guard let pdf = CGContext(url as CFURL, mediaBox: nil, nil) else { throw CoreError(message: loc("Could not save the scan.")) }
             for i in 0..<pages {
                 autoreleasepool {
                     guard let photo = image(i), photo.size.width > 0, photo.size.height > 0, let jpeg = compressed(photo) else { return }
@@ -34,7 +34,7 @@ enum ScanDocument {
                 }
             }
             pdf.closePDF()
-            guard written == pages, written > 0 else { throw CoreError(message: "Some pages of the scan could not be read.") }
+            guard written == pages, written > 0 else { throw CoreError(message: loc("Some pages of the scan could not be read.")) }
             return url
         } catch {
             try? FileManager.default.removeItem(at: folder)

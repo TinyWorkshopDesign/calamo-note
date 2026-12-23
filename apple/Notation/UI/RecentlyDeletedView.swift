@@ -68,7 +68,7 @@ struct RecentlyDeletedView: View {
 
     private func detail(_ nb: NotebookSummary) -> String {
         let days = Int((nb.info.expiryDate.timeIntervalSinceNow / 86400).rounded(.up))
-        let left = days < 1 ? "Removed soon" : "\(days) \(days == 1 ? "day" : "days") left"
+        let left = days < 1 ? loc("Removed soon") : days == 1 ? loc("1 day left") : loc("\(days) days left")
         return nb.info.folder.isEmpty ? left : "\(left) · \(nb.info.folder)"
     }
 }

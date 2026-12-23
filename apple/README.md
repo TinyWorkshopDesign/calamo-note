@@ -24,6 +24,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Core/CoreVault.swift`, `Notation/Storage/SecureNotes.swift`, `Notation/UI/SecureNotesView.swift` | secure notes: encryption by the core, keychain, automatic lock, screens |
 | `Notation/Assist/`, `Notation/UI/AssistantSettings.swift` | what Siri, Spotlight and AI apps can do, and how they are let in |
 | `Notation/Assist/SearchService.swift`, `LaunchAgents/` | the service of the Mac that keeps search ready with the app closed |
+| `Localization/` | the translations (see Languages) |
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
@@ -214,6 +215,28 @@ meets a type of file and keeps that choice while it runs: where notebooks were s
 before the extension was installed, icons stay generic until the next login.
 `pluginkit -m -v | grep -i notation` lists the extensions; `qlmanage -p <package>`
 opens a preview.
+
+## Languages
+
+English and Italian. The language is the one of the system; another one can be chosen
+for Notation alone in the system settings.
+
+- The texts in the code are the English ones, and the keys of the translations. These are
+  in `Localization` and nowhere else: `Localizable.xcstrings` (app and extensions),
+  `AppShortcuts.xcstrings` (what is said to Siri) and `InfoPlist.xcstrings`.
+- SwiftUI translates the literals given to its views. Everything else that is shown goes
+  through `loc("...")`. Sentences are written whole, never joined from pieces; one and many
+  are two texts.
+- What stays English: file names, keys, and what is written for AI apps (the names and
+  descriptions of the tools).
+- After changing texts, build for the simulator and for the Mac, then run
+  `scripts/sync-texts.sh <derived data of one> <derived data of the other>`: it adds the new
+  texts to the catalogs and lists those with no translation.
+- The names of the covers and the messages of the Rust core are not literals in the Swift
+  code: they are in the catalog by hand (`"extractionState" : "manual"`), and new ones have
+  to be added there. A message with no translation is shown in English.
+- A new language is one more entry for every text; run `xcodegen generate` afterwards.
+- To see the app in a language: `-AppleLanguages "(it)" -AppleLocale it_IT`.
 
 ## Launch arguments
 

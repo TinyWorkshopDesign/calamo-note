@@ -76,11 +76,11 @@ struct SearchBar: View {
 
     private var status: String {
         if search.hits.isEmpty {
-            if search.hasNoText { return "No text found" }
-            return search.isSearching || search.query.isEmpty ? "" : "Not found"
+            if search.hasNoText { return loc("No text found") }
+            return search.isSearching || search.query.isEmpty ? "" : loc("Not found")
         }
         let count = search.hits.count >= PageSearch.limit ? "\(PageSearch.limit)+" : "\(search.hits.count)"
-        return search.currentIndex.map { "\($0 + 1) of \(count)" } ?? count
+        return search.currentIndex.map { loc("\($0 + 1) of \(count)") } ?? count
     }
 
     private var list: some View {

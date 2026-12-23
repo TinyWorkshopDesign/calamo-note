@@ -385,7 +385,7 @@ struct RootView: View {
         if files.count == 1, let own = store.own(files[0].url), own == session?.url { return }
         await clearScreen()
         guard store.missingFolder == nil else {
-            openError = "The folder of your notebooks is not available now."
+            openError = loc("The folder of your notebooks is not available now.")
             return
         }
         var ready: [URL] = []
@@ -398,7 +398,7 @@ struct RootView: View {
             } else if let (title, isKnown) = await store.outside(file.url) {
                 outside = OutsideNotebook(file: file, title: title, isKnown: isKnown)
             } else {
-                openError = "“\(file.url.lastPathComponent)” is not a readable notebook."
+                openError = loc("“\(file.url.lastPathComponent)” is not a readable notebook.")
             }
         }
         // Several are left in the list.

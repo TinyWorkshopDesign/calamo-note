@@ -41,9 +41,9 @@ final class TextBoxEditor: UIView, UITextViewDelegate {
     private let markers = MarkerView()
     private let layoutManager = NSLayoutManager()
     private let outline = CAShapeLayer()
-    private let mover = Handle(symbol: "arrow.up.and.down.and.arrow.left.and.right", label: "Move Text Box")
-    private let remover = Handle(symbol: "trash", label: "Delete Text Box")
-    private let widener = Handle(symbol: "arrow.left.and.right", label: "Width of Text Box")
+    private let mover = Handle(symbol: "arrow.up.and.down.and.arrow.left.and.right", label: loc("Move Text Box"))
+    private let remover = Handle(symbol: "trash", label: loc("Delete Text Box"))
+    private let widener = Handle(symbol: "arrow.left.and.right", label: loc("Width of Text Box"))
     /// `base` and `box` when a handle was grabbed.
     private var dragStart: (base: TextBoxInfo, box: TextBoxInfo)?
 
@@ -88,7 +88,7 @@ final class TextBoxEditor: UIView, UITextViewDelegate {
         // The paper is light also when the app is dark.
         textView.overrideUserInterfaceStyle = .light
         textView.tintColor = .systemBlue
-        textView.accessibilityLabel = "Text Box"
+        textView.accessibilityLabel = loc("Text Box")
         textView.onEscape = { [weak self] in self?.onDone() }
         textView.onDeleteBackward = { [weak self] in self?.leaveList() ?? false }
         textView.adjustCaret = { [weak self] in self?.caret($0, at: $1) ?? $0 }

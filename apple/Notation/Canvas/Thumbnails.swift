@@ -27,7 +27,7 @@ final class Thumbnails: @unchecked Sendable {
         var complete = true
         if !info.cover.isFirstPage {
             let photo = info.cover.asset.map { package.appendingPathComponent($0) }
-            let title = info.title.isEmpty ? "Untitled" : info.title
+            let title = info.title.isEmpty ? loc("Untitled") : info.title
             if let cg = Covers.image(info.cover, title: title, notebook: info.id, photo: photo, width: width) {
                 return (UIImage(cgImage: cg, scale: 2, orientation: .up), true, true)
             }

@@ -24,13 +24,13 @@ struct Assistant {
     func ready() async throws {
         store.start()
         for _ in 0..<200 where !store.isLoaded && store.missingFolder == nil { try await Task.sleep(for: .milliseconds(50)) }
-        guard store.isLoaded else { throw CoreError(message: "The folder of the notebooks can not be reached now.") }
+        guard store.isLoaded else { throw CoreError(message: loc("The folder of the notebooks can not be reached now.")) }
         if isService { await store.catchUp() }
     }
 
     func notebook(_ id: String) async throws -> NotebookSummary {
         try await ready()
-        guard var nb = store.notebooks.first(where: { $0.info.id == id }) else { throw CoreError(message: "There is no notebook with this id.") }
+        guard var nb = store.notebooks.first(where: { $0.info.id == id }) else { throw CoreError(message: loc("There is no notebook with this id.")) }
         // The list can be a moment behind what was just added.
         if let open = store.openSession, open.url == nb.url { open.flush() }
         if let now = Core.summary(at: nb.url) { nb.info = now }
@@ -106,8 +106,8 @@ struct Assistant {
             guard NotebookFolder.depth(place) < NotebookFolder.maxDepth, let path = store.addFolder(name, in: place) else { break }
             place = path
         }
-        guard let url = store.create(title: title.isEmpty ? "Untitled" : title, template: .blank, cover: CoverDraft.next, folder: place) else {
-            throw CoreError(message: store.lastError ?? "The notebook could not be made.")
+        guard let url = store.create(title: title.isEmpty ? loc("Untitled") : title, template: .blank, cover: CoverDraft.next, folder: place) else {
+            throw CoreError(message: store.lastError ?? loc("The notebook could not be made."))
         }
         CoverDraft.advance()
         for _ in 0..<100 {
@@ -120,21 +120,21 @@ struct Assistant {
             }
             try await Task.sleep(for: .milliseconds(50))
         }
-        throw CoreError(message: "The notebook was made, but it is not in the list yet.")
+        throw CoreError(message: loc("The notebook was made, but it is not in the list yet."))
     }
 
     /// Adds text after everything there is; returns the pages it is on (from 1).
     @discardableResult
     func add(_ text: String, to nb: NotebookSummary, onNewPage: Bool = false) throws -> ClosedRange<Int> {
         let text = text.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .newlines)
-        guard !text.isEmpty else { throw CoreError(message: "There is no text to add.") }
-        guard text.utf16.count <= 200_000 else { throw CoreError(message: "The text is too long: add it in parts.") }
+        guard !text.isEmpty else { throw CoreError(message: loc("There is no text to add.")) }
+        guard text.utf16.count <= 200_000 else { throw CoreError(message: loc("The text is too long: add it in parts.")) }
         var used: ClosedRange<Int>?
         try store.change(nb) { core in
             var left = Substring(text)
             var isFirst = true
             while !left.isEmpty {
-                guard var page = core.info.pages.last else { throw CoreError(message: "The notebook has no pages.") }
+                guard var page = core.info.pages.last else { throw CoreError(message: loc("The notebook has no pages.")) }
                 let margin = min(48, page.paper.width * 0.1)
                 // Under other text, but never over what is written or printed.
                 let isFree = page.strokeCount == 0 && page.background == nil
@@ -150,14 +150,14 @@ struct Assistant {
                 var part = Self.start(of: left) { box($0).size.height + y <= room }
                 if !isFree || (isFirst && onNewPage && page.isWritten) || part.isEmpty {
                     guard let id = core.addPage(after: page.id, template: nil), let new = core.info.pages.first(where: { $0.id == id }) else {
-                        throw CoreError(message: "A page could not be added.")
+                        throw CoreError(message: loc("A page could not be added."))
                     }
                     (page, y) = (new, margin)
                     part = Self.start(of: left) { box($0).size.height + y <= room }
                     // A page smaller than a line: all of it, whatever it looks like.
                     if part.isEmpty { part = left }
                 }
-                guard core.addText(box(part)) != nil else { throw CoreError(message: "The text could not be added.") }
+                guard core.addText(box(part)) != nil else { throw CoreError(message: loc("The text could not be added.")) }
                 left = left[part.endIndex...].drop { $0 == "\n" || $0 == " " }
                 isFirst = false
                 let number = core.info.pages.count

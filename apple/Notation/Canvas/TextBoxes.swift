@@ -6,9 +6,9 @@ enum TextBoxAlign: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .left: return "Left"
-        case .center: return "Center"
-        case .right: return "Right"
+        case .left: return loc("Left")
+        case .center: return loc("Center")
+        case .right: return loc("Right")
         }
     }
     var symbol: String {
@@ -73,7 +73,7 @@ struct TextStyle: Equatable, Hashable {
 enum TextList: String, CaseIterable, Identifiable {
     case bullet, number
     var id: String { rawValue }
-    var title: String { self == .bullet ? "Bulleted List" : "Numbered List" }
+    var title: String { self == .bullet ? loc("Bulleted List") : loc("Numbered List") }
     var symbol: String { self == .bullet ? "list.bullet" : "list.number" }
 }
 

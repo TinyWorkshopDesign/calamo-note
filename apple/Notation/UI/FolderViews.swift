@@ -5,6 +5,31 @@ enum FolderSymbol: String, CaseIterable, Identifiable {
     case book, school, science, math, language, history, music, art, work, home, travel, idea, heart, star, code, sport, health, food, money, archive
     var id: String { rawValue }
 
+    var name: String {
+        switch self {
+        case .book: return loc("Book")
+        case .school: return loc("School")
+        case .science: return loc("Science")
+        case .math: return loc("Math")
+        case .language: return loc("Language")
+        case .history: return loc("History")
+        case .music: return loc("Music")
+        case .art: return loc("Art")
+        case .work: return loc("Work")
+        case .home: return loc("Home")
+        case .travel: return loc("Travel")
+        case .idea: return loc("Idea")
+        case .heart: return loc("Heart")
+        case .star: return loc("Star")
+        case .code: return loc("Code")
+        case .sport: return loc("Sport")
+        case .health: return loc("Health")
+        case .food: return loc("Food")
+        case .money: return loc("Money")
+        case .archive: return loc("Archive")
+        }
+    }
+
     var systemName: String {
         switch self {
         case .book: return "book.fill"
@@ -34,8 +59,8 @@ enum FolderSymbol: String, CaseIterable, Identifiable {
 enum FolderColor {
     /// The first is the app's own color.
     static let all: [(hex: String, name: String)] = [
-        ("", "Default"), ("#c0392b", "Red"), ("#d9772b", "Orange"), ("#c79a1e", "Yellow"), ("#2f8f5b", "Green"),
-        ("#2a8c99", "Teal"), ("#4a55c0", "Indigo"), ("#8547a8", "Purple"), ("#d0608f", "Pink"), ("#8a6242", "Brown"), ("#66707a", "Gray"),
+        ("", loc("Default")), ("#c0392b", loc("Red")), ("#d9772b", loc("Orange")), ("#c79a1e", loc("Yellow")), ("#2f8f5b", loc("Green")),
+        ("#2a8c99", loc("Teal")), ("#4a55c0", loc("Indigo")), ("#8547a8", loc("Purple")), ("#d0608f", loc("Pink")), ("#8a6242", loc("Brown")), ("#66707a", loc("Gray")),
     ]
 
     static func color(_ hex: String) -> Color {
@@ -112,9 +137,9 @@ struct FolderCard: View {
     private var contents: String {
         let count = store.notebooks.reduce(0) { $0 + (folder.contains($1.info.folder) ? 1 : 0) }
         let inside = store.subfolders(of: folder.path).count
-        let notebooks = "\(count) \(count == 1 ? "notebook" : "notebooks")"
+        let notebooks = count == 1 ? loc("1 notebook") : loc("\(count) notebooks")
         if showsParent, !folder.parent.isEmpty { return "\(folder.parent) · \(notebooks)" }
-        return inside == 0 ? notebooks : "\(inside) \(inside == 1 ? "folder" : "folders") · \(notebooks)"
+        return inside == 0 ? notebooks : "\(inside == 1 ? loc("1 folder") : loc("\(inside) folders")) · \(notebooks)"
     }
 }
 
@@ -126,7 +151,7 @@ struct FolderBreadcrumb: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            step("", name: "Notebooks")
+            step("", name: loc("Notebooks"))
             ForEach(NotebookFolder.chain(path), id: \.self) { p in
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
                 if p == path {
@@ -261,9 +286,11 @@ private struct FolderEditing: ViewModifier {
             } message: {
                 if let f = deleting {
                     let count = store.contents(of: f).count
-                    let inside = store.subfolders(of: f.path).isEmpty ? "" : "The folders inside are deleted too. "
-                    Text(count == 0 ? "\(inside)There are no notebooks in it."
-                         : "\(inside)\(count == 1 ? "Its notebook goes" : "Its \(count) notebooks go") to Recently Deleted for 30 days. Recovering \(count == 1 ? "it" : "them") brings the folder back.")
+                    let inside = store.subfolders(of: f.path).isEmpty ? "" : loc("The folders inside are deleted too.") + " "
+                    let notebooks = count == 0 ? loc("There are no notebooks in it.")
+                        : count == 1 ? loc("Its notebook goes to Recently Deleted for 30 days. Recovering it brings the folder back.")
+                        : loc("Its \(count) notebooks go to Recently Deleted for 30 days. Recovering them brings the folder back.")
+                    Text(inside + notebooks)
                 }
             }
     }
@@ -382,7 +409,7 @@ struct FolderSheet: View {
                 .background(selected ? FolderColor.color(color) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(value.isEmpty ? "No symbol" : value.capitalized)
+        .accessibilityLabel(value.isEmpty ? loc("No symbol") : FolderSymbol(rawValue: value)?.name ?? value)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

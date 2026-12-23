@@ -4,9 +4,14 @@ options:
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
+  developmentLanguage: en
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    # The texts in the code are the English ones and the keys of the translations, that
+    # are in Localization (see "Languages" in README.md).
+    SWIFT_EMIT_LOC_STRINGS: YES
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     # Rust core libraries are built outside the repo by scripts/build-core-apple.sh.
     NOTATION_BUILD_DIR: $(HOME)/.cache/build/notation
 # What the app and the Quick Look extensions have in common.
@@ -29,6 +34,7 @@ targetTemplates:
       - path: Notation/Canvas/TextBoxes.swift
       - path: Notation/Canvas/TextFormatting.swift
       - path: Notation/Canvas/Thumbnails.swift
+      - path: Localization/Localizable.xcstrings
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation.${target_name}
@@ -100,6 +106,7 @@ targets:
       - path: Notation
         excludes:
           - "*.entitlements"
+      - path: Localization
       # The service that keeps search ready, only on the Mac (Assist/SearchService.swift).
       - path: LaunchAgents
         destinationFilters: [macCatalyst]
@@ -120,6 +127,8 @@ targets:
         UILaunchScreen: {}
         NSCameraUsageDescription: The camera scans paper documents into your notebooks.
         NSFaceIDUsageDescription: Face ID unlocks your secure notes.
+        # The language of the app can be chosen in the system settings.
+        UIPrefersShowingLanguageSettings: true
         UIApplicationSupportsIndirectInputEvents: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

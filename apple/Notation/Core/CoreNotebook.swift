@@ -19,12 +19,12 @@ enum PageTemplate: String, Codable, CaseIterable, Identifiable {
     }
     var title: String {
         switch self {
-        case .blank: return "Blank"
-        case .lined: return "Lined"
-        case .grid: return "Grid"
-        case .dotted: return "Dotted"
-        case .genkoyoshi: return "Genkō Yōshi"
-        case .vertical: return "Vertical Lines"
+        case .blank: return loc("Blank")
+        case .lined: return loc("Lined")
+        case .grid: return loc("Grid")
+        case .dotted: return loc("Dotted")
+        case .genkoyoshi: return loc("Genkō Yōshi")
+        case .vertical: return loc("Vertical Lines")
         }
     }
     var symbol: String {
@@ -151,12 +151,19 @@ struct NotebookInfo: Decodable, Equatable {
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(created) / 1000) }
 }
 
+/// A text of the app in the language of the device: the key is the English one.
+func loc(_ text: String.LocalizationValue) -> String { String(localized: text) }
+
+/// With one digit after the comma, or the point.
+func decimal(_ value: CGFloat) -> String { Double(value).formatted(.number.precision(.fractionLength(1))) }
+
 struct CoreError: LocalizedError {
     var message: String
     var errorDescription: String? { message }
 
     static func last() -> CoreError {
-        CoreError(message: String(cString: nt_last_error()))
+        // The messages of the core are in English; those people can meet are translated.
+        CoreError(message: loc(String.LocalizationValue(String(cString: nt_last_error()))))
     }
 }
 
@@ -173,12 +180,12 @@ enum InkTool: UInt32, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .pen: return "Felt Pen"
-        case .highlighter: return "Highlighter"
-        case .ballpoint: return "Ballpoint"
-        case .fountain: return "Fountain Pen"
-        case .brush: return "Brush Pen"
-        case .pencil: return "Pencil"
+        case .pen: return loc("Felt Pen")
+        case .highlighter: return loc("Highlighter")
+        case .ballpoint: return loc("Ballpoint")
+        case .fountain: return loc("Fountain Pen")
+        case .brush: return loc("Brush Pen")
+        case .pencil: return loc("Pencil")
         }
     }
 
@@ -214,9 +221,9 @@ enum LineDash: UInt32, CaseIterable, Identifiable {
     var id: UInt32 { rawValue }
     var title: String {
         switch self {
-        case .solid: return "Solid"
-        case .dashed: return "Dashed"
-        case .dotted: return "Dotted"
+        case .solid: return loc("Solid")
+        case .dashed: return loc("Dashed")
+        case .dotted: return loc("Dotted")
         }
     }
     var symbol: String {
