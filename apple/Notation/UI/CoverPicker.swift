@@ -221,7 +221,7 @@ struct CoverChooser: View {
             content()
                 .padding(4)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: selected ? 3 : 0))
-            Text(name).font(.caption).lineLimit(1).fixedSize()
+            Text(name).appFont(.caption1).lineLimit(1).fixedSize()
         }
         .contentShape(Rectangle())
     }
@@ -302,6 +302,7 @@ struct CoverSheet: View {
                 firstPage = await Task.detached { Thumbnails.shared.firstPage(of: url) }.value
             }
             .navigationTitle("Cover")
+            .barTitleFont()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

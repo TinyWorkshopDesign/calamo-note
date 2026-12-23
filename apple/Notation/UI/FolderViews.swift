@@ -88,8 +88,8 @@ struct FolderCard: View {
             HStack(spacing: 14) {
                 FolderIcon(color: folder.color, symbol: folder.symbol, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(folder.name).font(.headline).lineLimit(1)
-                    Text(contents).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(folder.name).appFont(.headline, for: .folders).lineLimit(1)
+                    Text(contents).appFont(.caption1).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -128,7 +128,7 @@ struct FolderBreadcrumb: View {
                 }
             }
         }
-        .font(.subheadline)
+        .appFont(.subheadline, for: .folders)
     }
 
     private func step(_ p: String, name: String) -> some View {
@@ -234,7 +234,7 @@ struct FolderSheet: View {
                     HStack(spacing: 18) {
                         FolderIcon(color: color, symbol: symbol, size: 52)
                         TextField("Name", text: $name)
-                            .font(.title3)
+                            .appFont(.title3, for: .folders)
                             .focused($naming)
                             .submitLabel(.done)
                             .onSubmit(save)
@@ -277,6 +277,7 @@ struct FolderSheet: View {
                 }
             }
             .navigationTitle(edit.folder == nil ? "New Folder" : "Folder")
+            .barTitleFont()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

@@ -301,7 +301,7 @@ struct PageIndicator: View {
     var body: some View {
         Button(action: action) {
             Text("\(min(page + 1, max(count, 1))) / \(count)")
-                .font(.subheadline.monospacedDigit())
+                .appFont(.subheadline, digits: true)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .barSurface(Capsule())

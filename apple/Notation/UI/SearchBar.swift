@@ -40,9 +40,9 @@ struct SearchBar: View {
             .background(.primary.opacity(0.07), in: Capsule())
 
             VStack(alignment: .trailing, spacing: 1) {
-                if !status.isEmpty { Text(status).font(.subheadline.monospacedDigit()) }
+                if !status.isEmpty { Text(status).appFont(.subheadline, digits: true) }
                 if let p = search.scanning {
-                    Text("Reading scans \(p.done + 1)/\(p.total)").font(.caption.monospacedDigit())
+                    Text("Reading scans \(p.done + 1)/\(p.total)").appFont(.caption1, digits: true)
                 }
             }
             .foregroundStyle(.secondary)
@@ -89,11 +89,11 @@ struct SearchBar: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         (Text(hit.before) + Text(hit.match).bold().foregroundColor(.primary) + Text(hit.after))
-                            .font(.subheadline)
+                            .appFont(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                         if let n = pageNumber(hit.pageID) {
-                            Text("Page \(n)").font(.caption).foregroundStyle(.tertiary)
+                            Text("Page \(n)").appFont(.caption1).foregroundStyle(.tertiary)
                         }
                     }
                 }

@@ -100,6 +100,8 @@ To enable it:
 | `-showNew YES` | open the sheet for a new notebook |
 | `-showCover <title>` | open the cover of the notebook with that title |
 | `-coverDemo YES` | make a folder with a notebook for every cover design |
+| `-showSettings <screen>` | open the settings: `main`, `interfaceFont`, `folderFont` or `icon` |
+| `-font.interface <font>`, `-font.folders <font>` | use a font, e.g. `rounded`, `serif`, `"Avenir Next"` (`interface` for folders: the same) |
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
@@ -206,9 +208,22 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   Chinese titles are set vertically. Nothing is stored but the choice; the paper
   of each notebook is slightly different.
 
+## Settings
+
+The gear in the notebook list. The fonts (`UI/AppFonts.swift`) are a choice of
+each device, among those of the system:
+
+- Interface: titles, labels, lists and the notebook's title on the canvas. Menus
+  and alerts are drawn by the system in its own font.
+- Folders: names of folders in the list, in the path and as the title of an open
+  one; the same as the interface unless changed.
+
+Sizes follow the text size set in the system. New text in the app takes
+`.appFont(style)` instead of `.font`, and screens with a title `.barTitleFont()`.
+
 ## App icon
 
-The palette button of the notebook list changes the icon: Nib (default),
+App Icon in the settings changes the icon: Nib (default),
 Blueprint, Anime, Terminal, Ribbon, Page, Dots, each with light, dark and tinted
 versions. They are drawn in code; after changing `scripts/render-app-icons.swift`:
 

@@ -7,6 +7,7 @@ struct NotebookView: View {
     @ObservedObject var session: NotebookSession
     var onClose: () -> Void
 
+    @Environment(\.appFonts) private var fonts
     @StateObject private var tools = ToolState()
     @StateObject private var canvas = CanvasController()
     @StateObject private var search: PageSearch
@@ -46,7 +47,8 @@ struct NotebookView: View {
         GeometryReader { geo in
             let inset = geo.safeAreaInsets.top + BarMetrics.height(width: geo.size.width, searching: searching)
             ZStack(alignment: .top) {
-                CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset, title: title, showsRuler: tools.showsRuler,
+                CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset, title: title,
+                                    titleFont: fonts.interface.font(size: 24, weight: .heavy), showsRuler: tools.showsRuler,
                                     shownPage: $shownPage, scrollRequest: $scrollRequest,
                                     onPencilGesture: handlePencil, onFinishedErasing: finishedErasing, onTitle: rename)
                     .overlay { SelectionMenu(controller: canvas, top: inset) }
@@ -653,7 +655,7 @@ struct ToolboxEditor: View {
                             }
                             if slot.kind != .lasso {
                                 Text(String(format: "%.1f pt", slot.width))
-                                    .font(.caption.monospacedDigit())
+                                    .appFont(.caption1, digits: true)
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -666,6 +668,7 @@ struct ToolboxEditor: View {
             }
             .environment(\.editMode, .constant(.active))
             .navigationTitle("Toolbox")
+            .barTitleFont()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -703,6 +706,7 @@ struct CanvasRepresentable: UIViewRepresentable {
     /// Height covered by the bars.
     var topInset: CGFloat
     var title: String
+    var titleFont: UIFont
     var showsRuler: Bool
     @Binding var shownPage: Int
     @Binding var scrollRequest: ScrollRequest?
@@ -751,6 +755,7 @@ struct CanvasRepresentable: UIViewRepresentable {
         let canvas = CanvasView(frame: .zero)
         canvas.delegate = context.coordinator
         canvas.topInset = topInset
+        canvas.titleFont = titleFont
         canvas.title = title
         canvas.showsRuler = showsRuler
         let tools = self.tools
@@ -774,6 +779,7 @@ struct CanvasRepresentable: UIViewRepresentable {
     func updateUIView(_ canvas: CanvasView, context: Context) {
         context.coordinator.parent = self
         canvas.topInset = topInset
+        canvas.titleFont = titleFont
         canvas.title = title
         canvas.showsRuler = showsRuler
         if let r = scrollRequest, r != context.coordinator.lastScroll {
@@ -956,7 +962,7 @@ struct SizePreview: View {
             }
             .frame(width: 220, height: max(70, tools.kind == .eraser ? width * 2 + 16 : width * scale + 40))
             Text(String(format: "%.1f pt", width))
-                .font(.caption.monospacedDigit())
+                .appFont(.caption1, digits: true)
                 .foregroundStyle(.secondary)
         }
     }
