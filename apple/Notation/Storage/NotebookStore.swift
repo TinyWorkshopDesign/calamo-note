@@ -39,11 +39,14 @@ struct NotebookSummary: Identifiable, Equatable {
 
 /// Finds the notebooks folder (iCloud Drive container if available, else local
 /// Documents), lists notebooks and creates, renames and deletes them.
+/// Deleted ones stay in place, marked, until they expire.
 @MainActor
 final class NotebookStore: ObservableObject {
     static let iCloudContainer = "iCloud.design.tinyworkshop.notation"
 
     @Published private(set) var notebooks: [NotebookSummary] = []
+    /// Those that can still be recovered, the last deleted first.
+    @Published private(set) var deleted: [NotebookSummary] = []
     @Published private(set) var location: StorageLocation?
     @Published var lastError: String?
 
@@ -153,7 +156,8 @@ final class NotebookStore: ObservableObject {
                 }
             }
             found.sort { $0.info.modified > $1.info.modified }
-            let result = found
+            let result = found.filter { !$0.info.isDeleted }
+            let deleted = found.filter(\.info.isDeleted).sorted { $0.info.deleted > $1.info.deleted }
             let images = rendered
             let folders = entries
             await MainActor.run {
@@ -162,6 +166,9 @@ final class NotebookStore: ObservableObject {
                 if let folders { self.library = folders }
                 self.thumbnails = images
                 self.notebooks = result
+                self.deleted = deleted
+                // Only from a complete reading of the folder.
+                if error == nil { self.removeExpired() }
                 if folders != nil { self.adoptOldFolders() }
             }
         }
@@ -254,7 +261,10 @@ final class NotebookStore: ObservableObject {
             changes.append(.listed(f.path, false))
         }
         changeLibrary(changes)
-        for (from, to) in moved { file(notebooks.filter { $0.info.folder == from }, in: to) }
+        // Deleted notebooks can be in folders that went with them.
+        for (from, items) in Dictionary(grouping: notebooks + deleted, by: \.info.folder) where folder.contains(from) {
+            file(items, in: moved[from] ?? (moved[folder.path] ?? target) + from.dropFirst(folder.path.count))
+        }
         refresh()
     }
 
@@ -279,11 +289,15 @@ final class NotebookStore: ObservableObject {
         return accepted || !dropped.isEmpty
     }
 
-    /// Removes a folder and those inside it; the notebooks go to the folder it was in.
+    /// The notebooks in a folder and in those inside it.
+    func contents(of folder: NotebookFolder) -> [NotebookSummary] { notebooks.filter { folder.contains($0.info.folder) } }
+
+    /// Removes a folder and those inside it; their notebooks go among the deleted
+    /// ones and keep their folder, which comes back with them.
     func deleteFolder(_ folder: NotebookFolder) {
         let gone = [folder] + descendants(of: folder.path)
+        for item in contents(of: folder) { edit(item) { $0.setDeleted(.now) } }
         changeLibrary(gone.map { .listed($0.path, false) } + (folder.parent.isEmpty ? [] : listing(folder.parent)))
-        file(notebooks.filter { folder.contains($0.info.folder) }, in: folder.parent)
         refresh()
     }
 
@@ -440,7 +454,64 @@ final class NotebookStore: ObservableObject {
         if let error { lastError = error.localizedDescription }
     }
 
-    func delete(_ notebook: NotebookSummary) {
+    // MARK: - Deleting
+
+    /// Puts notebooks among the deleted ones.
+    func delete(_ items: [NotebookSummary]) {
+        // Their folders stay listed when the last notebook leaves.
+        changeLibrary(Set(items.map(\.info.folder)).subtracting([""]).sorted().flatMap(listing))
+        for item in items { edit(item) { $0.setDeleted(.now) } }
+        refresh()
+    }
+
+    /// Takes them back, each in its folder, even if that was deleted.
+    func recover(_ items: [NotebookSummary]) {
+        changeLibrary(Set(items.map(\.info.folder)).subtracting([""]).sorted().flatMap(listing))
+        for item in items { edit(item) { $0.setDeleted(nil) } }
+        refresh()
+    }
+
+    /// Removes the packages, for good.
+    func remove(_ items: [NotebookSummary]) {
+        items.forEach(removePackage)
+        refresh()
+    }
+
+    /// When this device first saw a notebook expired, by its id.
+    private static let expiredKey = "notation.expired"
+    private static let expiredWait: TimeInterval = 24 * 60 * 60
+
+    /// Removes notebooks deleted long ago. It could have been recovered on another
+    /// device while this one was off: a day passes from when it is first seen
+    /// expired, for sync to tell, and every log must have been downloaded.
+    private func removeExpired() {
+        let now = Date.now
+        let old = UserDefaults.standard.dictionary(forKey: Self.expiredKey) as? [String: Double] ?? [:]
+        var seen: [String: Double] = [:]
+        for nb in deleted where nb.info.expiryDate <= now {
+            let first = old[nb.info.id] ?? now.timeIntervalSince1970
+            // A date to come is from when the clock was wrong.
+            seen[nb.info.id] = min(first, now.timeIntervalSince1970)
+            guard now.timeIntervalSince1970 - first >= Self.expiredWait, Self.isDownloaded(nb.url),
+                  let current = try? CoreNotebook.open(at: nb.url, device: Thumbnails.readerDevice).info,
+                  current.isDeleted, current.expiryDate <= now else { continue }
+            removePackage(nb)
+        }
+        if seen != old { UserDefaults.standard.set(seen, forKey: Self.expiredKey) }
+    }
+
+    /// Whether all the logs of a package are on this device in their last version.
+    private static func isDownloaded(_ package: URL) -> Bool {
+        let fm = FileManager.default
+        guard let logs = try? fm.contentsOfDirectory(at: package.appendingPathComponent("ops"), includingPropertiesForKeys: nil) else { return false }
+        guard fm.isUbiquitousItem(at: package) else { return true }
+        return logs.allSatisfy { log in
+            let status = try? log.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus
+            return log.pathExtension == "jsonl" && status == .current
+        }
+    }
+
+    private func removePackage(_ notebook: NotebookSummary) {
         var error: NSError?
         NSFileCoordinator().coordinate(writingItemAt: notebook.url, options: .forDeleting, error: &error) { url in
             do { try FileManager.default.removeItem(at: url) } catch { self.lastError = error.localizedDescription }
@@ -449,8 +520,7 @@ final class NotebookStore: ObservableObject {
         if !FileManager.default.fileExists(atPath: notebook.url.path) {
             for asset in Set(notebook.info.pages.compactMap(\.background?.asset)) { ScanReader.forget(asset: asset) }
         }
-        notebooks.removeAll { $0.url == notebook.url }
-        refresh()
+        deleted.removeAll { $0.url == notebook.url }
     }
 }
 

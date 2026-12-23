@@ -49,7 +49,7 @@ struct SettingsSheet: View {
     /// A folder as it looks in the list.
     private var sample: some View {
         HStack(spacing: 14) {
-            FolderIcon(color: "#4a55c0", symbol: "school", size: 34)
+            FolderIcon(color: "#4a55c0", symbol: "school", size: FolderIcon.listed)
             VStack(alignment: .leading, spacing: 2) {
                 Text("School").appFont(.headline, for: .folders)
                 Text("2 folders · 12 notebooks").appFont(.caption1).foregroundStyle(.secondary)

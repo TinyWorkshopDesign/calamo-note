@@ -46,6 +46,9 @@ enum FolderColor {
 
 /// A folder in its color, with its symbol on it.
 struct FolderIcon: View {
+    /// Height in the list.
+    static let listed: CGFloat = 46
+
     var color: String
     var symbol: String
     /// Height of the folder.
@@ -63,7 +66,7 @@ struct FolderIcon: View {
                         .scaledToFit()
                         .foregroundStyle(.white)
                         .frame(width: size * 0.52, height: size * 0.44)
-                        .offset(y: size * 0.09)
+                        .offset(y: size * 0.14)
                 }
             }
             .frame(width: size * 1.25, height: size)
@@ -84,9 +87,9 @@ struct FolderCard: View {
     @State private var targeted = false
 
     var body: some View {
-        NavigationLink(value: FolderRoute(path: folder.path)) {
+        NavigationLink(value: ListRoute.folder(folder.path)) {
             HStack(spacing: 14) {
-                FolderIcon(color: folder.color, symbol: folder.symbol, size: 34)
+                FolderIcon(color: folder.color, symbol: folder.symbol, size: FolderIcon.listed)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(folder.name).appFont(.headline, for: .folders).lineLimit(1)
                     Text(contents).appFont(.caption1).foregroundStyle(.secondary).lineLimit(1)
@@ -232,7 +235,7 @@ struct FolderSheet: View {
             Form {
                 Section {
                     HStack(spacing: 18) {
-                        FolderIcon(color: color, symbol: symbol, size: 52)
+                        FolderIcon(color: color, symbol: symbol, size: 64)
                         TextField("Name", text: $name)
                             .appFont(.title3, for: .folders)
                             .focused($naming)

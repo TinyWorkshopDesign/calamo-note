@@ -80,6 +80,8 @@ pub struct Document {
     pub title: Register<String>,
     /// Folder the notebook is listed in ("" = none).
     pub folder: Register<String>,
+    /// When it was deleted (0 = it is not), see `Change::SetDeleted`.
+    pub deleted: Register<u64>,
     pub cover: Register<Cover>,
     /// All pages (including deleted ones) in creation order.
     pub pages: Vec<Page>,
@@ -93,6 +95,7 @@ impl Default for Document {
         Document {
             title: Register::new(String::new(), OpId::zero()),
             folder: Register::new(String::new(), OpId::zero()),
+            deleted: Register::new(0, OpId::zero()),
             cover: Register::new(Cover::default(), OpId::zero()),
             pages: Vec::new(),
             page_index: HashMap::new(),
@@ -187,6 +190,9 @@ impl Document {
             }
             Change::SetFolder { folder } => {
                 self.folder.set(folder.clone(), id);
+            }
+            Change::SetDeleted { deleted } => {
+                self.deleted.set(*deleted, id);
             }
             Change::SetCover { cover } => {
                 self.cover.set(cover.clone(), id);
@@ -300,6 +306,7 @@ impl Document {
             .filter_map(|c| match c {
                 Change::SetTitle { .. } => Some(Change::SetTitle { title: self.title.value.clone() }),
                 Change::SetFolder { .. } => Some(Change::SetFolder { folder: self.folder.value.clone() }),
+                Change::SetDeleted { .. } => Some(Change::SetDeleted { deleted: self.deleted.value }),
                 Change::SetCover { .. } => Some(Change::SetCover { cover: self.cover.value.clone() }),
                 Change::AddPage { page, .. } => Some(Change::SetPageVisible { page: page.clone(), visible: false }),
                 Change::SetPageTemplate { page, .. } => self

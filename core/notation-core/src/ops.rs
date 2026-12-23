@@ -82,6 +82,9 @@ pub enum Change {
     SetTitle { title: String },
     /// Folder the notebook is listed in ("" = none).
     SetFolder { folder: String },
+    /// When the notebook was put among the deleted ones, in milliseconds since
+    /// 1970; 0 = it is not.
+    SetDeleted { deleted: u64 },
     /// Cover shown in the list; an empty design shows the first page.
     SetCover { cover: Cover },
     AddPage {

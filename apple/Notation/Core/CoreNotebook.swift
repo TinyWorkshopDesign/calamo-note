@@ -112,12 +112,17 @@ struct NotebookInfo: Decodable, Equatable {
     var cover: CoverInfo
     var created: Int64
     var modified: Int64
+    /// When it was deleted (0 = it is not), and from when it can be removed for good.
+    var deleted: Int64
+    var expires: Int64
     var pages: [PageInfo]
     var canUndo: Bool
     var canRedo: Bool
     var revision: UInt64
 
     var modifiedDate: Date { Date(timeIntervalSince1970: TimeInterval(modified) / 1000) }
+    var isDeleted: Bool { deleted != 0 }
+    var expiryDate: Date { Date(timeIntervalSince1970: TimeInterval(expires) / 1000) }
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(created) / 1000) }
 }
 
@@ -320,6 +325,7 @@ final class CoreNotebook {
 
     func setTitle(_ title: String) { nt_notebook_set_title(raw, title) }
     func setFolder(_ folder: String) { nt_notebook_set_folder(raw, folder) }
+    func setDeleted(_ date: Date?) { nt_notebook_set_deleted(raw, date.map { UInt64($0.timeIntervalSince1970 * 1000) } ?? 0) }
     func setCover(_ cover: CoverInfo) { _ = nt_notebook_set_cover(raw, cover.json) }
 
     @discardableResult

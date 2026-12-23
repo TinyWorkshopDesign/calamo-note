@@ -165,6 +165,36 @@ fn folder_merges_and_does_not_count_as_a_modification() {
 }
 
 #[test]
+fn deletion_can_be_taken_back_and_expires_after_the_last_change() {
+    use notation_core::notebook::DELETED_KEPT_MS;
+    let dir = temp_dir("deleted");
+    let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Blank).unwrap();
+    let modified = a.info().modified;
+    assert_eq!((a.info().deleted, a.info().expires), (0, 0));
+    a.set_deleted(modified + 1000);
+    a.flush().unwrap();
+    assert!(!a.can_undo());
+
+    let mut b = Notebook::open(&dir, "bbbb").unwrap();
+    let info = b.info();
+    assert_eq!((info.deleted, info.modified), (modified + 1000, modified));
+    assert_eq!(info.expires, modified + 1000 + DELETED_KEPT_MS);
+
+    // Deleted long ago, but written in just now: kept from now.
+    b.set_deleted(5);
+    let page = b.page_ids()[0].clone();
+    draw(&mut b, &page, 100.0);
+    assert_eq!(b.info().deleted, 5);
+    assert_eq!(b.info().expires, b.info().modified + DELETED_KEPT_MS);
+
+    b.set_deleted(0);
+    b.flush().unwrap();
+    a.reload().unwrap();
+    assert_eq!((a.info().deleted, a.info().expires), (0, 0));
+    assert_eq!(a.page_ids().len(), 1);
+}
+
+#[test]
 fn cover_is_kept_and_does_not_count_as_a_modification() {
     let dir = temp_dir("cover");
     let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Genkoyoshi).unwrap();
