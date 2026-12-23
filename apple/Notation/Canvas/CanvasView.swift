@@ -40,6 +40,10 @@ struct ToolSelection: Equatable {
     func canvasView(_ canvas: CanvasView, didReceive gesture: PencilGesture, at location: CGPoint?) -> Bool
     /// The Pencil lifted after erasing.
     func canvasViewDidFinishErasing(_ canvas: CanvasView)
+    /// The title above the first page was tapped.
+    func canvasViewDidTapTitle(_ canvas: CanvasView)
+    /// Drawing, scrolling, zooming or a tap started on the canvas.
+    func canvasViewWasTouched(_ canvas: CanvasView)
     /// Where the lasso selection is on screen (canvas coordinates); nil when
     /// there is none or it is being dragged.
     func canvasView(_ canvas: CanvasView, selectionFrameChanged frame: CGRect?)
@@ -73,7 +77,10 @@ private final class WeakDisplayLinkTarget: NSObject {
 final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
     static let pageGap: CGFloat = 24
     static let sideMargin: CGFloat = 24
-    static let clearColor = MTLClearColor(red: 0.91, green: 0.91, blue: 0.92, alpha: 1)
+    /// Around the pages.
+    private static let deskColor = UIColor { $0.userInterfaceStyle == .dark
+        ? UIColor(red: 0.13, green: 0.135, blue: 0.15, alpha: 1) : UIColor(red: 0.91, green: 0.91, blue: 0.92, alpha: 1) }
+    private var clearColor = MTLClearColor()
 
     weak var delegate: CanvasViewDelegate?
     var currentTool: () -> ToolSelection = {
@@ -167,7 +174,11 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         documentPages = DocumentPages(device: renderer.device)
         super.init(frame: frame)
         documentPages.onChange = { [weak self] in self?.setNeedsRender() }
-        backgroundColor = UIColor(red: 0.91, green: 0.91, blue: 0.92, alpha: 1)
+        backgroundColor = Self.deskColor
+        updateDeskColor()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (canvas: CanvasView, _: UITraitCollection) in
+            canvas.updateDeskColor()
+        }
 
         let ml = metalView.metalLayer
         ml.device = renderer.device
@@ -195,6 +206,13 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         contentView.isMultipleTouchEnabled = true
         scrollView.addSubview(contentView)
 
+        titleButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            delegate?.canvasViewDidTapTitle(self)
+        }, for: .touchUpInside)
+        titleButton.accessibilityHint = "Renames the notebook"
+        scrollView.addSubview(titleButton)
+
         let pencil = UIPencilInteraction()
         pencil.delegate = self
         addInteraction(pencil)
@@ -214,6 +232,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             tap.allowedTouchTypes = fingers
             scrollView.addGestureRecognizer(tap)
         }
+
+        let touch = UITapGestureRecognizer(target: self, action: #selector(fingerTapped))
+        touch.cancelsTouchesInView = false
+        scrollView.addGestureRecognizer(touch)
 
         // Imported pages are turned with two fingers, or from the menu of a right
         // click. (No context menu interaction: its long press would get in the way
@@ -276,10 +298,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let r = CGRect(x: (o.x + onPage.minX) * z, y: (o.y + onPage.minY) * z, width: onPage.width * z, height: onPage.height * z)
         let now = scrollView.contentOffset
         // The lower part may be under the keyboard.
-        let clear = CGRect(x: now.x, y: now.y + 20, width: view.width, height: view.height * 0.5)
+        let clear = CGRect(x: now.x, y: now.y + topInset + 20, width: view.width, height: view.height * 0.5 - topInset)
         guard !clear.contains(r) else { return }
         wasMoved = true
-        var target = CGPoint(x: now.x, y: r.midY - view.height * 0.25)
+        var target = CGPoint(x: now.x, y: r.midY - max(view.height * 0.25, topInset + 40))
         if r.minX < now.x || r.maxX > now.x + view.width { target.x = r.midX - view.width / 2 }
         target = reachable(target)
         // Far away, jump: animating over many pages would only show them blank.
@@ -516,6 +538,49 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         g is UIRotationGestureRecognizer && (other === scrollView.pinchGestureRecognizer || other === scrollView.panGestureRecognizer)
     }
 
+    // MARK: - Under the bars
+
+    /// Height covered by the bars at the top: the document starts below it and
+    /// scrolls under them.
+    var topInset: CGFloat = 0 {
+        didSet { if topInset != oldValue { setNeedsLayout() } }
+    }
+
+    /// Written above the first page, always at the same size.
+    var title = "" {
+        didSet {
+            guard title != oldValue else { return }
+            titleSize = nil
+            var c = UIButton.Configuration.plain()
+            c.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 24, weight: .heavy)]))
+            c.titleLineBreakMode = .byTruncatingTail
+            c.baseForegroundColor = .label
+            c.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 8)
+            titleButton.configuration = c
+            placeTitle()
+        }
+    }
+    private let titleButton = UIButton()
+    private var titleSize: CGSize?
+
+    private func placeTitle() {
+        guard let first = pageFrames.first, bounds.width > 0 else { return }
+        let z = scrollView.zoomScale
+        let size = titleSize ?? titleButton.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: 40))
+        titleSize = size
+        // Zoomed in, it stays in view when the page's edge is not.
+        let x = max(first.minX * z, scrollView.contentOffset.x + 24)
+        titleButton.frame = CGRect(x: x, y: first.minY * z - size.height,
+                                   width: min(size.width, bounds.width - 48), height: size.height)
+    }
+
+    private func updateDeskColor() {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+        Self.deskColor.resolvedColor(with: traitCollection).getRed(&r, green: &g, blue: &b, alpha: nil)
+        clearColor = MTLClearColor(red: r, green: g, blue: b, alpha: 1)
+        setNeedsRender()
+    }
+
     // MARK: - Page layout
 
     /// Pages stacked vertically, centered horizontally on the widest one.
@@ -553,7 +618,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         guard index >= 0, index < pages.count, freeSpace.height == 0 else { return }
         wasMoved = true
         let z = scrollView.zoomScale
-        let y = (pageOrigin(index).y - Self.pageGap / 2) * z
+        let y = (pageOrigin(index).y - Self.pageGap / 2) * z - topInset
         scrollView.setContentOffset(reachable(CGPoint(x: scrollView.contentOffset.x, y: y)), animated: animated)
     }
 
@@ -595,8 +660,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         }
         updateInsets()
         if !wasMoved {
-            // A short document opens in the middle, a long one at its top.
-            scrollView.contentOffset = CGPoint(x: -freeSpace.width / 2, y: -freeSpace.height / 2)
+            // A short document opens in the middle of the room below the bars, a long one at its top.
+            let y = max(topInset, (scrollView.bounds.height + topInset - scrollView.contentSize.height) / 2)
+            scrollView.contentOffset = CGPoint(x: -freeSpace.width / 2, y: -y)
         }
         setNeedsRender()
     }
@@ -605,8 +671,17 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     /// (While opening, the view can change size a few times.)
     private var wasMoved = false
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { wasMoved = true }
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { wasMoved = true }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        wasMoved = true
+        delegate?.canvasViewWasTouched(self)
+    }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        wasMoved = true
+        delegate?.canvasViewWasTouched(self)
+    }
+
+    @objc private func fingerTapped() { delegate?.canvasViewWasTouched(self) }
 
     private func updateContentSize() {
         let z = scrollView.zoomScale
@@ -621,10 +696,11 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     /// Content smaller than the view can be moved anywhere inside it, and stays there.
     private func updateInsets() {
+        placeTitle()
         let free = freeSpace
         // A long column of pages does not drift sideways while scrolling.
         scrollView.isDirectionalLockEnabled = free.width > 0 && free.height == 0
-        let inset = UIEdgeInsets(top: free.height, left: free.width, bottom: free.height, right: free.width)
+        let inset = UIEdgeInsets(top: max(free.height, topInset), left: free.width, bottom: free.height, right: free.width)
         guard scrollView.contentInset != inset else { return }
         scrollView.contentInset = inset
         // Under the fingers the scroll view takes care of the position.
@@ -655,6 +731,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        placeTitle()
         render()
         reportSelectionFrame()
         reportShownPage()
@@ -706,7 +783,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private func render() {
         guard window != nil, bounds.width > 0, !pages.isEmpty, let session else { return }
         guard let drawable = metalView.metalLayer.nextDrawable(),
-              let frame = renderer.beginFrame(drawable: drawable, clear: Self.clearColor)
+              let frame = renderer.beginFrame(drawable: drawable, clear: clearColor)
         else {
             needsRender = true
             return
@@ -866,6 +943,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     fileprivate func inputBegan(_ touches: Set<UITouch>, _ event: UIEvent?) {
         guard activeTouch == nil, let session, let t = touches.first(where: accepts) else { return }
+        delegate?.canvasViewWasTouched(self)
         let tool = currentTool()
         let core = session.core
         if tool.kind == .lasso, let drag = selectionDrag(for: t) {

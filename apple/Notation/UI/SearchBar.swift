@@ -37,7 +37,7 @@ struct SearchBar: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+            .background(.primary.opacity(0.07), in: Capsule())
 
             VStack(alignment: .trailing, spacing: 1) {
                 if !status.isEmpty { Text(status).font(.subheadline.monospacedDigit()) }
@@ -66,7 +66,8 @@ struct SearchBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.bar)
+        .barSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .frame(maxWidth: 700)
         .onAppear { focused = true }
     }
 
