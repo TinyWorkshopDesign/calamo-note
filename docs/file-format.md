@@ -273,6 +273,22 @@ The app appends its pending operations after each stroke or eraser gesture
 re-read when the file system reports a change in the package (file presenter),
 and also when a notebook is opened.
 
+## Joining two copies
+
+The same notebook (same `id` in the manifest) can be in two places, after a copy or
+when a sync service set a version of it aside. A copy is joined with the other by
+
+- adding the files that are missing: assets are written once, so those present in
+  both are the same;
+- adding to each log the operations it does not have.
+
+A device has one log, so its two copies normally differ only in length. If they
+have different operations with the same Lamport time, the device wrote to both
+separately: they are not joined and both stay as they are.
+
+A package on its way to a new place is written as `.<name>.partial` and renamed when
+complete. Hidden files are not part of a notebook.
+
 ## Compatibility rules
 
 - New change types may be added in a later minor revision; older readers skip

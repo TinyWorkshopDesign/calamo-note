@@ -1,0 +1,166 @@
+//! Puts a notebook package in another place, joining it with the same notebook if
+//! it is there already. Used to move notebooks between libraries, and to join the
+//! copies a sync service makes when it sees a conflict. See docs/file-format.md.
+
+use crate::store::{read_manifest, LOG_EXTENSION, MANIFEST_FILE, OPS_DIR};
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+/// Adds everything in the package `from` to the package `into`, made if needed.
+/// `from` is not touched. Ok only if all of it was found in `into` afterwards, so
+/// that `from` can be removed. After an error `into` can have part of it, which
+/// does no harm: it is valid, and trying again goes on from there.
+pub fn merge_package(from: &Path, into: &Path) -> io::Result<()> {
+    let manifest = read_manifest(from)?;
+    if same_place(from, into) {
+        return Err(refused("a notebook can not be moved onto itself"));
+    }
+    if !into.exists() {
+        // Under another name until it is complete: nobody opens half of it.
+        let name = into.file_name().ok_or_else(|| refused("invalid destination"))?.to_string_lossy().into_owned();
+        let partial = into.with_file_name(format!(".{name}.partial"));
+        if partial.exists() {
+            // Left by an attempt that did not end.
+            fs::remove_dir_all(&partial)?;
+        }
+        add(from, &partial)?;
+        check(from, &partial)?;
+        return fs::rename(&partial, into);
+    }
+    if read_manifest(into)?.id != manifest.id {
+        return Err(refused("another notebook is in its place"));
+    }
+    add(from, into)?;
+    check(from, into)
+}
+
+fn refused(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why)
+}
+
+fn same_place(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Relative paths of the files in a package, without those of the system.
+fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    fn visit(dir: &Path, at: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+        for entry in fs::read_dir(dir.join(at))? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = at.join(entry.file_name());
+            if entry.file_type()?.is_dir() { visit(dir, &path, out)? } else { out.push(path) }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    visit(dir, Path::new(""), &mut out)?;
+    // The manifest last: a package without it is not one yet.
+    out.sort_by_key(|p| (p == Path::new(MANIFEST_FILE), p.clone()));
+    Ok(out)
+}
+
+fn is_log(path: &Path) -> bool {
+    path.parent() == Some(Path::new(OPS_DIR)) && path.extension().is_some_and(|e| e == LOG_EXTENSION)
+}
+
+fn add(from: &Path, into: &Path) -> io::Result<()> {
+    for path in files(from)? {
+        let (source, dest) = (from.join(&path), into.join(&path));
+        if !dest.exists() {
+            replace(&dest, &mut File::open(&source)?)?;
+        } else if is_log(&path) {
+            if let Some(joined) = join_logs(&fs::read(&source)?, &fs::read(&dest)?)? {
+                replace(&dest, &mut joined.as_slice())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes a file under another name, then gives it its own.
+fn replace(dest: &Path, content: &mut dyn Read) -> io::Result<()> {
+    let dir = dest.parent().ok_or_else(|| refused("invalid destination"))?;
+    fs::create_dir_all(dir)?;
+    let part = dir.join(format!(".{}.part", dest.file_name().unwrap_or_default().to_string_lossy()));
+    let mut f = File::create(&part)?;
+    io::copy(content, &mut f)?;
+    f.flush()?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(&part, dest)
+}
+
+/// Lines of a log that are complete, without their ends.
+fn lines(log: &[u8]) -> Vec<&[u8]> {
+    let mut out: Vec<&[u8]> = log.split(|b| *b == b'\n').collect();
+    // After the last end: nothing, or a line cut short.
+    out.pop();
+    out.retain(|l| !l.is_empty());
+    out
+}
+
+fn lamport(line: &[u8]) -> Option<u64> {
+    serde_json::from_slice::<serde_json::Value>(line).ok()?.get("lamport")?.as_u64()
+}
+
+/// The log `into` with the lines only `from` has at its end; None if it has them all.
+/// Both are of one device, which numbers its operations: two different ones with the
+/// same number mean that it wrote in both places, and they can not be told apart.
+fn join_logs(from: &[u8], into: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    let (new, old) = (lines(from), lines(into));
+    let known: HashSet<&[u8]> = old.iter().copied().collect();
+    let missing: Vec<&[u8]> = new.into_iter().filter(|l| !known.contains(l)).collect();
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let numbers: HashSet<u64> = old.iter().filter_map(|l| lamport(l)).collect();
+    if missing.iter().filter_map(|l| lamport(l)).any(|n| numbers.contains(&n)) {
+        return Err(refused("the two copies of this notebook were changed separately on this device"));
+    }
+    let mut out = Vec::with_capacity(from.len() + into.len());
+    for line in old.into_iter().chain(missing) {
+        out.extend_from_slice(line);
+        out.push(b'\n');
+    }
+    Ok(Some(out))
+}
+
+/// Ok if everything in `from` is in `into`.
+fn check(from: &Path, into: &Path) -> io::Result<()> {
+    for path in files(from)? {
+        let (a, b) = (from.join(&path), into.join(&path));
+        let complete = if is_log(&path) {
+            join_logs(&fs::read(a)?, &fs::read(b)?)?.is_none()
+        } else {
+            same_content(&a, &b)?
+        };
+        if !complete {
+            return Err(refused(&format!("{} is different in the two places", path.display())));
+        }
+    }
+    Ok(())
+}
+
+/// Documents can be large: compared a part at a time.
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut x, mut y) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+    loop {
+        let n = a.read(&mut x)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+    }
+}
