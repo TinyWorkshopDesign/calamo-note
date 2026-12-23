@@ -96,6 +96,8 @@ final class ToolState: ObservableObject {
     @Published private var sizesByKind = ToolState.defaultSizes
     /// The options of the selected tool are open in the bar; working on the page closes them.
     @Published var showsOptions = false
+    /// The ruler lies over the page, whatever the tool.
+    @Published var showsRuler = false
     /// The size slider is being dragged: show the size preview.
     @Published var adjustingSize = false
 
