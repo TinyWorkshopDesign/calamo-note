@@ -56,7 +56,10 @@ pub struct PageInfo {
 pub struct NotebookInfo {
     pub id: String,
     pub title: String,
+    /// Folder the notebook is listed in ("" = none).
+    pub folder: String,
     pub created: u64,
+    /// Last change to the notebook itself (moving it between folders is not one).
     pub modified: u64,
     pub pages: Vec<PageInfo>,
     pub can_undo: bool,
@@ -279,6 +282,13 @@ impl Notebook {
     pub fn set_title(&mut self, title: &str) {
         if self.doc.title.value != title {
             self.commit(vec![Change::SetTitle { title: title.into() }]);
+        }
+    }
+
+    /// Lists the notebook in a folder ("" = none). Not an undoable action.
+    pub fn set_folder(&mut self, folder: &str) {
+        if self.doc.folder.value != folder {
+            self.commit(vec![Change::SetFolder { folder: folder.into() }]);
         }
     }
 
@@ -581,7 +591,14 @@ impl Notebook {
             id: self.manifest.id.clone(),
             title: self.doc.title.value.clone(),
             created: self.manifest.created,
-            modified: self.ops.iter().map(|o| o.time).max().unwrap_or(self.manifest.created),
+            folder: self.doc.folder.value.clone(),
+            modified: self
+                .ops
+                .iter()
+                .filter(|o| !o.changes.iter().all(|c| matches!(c, Change::SetFolder { .. })))
+                .map(|o| o.time)
+                .max()
+                .unwrap_or(self.manifest.created),
             pages: self
                 .doc
                 .visible_pages()

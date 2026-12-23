@@ -266,6 +266,14 @@ pub unsafe extern "C" fn nt_notebook_set_title(nb: *mut NtNotebook, title: *cons
     }
 }
 
+/// Folder the notebook is listed in ("" = none).
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_set_folder(nb: *mut NtNotebook, folder: *const c_char) {
+    if let Some(f) = str_arg(folder) {
+        (*nb).nb.set_folder(f);
+    }
+}
+
 /// Appends a page; returns its id.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_add_page(nb: *mut NtNotebook, template: u32) -> *mut c_char {
