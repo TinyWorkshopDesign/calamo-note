@@ -128,6 +128,13 @@ void nt_notebook_begin_group(NtNotebook *nb);
 void nt_notebook_end_group(NtNotebook *nb);
 bool nt_notebook_erase(NtNotebook *nb, const char *page, float ax, float ay, float bx, float by, float radius, bool partial);
 
+// Library: the folders, kept beside the notebooks in directory `root`. JSON
+// list of {"path":"School/Physics","listed":true,"color":"#1f7a4d","symbol":"science"};
+// changes are a list of {"type":"setFolderListed","folder":…,"listed":…} and
+// {"type":"setFolderStyle","folder":…,"color":…,"symbol":…}. False / NULL: error.
+char *nt_library_folders_json(const char *root);
+bool nt_library_change(const char *root, const char *device, const char *changes);
+
 // Covers. A cover is JSON: {"design":"seigaiha","color":"#1f3f68","label":"slip"};
 // designs, colors and default labels are in the catalog. Labels: slip, plate,
 // label, band, plain, none; the first three also with rounded corners, as in

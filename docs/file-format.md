@@ -107,8 +107,9 @@ Pages and strokes are named after the operation that created them:
 
 Folders are names, not directories: packages never move on disk, so filing a
 notebook on one device can not clash with writing in it on another. A folder
-exists as long as a notebook names it (an app may also remember empty ones on
-the device). `/` is not used in folder names; it is reserved for nesting.
+exists as long as a notebook names it or the library lists it (see below).
+`/` separates a folder from those inside it, as in `School/Physics`; the folders
+a listed one is in exist too. Names have no spaces around them and are not empty.
 
 `cover` is `{"design": "seigaiha", "color": "#1f3f68", "label": "slip-round"}`:
 
@@ -215,3 +216,23 @@ and also when a notebook is opened.
   operations they cannot parse.
 - A change in the meaning of existing fields requires a new `version` in the
   manifest.
+
+## Library: `library/<device>.jsonl`
+
+What belongs to the whole collection is kept beside the notebooks, in the
+directory `library`: one append-only log per device, written, merged and read
+like those of a notebook (`core/notation-core/src/library.rs`). Without it
+nothing is lost but empty folders, colors and symbols.
+
+| `type` | Fields | Effect |
+| --- | --- | --- |
+| `setFolderListed` | `folder`, `listed` | lists a folder even when it is empty, or stops doing so (register) |
+| `setFolderStyle` | `folder`, `color`, `symbol` | how the folder is shown (register) |
+
+- `folder`: its path. Renaming a folder lists the new path, stops listing the old
+  one and files its notebooks again; a notebook filed under the old name
+  meanwhile on another device keeps that folder in existence.
+- `color`: `#rrggbb`; `""` for the app's own.
+- `symbol`: `book`, `school`, `science`, `math`, `language`, `history`, `music`,
+  `art`, `work`, `home`, `travel`, `idea`, `heart`, `star`, `code`, `sport`,
+  `health`, `food`, `money` or `archive`; `""` for none, as for unknown ones.

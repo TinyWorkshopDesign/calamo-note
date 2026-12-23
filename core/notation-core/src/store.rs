@@ -2,6 +2,7 @@
 //! See docs/file-format.md.
 
 use crate::ops::{parse_log, Op};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -64,9 +65,13 @@ pub fn is_valid_device_id(d: &str) -> bool {
 /// Reads every device log. Ops whose `device` does not match the log's file name
 /// are ignored: each device only ever writes its own file.
 pub fn read_logs(dir: &Path) -> io::Result<Vec<(String, Vec<Op>)>> {
-    let ops_dir = dir.join(OPS_DIR);
+    read_logs_in(&dir.join(OPS_DIR))
+}
+
+/// The logs in a directory; none if it is not there.
+pub fn read_logs_in<C: DeserializeOwned>(ops_dir: &Path) -> io::Result<Vec<(String, Vec<Op<C>>)>> {
     let mut out = Vec::new();
-    let entries = match fs::read_dir(&ops_dir) {
+    let entries = match fs::read_dir(ops_dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
         Err(e) => return Err(e),
@@ -82,7 +87,7 @@ pub fn read_logs(dir: &Path) -> io::Result<Vec<(String, Vec<Op>)>> {
         }
         let bytes = fs::read(&path)?;
         let text = String::from_utf8_lossy(&bytes);
-        let ops = parse_log(&text).into_iter().filter(|op| op.device == device).collect();
+        let ops = parse_log(&text).into_iter().filter(|op: &Op<C>| op.device == device).collect();
         out.push((device, ops));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
@@ -92,11 +97,16 @@ pub fn read_logs(dir: &Path) -> io::Result<Vec<(String, Vec<Op>)>> {
 /// Appends ops to this device's log. If the file does not end with a newline
 /// (torn write), a newline is written first so the next line parses.
 pub fn append_ops(dir: &Path, device: &str, ops: &[Op]) -> io::Result<()> {
+    append_ops_in(&dir.join(OPS_DIR), device, ops)
+}
+
+/// The same for the log of a device in any directory, made if needed.
+pub fn append_ops_in<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>]) -> io::Result<()> {
     if ops.is_empty() {
         return Ok(());
     }
-    fs::create_dir_all(dir.join(OPS_DIR))?;
-    let path = log_path(dir, device);
+    fs::create_dir_all(ops_dir)?;
+    let path = ops_dir.join(format!("{device}.{LOG_EXTENSION}"));
     let mut f = OpenOptions::new().read(true).append(true).create(true).open(&path)?;
     let len = f.metadata()?.len();
     let mut buf = String::new();

@@ -20,8 +20,9 @@ extension NotebookSession: Identifiable {}
 ///   -importNotebook <path>  make a notebook from that PDF and open it
 ///   -importPhoto <path>  the same from a photo, as if scanned with the camera
 ///   -fileFirst <name>  move the most recent notebook outside folders into that folder
-///   -showFolder <name>  open that folder in the list
+///   -showFolder <path>  open that folder in the list, e.g. School/Physics
 ///   -showNew YES      open the sheet for a new notebook
+///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
 ///   -showIcons YES   open the choice of the app icon
 ///   -testIcon <asset>  take that icon
@@ -40,7 +41,7 @@ struct RootView: View {
     var body: some View {
         NavigationStack(path: $path) {
             NotebookListView(open: open)
-                .navigationDestination(for: FolderRoute.self) { NotebookListView(folder: $0.name, open: open) }
+                .navigationDestination(for: FolderRoute.self) { NotebookListView(folder: $0.path, open: open, go: show) }
         }
         .alert("Storage error", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -76,6 +77,9 @@ struct RootView: View {
                 Task { store.move([first], to: name) }
                 return
             }
+            if UserDefaults.standard.bool(forKey: "folderDemo") {
+                Task { makeFolderDemo() }
+            }
             if UserDefaults.standard.bool(forKey: "coverDemo") {
                 autoOpened = true
                 Task { makeCoverDemo() }
@@ -83,7 +87,7 @@ struct RootView: View {
             }
             if let name = UserDefaults.standard.string(forKey: "showFolder") {
                 autoOpened = true
-                path = [FolderRoute(name: name)]
+                show(name)
                 return
             }
             if let path = UserDefaults.standard.string(forKey: "importNotebook") {
@@ -114,6 +118,23 @@ struct RootView: View {
         }
     }
 
+    /// Shows a folder, with those it is in to go back to.
+    private func show(_ folder: String) {
+        path = NotebookFolder.chain(folder).map(FolderRoute.init)
+    }
+
+    /// Folders with colors and symbols, one inside another, for screenshots.
+    private func makeFolderDemo() {
+        for (name, parent, color, symbol) in [("School", "", "#4a55c0", "school"), ("Physics", "School", "#c0392b", "science"),
+                                              ("Calculus", "School", "#2f8f5b", "math"), ("Travel", "", "#d9772b", "travel"),
+                                              ("Recipes", "", "#d0608f", "food"), ("Work", "", "", "work"), ("Old Things", "", "#66707a", "")] {
+            if let path = store.addFolder(name, in: parent, color: color, symbol: symbol), path == "School/Physics",
+               !store.notebooks.contains(where: { $0.info.folder == path }) {
+                _ = store.create(title: "Optics", folder: path)
+            }
+        }
+    }
+
     /// A folder with a notebook for every cover design, labels and title lengths mixed.
     private func makeCoverDemo() {
         let folder = "Cover Demo"
@@ -125,7 +146,7 @@ struct RootView: View {
             _ = store.create(title: titles[i % titles.count], template: PageTemplate.allCases[i % PageTemplate.allCases.count],
                              cover: CoverDraft(cover: cover), folder: folder)
         }
-        path = [FolderRoute(name: folder)]
+        show(folder)
     }
 
     private func open(_ url: URL) {

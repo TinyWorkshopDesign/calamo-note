@@ -11,6 +11,7 @@
 
 use notation_core::cover::{self, Cover, CoverImage};
 use notation_core::geometry::Affine;
+use notation_core::library;
 use notation_core::mesh::{self, Mesh, Vertex};
 use notation_core::{Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
@@ -280,6 +281,32 @@ pub unsafe extern "C" fn nt_notebook_set_folder(nb: *mut NtNotebook, folder: *co
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_set_cover(nb: *mut NtNotebook, cover: *const c_char) -> bool {
     parse_cover(cover).map(|c| (*nb).nb.set_cover(c)).is_some()
+}
+
+// MARK: - Library
+
+/// Folders in the library beside the notebooks of directory `root`, as a JSON list.
+#[no_mangle]
+pub unsafe extern "C" fn nt_library_folders_json(root: *const c_char) -> *mut c_char {
+    let Some(root) = str_arg(root) else { return ptr::null_mut() };
+    match library::folders(Path::new(root)) {
+        Ok(f) => out_string(serde_json::to_string(&f).unwrap_or_default()),
+        Err(e) => {
+            set_error(e);
+            ptr::null_mut()
+        }
+    }
+}
+
+/// Appends changes (a JSON list) to the library log of `device`.
+#[no_mangle]
+pub unsafe extern "C" fn nt_library_change(root: *const c_char, device: *const c_char, changes: *const c_char) -> bool {
+    let (Some(root), Some(device), Some(changes)) = (str_arg(root), str_arg(device), str_arg(changes)) else { return false };
+    let result = serde_json::from_str(changes).map_err(std::io::Error::from).and_then(|c| library::change(Path::new(root), device, c));
+    if let Err(e) = &result {
+        set_error(e);
+    }
+    result.is_ok()
 }
 
 // MARK: - Covers
@@ -752,6 +779,12 @@ mod tests {
             let image = nt_cover_render(cover.as_ptr(), c"id".as_ptr(), 54, NtTitleSize { width: 0.0, height: 0.0 });
             assert_eq!(((*image).width, (*image).height), (54, 75));
             assert!((*image).title.vertical && *(*image).pixels.add(54 * 75 * 4 - 1) == 255);
+            let root = CString::new(dir.join("root").to_str().unwrap()).unwrap();
+            assert!(nt_library_change(root.as_ptr(), c"d".as_ptr(), c"[{\"type\":\"setFolderListed\",\"folder\":\"A/B\",\"listed\":true}]".as_ptr()));
+            assert!(!nt_library_change(root.as_ptr(), c"d".as_ptr(), c"[{}]".as_ptr()));
+            let folders = nt_library_folders_json(root.as_ptr());
+            assert!(CStr::from_ptr(folders).to_str().unwrap().contains("\"path\":\"A/B\",\"listed\":true"));
+            nt_string_free(folders);
             let photo = nt_cover_render_photo(c"{\"design\":\"photo\"}".as_ptr(), (*image).pixels, 54, 75, NtTitleSize { width: 0.5, height: 0.3 });
             assert!(!photo.is_null());
             nt_cover_image_free(photo);

@@ -2,6 +2,7 @@
 
 use crate::cover::Cover;
 use crate::model::{Background, InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -114,25 +115,28 @@ fn is_zero(v: &u32) -> bool {
     *v == 0
 }
 
-/// One line of a device log.
+/// One line of a device log: of a notebook, unless said otherwise.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Op {
+pub struct Op<C = Change> {
     pub lamport: u64,
     pub device: String,
     /// Wall clock time in milliseconds since 1970 (informational only, never used for ordering).
     #[serde(default)]
     pub time: u64,
-    pub changes: Vec<Change>,
+    pub changes: Vec<C>,
 }
 
-impl Op {
+impl<C> Op<C> {
     pub fn id(&self) -> OpId {
         OpId { lamport: self.lamport, device: self.device.clone() }
     }
-    pub fn cmp_order(&self, other: &Op) -> Ordering {
+    pub fn cmp_order(&self, other: &Self) -> Ordering {
         (self.lamport, &self.device).cmp(&(other.lamport, &other.device))
     }
-    pub fn to_line(&self) -> String {
+    pub fn to_line(&self) -> String
+    where
+        C: Serialize,
+    {
         let mut s = serde_json::to_string(self).expect("op serializes");
         s.push('\n');
         s
@@ -141,7 +145,7 @@ impl Op {
 
 /// Parses a device log. Lines that do not parse (a torn last line after a crash,
 /// or a line from a newer format version) are skipped.
-pub fn parse_log(text: &str) -> Vec<Op> {
+pub fn parse_log<C: DeserializeOwned>(text: &str) -> Vec<Op<C>> {
     let complete = match text.rfind('\n') {
         Some(i) => &text[..=i],
         None => "",
@@ -149,7 +153,7 @@ pub fn parse_log(text: &str) -> Vec<Op> {
     complete
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<Op>(l).ok())
+        .filter_map(|l| serde_json::from_str(l).ok())
         .collect()
 }
 
@@ -187,7 +191,7 @@ mod tests {
         let line = op.to_line();
         assert!(line.contains("\"type\":\"addStroke\""));
         assert!(line.contains("\"color\":\"#1c1c1eff\""));
-        let back = parse_log(&line);
+        let back: Vec<Op> = parse_log(&line);
         assert_eq!(back, vec![op.clone()]);
         match &back[0].changes[0] {
             Change::AddStroke { stroke: r } => assert_eq!(r.to_stroke(), stroke),
@@ -199,6 +203,6 @@ mod tests {
     fn torn_and_unknown_lines_are_skipped() {
         let op = Op { lamport: 1, device: "a".into(), time: 0, changes: vec![Change::SetTitle { title: "x".into() }] };
         let text = format!("{}{{\"lamport\":2,\"device\":\"a\",\"changes\":[{{\"type\":\"fromTheFuture\"}}]}}\n{}{{\"lamport\":3,", op.to_line(), op.to_line());
-        assert_eq!(parse_log(&text).len(), 2);
+        assert_eq!(parse_log::<Change>(&text).len(), 2);
     }
 }
