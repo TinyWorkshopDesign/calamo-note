@@ -19,7 +19,11 @@ struct SettingsSheet: View {
                 Section {
                     NavigationLink(value: Screen.library) {
                         LabeledContent("Notebooks") {
-                            if let location = store.location { Label(location.title, systemImage: location.symbol) } else { Text(store.missingFolder ?? "") }
+                            // Not a label: in a form it takes the height of a list of them.
+                            HStack(spacing: 6) {
+                                if let location = store.location { Image(systemName: location.symbol).foregroundStyle(.tint) }
+                                Text(store.location?.title ?? store.missingFolder ?? "")
+                            }
                         }
                     }
                     NavigationLink(value: Screen.secure) {
