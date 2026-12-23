@@ -96,9 +96,11 @@
 		E40435681A094304BBCE110F /* TextBoxes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A869210A122F6B85417FB1 /* TextBoxes.swift */; };
 		E47EF9C17D1BD2F12EAA88BD /* PointerDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D28976ECD1338D7862B9818 /* PointerDevice.swift */; };
 		E7EF20874893F38229E95B34 /* CoreNotebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35EA22A962D693827412C5F0 /* CoreNotebook.swift */; };
+		EE8CF6ADA5513D6F13816309 /* design.tinyworkshop.notation.search.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = 1E654007D8542F2DDB2D4043 /* design.tinyworkshop.notation.search.plist */; platformFilters = (maccatalyst, ); };
 		EEB7EB15EEACDB474C861F99 /* ToolState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8C00953DD724DB11850BA3 /* ToolState.swift */; };
 		F28A431E5310C228DE8CC69A /* AppFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE579320AE2D58F1FCAB5C8B /* AppFonts.swift */; };
 		FAC4FB401A5F64EFDB250A6D /* Thumbnails.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20F3826748C1D084495558F /* Thumbnails.swift */; };
+		FC2BB559EA2D2DACE9600A18 /* SearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E3F326B30663097ECC979D9 /* SearchService.swift */; };
 		FC2C4E057945A21E7619941A /* FileDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 973DAE054CEB3166BE5A048B /* FileDrop.swift */; };
 		FCE787EC32505D29FC1B7DDA /* DocumentSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA89B84886DBB77809A49677 /* DocumentSearch.swift */; };
 		FE4576525DA15612D2862708 /* PdfAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327C07274A4E78950812FDB0 /* PdfAssets.swift */; };
@@ -155,11 +157,22 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9236BEDA5D640A226F751F2B /* CopyFiles */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LaunchAgents;
+			dstSubfolderSpec = 1;
+			files = (
+				EE8CF6ADA5513D6F13816309 /* design.tinyworkshop.notation.search.plist in CopyFiles */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		1033AE45CB398DC0A231E804 /* Assistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Assistant.swift; sourceTree = "<group>"; };
 		18F039298EB1D8D6B0754EAC /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		1E654007D8542F2DDB2D4043 /* design.tinyworkshop.notation.search.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = design.tinyworkshop.notation.search.plist; sourceTree = "<group>"; };
 		1E8C00953DD724DB11850BA3 /* ToolState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolState.swift; sourceTree = "<group>"; };
 		24F95DC77E25551E946965FA /* ThumbnailProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailProvider.swift; sourceTree = "<group>"; };
 		26647049B7DA1F187598252C /* NotationThumbnails.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotationThumbnails.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -179,6 +192,7 @@
 		5274BCB3541B79B8167A6EFC /* NotebookBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookBar.swift; sourceTree = "<group>"; };
 		55896A442C29D4983D80274C /* SecureNotes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureNotes.swift; sourceTree = "<group>"; };
 		59D02F740FFD41C48C93B8B8 /* AppCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCommands.swift; sourceTree = "<group>"; };
+		5E3F326B30663097ECC979D9 /* SearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchService.swift; sourceTree = "<group>"; };
 		61A2D064E9D00406CE8FE5B9 /* Renderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Renderer.swift; sourceTree = "<group>"; };
 		680895585AF71AB274872D08 /* Handwriting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Handwriting.swift; sourceTree = "<group>"; };
 		776911190133FD96FDBE2A66 /* PencilSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilSettings.swift; sourceTree = "<group>"; };
@@ -223,6 +237,7 @@
 		06AE2A8BFC8CAC14F6772792 = {
 			isa = PBXGroup;
 			children = (
+				9786AF549A650EBB4E3A6E1C /* LaunchAgents */,
 				6F8C444E36F3269E337C6174 /* Notation */,
 				864876B4DB671012FA5C741C /* QuickLook */,
 				C67FA2D3661CE74003644CEF /* Products */,
@@ -320,6 +335,14 @@
 			path = QuickLook;
 			sourceTree = "<group>";
 		};
+		9786AF549A650EBB4E3A6E1C /* LaunchAgents */ = {
+			isa = PBXGroup;
+			children = (
+				1E654007D8542F2DDB2D4043 /* design.tinyworkshop.notation.search.plist */,
+			);
+			path = LaunchAgents;
+			sourceTree = "<group>";
+		};
 		AE6139DE02E455B44ECF2CDF /* Core */ = {
 			isa = PBXGroup;
 			children = (
@@ -334,6 +357,7 @@
 			children = (
 				1033AE45CB398DC0A231E804 /* Assistant.swift */,
 				4C05FBB0BB1AF654BB8C4B7B /* AssistantServer.swift */,
+				5E3F326B30663097ECC979D9 /* SearchService.swift */,
 				AB92F37C6D4ADEF33348B378 /* SiriIntents.swift */,
 			);
 			path = Assist;
@@ -394,6 +418,7 @@
 			buildPhases = (
 				8288CBC99813498116792ADC /* Sources */,
 				1E17AFA024FC74D0B5ABF0C0 /* Resources */,
+				9236BEDA5D640A226F751F2B /* CopyFiles */,
 				4B4B33B0B1FB3EEF6FA4C1ED /* Embed Foundation Extensions */,
 			);
 			buildRules = (
@@ -551,6 +576,7 @@
 				3E385004C91A110ACF43866F /* ScanDocument.swift in Sources */,
 				3B915F80307923A1E7992D5E /* ScanText.swift in Sources */,
 				51920C11C20166CADD0FBFCD /* SearchBar.swift in Sources */,
+				FC2BB559EA2D2DACE9600A18 /* SearchService.swift in Sources */,
 				398F615C4F7427278A71F6D5 /* SecureNotes.swift in Sources */,
 				5E027A91DFC435613A27AF28 /* SecureNotesView.swift in Sources */,
 				0BB036333E63E878359497C9 /* SettingsSheet.swift in Sources */,

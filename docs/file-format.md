@@ -46,7 +46,8 @@ an operation in the logs.
 
 ## Device logs: `ops/<device>.jsonl`
 
-`<device>` is a random id generated once per app installation
+`<device>` is a random id generated once per app installation, and another for each
+program that writes beside the app, such as a background service
 (`[A-Za-z0-9_-]{1,64}`, the app uses 16 hex digits). A device only ever appends
 to its own log. A log is UTF-8 JSON Lines: one operation per line, each line
 ends with `\n`.

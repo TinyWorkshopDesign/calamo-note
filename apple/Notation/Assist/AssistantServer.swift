@@ -5,8 +5,9 @@ import Security
 
 /// Lets the AI apps of this Mac use the notebooks, with the Model Context Protocol over
 /// HTTP. Only programs on this computer can reach it, and only with its key; it runs
-/// while the app does, if it was turned on. The present revision of the protocol and
-/// those with a handshake are both spoken; there are no sessions in either.
+/// while the app does, if it was turned on, or in the service that is always there
+/// (`SearchService`). The present revision of the protocol and those with a handshake
+/// are both spoken; there are no sessions in either.
 @MainActor
 final class AssistantServer: ObservableObject {
     static let shared = AssistantServer()
@@ -20,6 +21,8 @@ final class AssistantServer: ObservableObject {
 
     @Published private(set) var state = State.off
     @Published private(set) var key: String
+    /// Called after each answer.
+    var answered: () -> Void = {}
     private var listener: NWListener?
     private static let keyKey = "notation.assist.key"
 
@@ -31,17 +34,28 @@ final class AssistantServer: ObservableObject {
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return }
         key = bytes.map { String(format: "%02x", $0) }.joined()
         UserDefaults.standard.set(key, forKey: Self.keyKey)
+        if !isService { SearchService.Signal.settings.send() }
+    }
+
+    func stop() {
+        listener?.cancel()
+        (listener, state) = (nil, .off)
+    }
+
+    /// In the service: the settings were changed in the app.
+    func reload() {
+        key = UserDefaults.standard.string(forKey: Self.keyKey) ?? ""
+        update()
     }
 
     /// Starts or stops, as chosen in the settings.
     func update() {
-        guard UserDefaults.standard.bool(forKey: Assistant.serverKey) else {
-            listener?.cancel()
-            (listener, state) = (nil, .off)
-            return
-        }
+        let isWanted = UserDefaults.standard.bool(forKey: Assistant.serverKey)
+        // Made by the app, that shows it.
+        if isWanted, key.isEmpty { renewKey() }
+        if !isService { SearchService.Signal.settings.send() }
+        guard isWanted, isService || !SearchService.shared.isOn else { return stop() }
         guard listener == nil else { return }
-        if key.isEmpty { renewKey() }
         guard !key.isEmpty else { return state = .failed("No key could be made.") }
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.port)!)
@@ -62,7 +76,10 @@ final class AssistantServer: ObservableObject {
                 }
             }
             new.newConnectionHandler = { connection in
-                MainActor.assumeIsolated { HTTPConnection(connection) { await self.answer($0) }.start() }
+                MainActor.assumeIsolated { HTTPConnection(connection) {
+                    defer { self.answered() }
+                    return await self.answer($0)
+                }.start() }
             }
             listener = new
             new.start(queue: .main)

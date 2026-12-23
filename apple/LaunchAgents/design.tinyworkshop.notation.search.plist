@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>design.tinyworkshop.notation.search</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/Notation</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>Notation</string>
+		<string>-service</string>
+	</array>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>design.tinyworkshop.notation</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>LowPriorityBackgroundIO</key>
+	<true/>
+	<key>Nice</key>
+	<integer>5</integer>
+</dict>
+</plist>

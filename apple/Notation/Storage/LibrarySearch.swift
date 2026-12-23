@@ -126,6 +126,47 @@ actor DocumentIndex {
         return await text(package: package, background: bg)?.text ?? own
     }
 
+    /// Reads what was not read yet in a notebook, so that a search has only to look for it.
+    /// `willRead` is called if there is something. `isComplete`: no document is missing.
+    func prepare(_ notebook: NotebookSummary, willRead: @MainActor () -> Void) async -> (found: Bool, isComplete: Bool) {
+        var (found, isComplete) = (false, true)
+        for page in notebook.info.pages {
+            guard !Task.isCancelled else { break }
+            if page.ink != 0, await HandwritingReader.shared.known(page, of: notebook.info.id) == nil {
+                if !found { await willRead() }
+                found = true
+                await Self.rest()
+                if await HandwritingReader.shared.read(page, in: notebook.url) == nil { isComplete = false }
+            }
+            guard let bg = page.background else { continue }
+            guard let (_, isScan) = await text(package: notebook.url, background: bg) else {
+                isComplete = false
+                continue
+            }
+            guard isScan else { continue }
+            if !found { await willRead() }
+            found = true
+            await Self.rest()
+            await recognize(package: notebook.url, background: bg)
+        }
+        await HandwritingReader.shared.closeNotebook()
+        return (found, isComplete)
+    }
+
+    /// Waits while the computer is hot, or saves its battery.
+    private static func rest() async {
+        let now = ProcessInfo.processInfo
+        while now.isLowPowerModeEnabled || now.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(15))
+        }
+    }
+
+    /// Forgets what is also on disk.
+    func forgetMemory() {
+        documents.removeAllObjects()
+        scans.removeAllObjects()
+    }
+
     /// Recognizes a scanned page. Like a document, it is finished once started.
     func recognize(package: URL, background bg: BackgroundInfo) async {
         let task = recognizing[bg] ?? Task { await ScanReader.read(package: package, background: bg) }

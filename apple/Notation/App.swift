@@ -1,6 +1,15 @@
 import SwiftUI
 
 @main
+enum Program {
+    static func main() {
+        #if targetEnvironment(macCatalyst)
+        if isService { ServiceProgram.run() }
+        #endif
+        NotationApp.main()
+    }
+}
+
 struct NotationApp: App {
     @StateObject private var store = NotebookStore.shared
 
@@ -12,6 +21,7 @@ struct NotationApp: App {
                 .onAppear {
                     store.start()
                     #if targetEnvironment(macCatalyst)
+                    SearchService.shared.appStarted()
                     AssistantServer.shared.update()
                     #endif
                 }
@@ -37,6 +47,7 @@ extension NotebookSession: Identifiable {}
 ///   -protectFirst <n>  then make the first notebooks of the list secure; -openSecure YES opens the first one
 ///   -newPassword <password>  then change it; -unprotectFirst YES takes the protection of the first one away
 ///   -testKey YES      then keep the key for Face ID or Touch ID, and say whether it could
+///   -testService YES  start the service with the test library, say how it goes and stop it
 ///   -lockAfter <n>    then lock after n seconds; -closeAfter <n> closes the open notebook, -leaveAfter <n> shows the main list
 ///   -notation.sidebar NO  hide the sidebar
 ///   -findText <text>  search the library; -openFound <n> opens the last place found after n seconds
@@ -118,6 +129,9 @@ struct RootView: View {
             Text(openError ?? "")
         }
         .task {
+            #if targetEnvironment(macCatalyst)
+            if UserDefaults.standard.bool(forKey: "testService") { await testService() }
+            #endif
             if let name = UserDefaults.standard.string(forKey: "showPlace"),
                let place = ["recents": ListRoute.recents, "favorites": .favorites, "secure": .secure, "deleted": .deleted][name] {
                 show(place)
@@ -188,6 +202,28 @@ struct RootView: View {
             }
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// The service has no launch arguments of ours: it finds the test library in the preferences.
+    private func testService() async {
+        let d = UserDefaults.standard, service = SearchService.shared
+        guard let library = d.string(forKey: "testLibrary"), !service.isOn else { return NSLog("The service is on, or there is no test library") }
+        let domain = Bundle.main.bundleIdentifier ?? ""
+        var kept = d.persistentDomain(forName: domain) ?? [:]
+        kept["testLibrary"] = library
+        d.setPersistentDomain(kept, forName: domain)
+        service.set(true)
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .seconds(1))
+            service.look()
+            NSLog("Service on: %d, to be allowed: %d, %@, %@", service.isOn, service.needsApproval, service.error ?? "no error", service.report.map { "\($0)" } ?? "silent")
+            if service.report != nil { break }
+        }
+        service.set(false)
+        d.removeObject(forKey: "testLibrary")
+        NSLog("Service on: %d, test library forgotten: %d", service.isOn, d.persistentDomain(forName: domain)?["testLibrary"] == nil)
+    }
+    #endif
 
     private var browser: some View {
         NavigationSplitView(columnVisibility: Binding(get: { showsSidebar ? .all : .detailOnly }, set: { showsSidebar = $0 != .detailOnly }),
@@ -286,8 +322,10 @@ struct RootView: View {
             if d.bool(forKey: "testKey"), let vault = store.vault {
                 try BiometricKey.save(vault: vault)
                 openError = "Key kept for \(BiometricKey.name ?? "nothing")"
+                NSLog("%@", openError ?? "")
             }
         } catch {
+            NSLog("%@", error.localizedDescription)
             openError = error.localizedDescription
         }
         if d.bool(forKey: "unprotectFirst"), let first = store.secure.first { await store.protect([first], false) }

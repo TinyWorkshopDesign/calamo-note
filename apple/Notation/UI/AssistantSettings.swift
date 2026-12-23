@@ -14,6 +14,7 @@ struct AssistantSettingsView: View {
             }
             #if targetEnvironment(macCatalyst)
             ServerSection()
+            ServiceSection()
             #endif
             Section {} footer: {
                 Text("Assistants can not change or delete what you wrote. Secure notes are never shown to them, not even while unlocked.").appFont(.footnote)
@@ -29,8 +30,19 @@ struct AssistantSettingsView: View {
 #if targetEnvironment(macCatalyst)
 private struct ServerSection: View {
     @ObservedObject private var server = AssistantServer.shared
+    @ObservedObject private var service = SearchService.shared
     @AppStorage(Assistant.serverKey) private var isOn = false
     @State private var copied: String?
+
+    /// Of the service, when that is who answers.
+    private var state: AssistantServer.State {
+        guard service.isOn else { return server.state }
+        switch service.report?.server ?? "" {
+        case "": return .starting
+        case "on": return .on
+        case let why: return .failed(why)
+        }
+    }
 
     private var configuration: String {
         """
@@ -53,9 +65,9 @@ private struct ServerSection: View {
             Toggle("AI Apps on This Mac", isOn: $isOn)
             if isOn {
                 LabeledContent("Status") {
-                    switch server.state {
+                    switch state {
                     case .off, .starting: Text("Starting…")
-                    case .on: Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    case .on: Ready()
                     case .failed(let why): Text(why).foregroundStyle(.red)
                     }
                 }
@@ -65,7 +77,7 @@ private struct ServerSection: View {
                 Button("New Key") { server.renewKey() }
             }
         } footer: {
-            Text("Programs that speak the Model Context Protocol (MCP) can search and read your notebooks and add to them, while Notation is open. "
+            Text("Programs that speak the Model Context Protocol (MCP) can search and read your notebooks and add to them, while Notation is open or its service is on. "
                  + "Only those on this Mac to which you give the key, that is in the configuration. An AI that runs on the internet receives what it reads; one that runs on this Mac does not send it anywhere. "
                  + "A new key shuts out those that have the old one.")
                 .appFont(.footnote)
@@ -78,6 +90,52 @@ private struct ServerSection: View {
             UIPasteboard.general.string = text
             copied = title
         }
+    }
+}
+
+/// The service that keeps search ready.
+private struct ServiceSection: View {
+    @ObservedObject private var service = SearchService.shared
+
+    var body: some View {
+        Section {
+            Toggle("Always Ready", isOn: Binding(get: { service.isOn }, set: { service.set($0) }))
+            if service.needsApproval {
+                Text("The Mac asks you to allow it: turn on Notation in Login Items.")
+                Button("Open System Settings") { service.openSystemSettings() }
+            } else if service.isOn {
+                LabeledContent("Status") {
+                    if let report = service.report {
+                        if report.reading > 0 {
+                            Text(report.reading == 1 ? "Reading a notebook…" : "Reading \(report.reading) notebooks…")
+                        } else {
+                            Ready()
+                        }
+                    } else {
+                        Text("Starting…")
+                    }
+                }
+            }
+            if let error = service.error { Text(error).foregroundStyle(.red) }
+        } header: {
+            Text("Search").appFont(.subheadline)
+        } footer: {
+            Text("A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Notation is closed. Secure notes stay out of it.")
+                .appFont(.footnote)
+        }
+        // It can be allowed or turned off in the settings of the system meanwhile.
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("NSApplicationDidBecomeActiveNotification"))) { _ in service.look() }
+        .onAppear { service.look() }
+    }
+}
+
+private struct Ready: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle.fill")
+            Text("Ready")
+        }
+        .foregroundStyle(.green)
     }
 }
 #endif

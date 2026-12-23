@@ -25,6 +25,7 @@ struct Assistant {
         store.start()
         for _ in 0..<200 where !store.isLoaded && store.missingFolder == nil { try await Task.sleep(for: .milliseconds(50)) }
         guard store.isLoaded else { throw CoreError(message: "The folder of the notebooks can not be reached now.") }
+        if isService { await store.catchUp() }
     }
 
     func notebook(_ id: String) async throws -> NotebookSummary {

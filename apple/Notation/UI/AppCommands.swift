@@ -10,6 +10,9 @@ let isMac: Bool = {
     #endif
 }()
 
+/// Whether this is the service of the Mac app, that has no windows (`SearchService`).
+let isService = isMac && CommandLine.arguments.contains("-service")
+
 /// Carries what is chosen in the menu bar, or with the keys, to the screen shown.
 @MainActor
 final class AppActions: ObservableObject {
