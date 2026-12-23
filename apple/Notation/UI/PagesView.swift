@@ -1,6 +1,36 @@
 import SwiftUI
 import UIKit
 
+/// Menu items that turn an imported page, or all pages of its document.
+struct RotateMenuItems: View {
+    let session: NotebookSession
+    var page: PageInfo
+
+    var body: some View {
+        if page.background != nil {
+            Section { buttons(whole: false) }
+            let count = session.documentPageCount(page)
+            if count > 1 {
+                Section("All \(count) Pages of This PDF") { buttons(whole: true) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func buttons(whole: Bool) -> some View {
+        Button {
+            session.rotatePage(page.id, by: 1, wholeDocument: whole)
+        } label: {
+            Label("Rotate Right", systemImage: "rotate.right")
+        }
+        Button {
+            session.rotatePage(page.id, by: -1, wholeDocument: whole)
+        } label: {
+            Label("Rotate Left", systemImage: "rotate.left")
+        }
+    }
+}
+
 /// All pages as thumbnails: tap to go there, drag to reorder, long press for
 /// insert, duplicate and delete.
 struct PageManagerView: View {
@@ -66,6 +96,13 @@ struct PageManagerView: View {
                 session.duplicatePage(page.id)
             } label: {
                 Label("Duplicate", systemImage: "plus.square.on.square")
+            }
+            if page.background != nil {
+                Menu {
+                    RotateMenuItems(session: session, page: page)
+                } label: {
+                    Label("Rotate", systemImage: "rotate.right")
+                }
             }
             if index > 0 {
                 Button {

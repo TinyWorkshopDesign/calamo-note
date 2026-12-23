@@ -68,6 +68,10 @@ struct PaperInfo: Decodable, Equatable, Hashable {
 struct BackgroundInfo: Decodable, Equatable, Hashable {
     var asset: String
     var page: Int
+    /// Clockwise quarter turns (0...3) it is shown with, those of its notebook page.
+    var turns = 0
+
+    private enum CodingKeys: String, CodingKey { case asset, page }
 }
 
 struct PageInfo: Decodable, Identifiable, Equatable {
@@ -75,8 +79,22 @@ struct PageInfo: Decodable, Identifiable, Equatable {
     var template: PageTemplate
     var revision: UInt64
     var strokeCount: Int
+    /// As shown: width and height are swapped if the page is on its side.
     var paper: PaperInfo
     var background: BackgroundInfo?
+
+    private enum Keys: String, CodingKey { case id, template, revision, strokeCount, paper, rotation, background }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        template = try c.decode(PageTemplate.self, forKey: .template)
+        revision = try c.decode(UInt64.self, forKey: .revision)
+        strokeCount = try c.decode(Int.self, forKey: .strokeCount)
+        paper = try c.decode(PaperInfo.self, forKey: .paper)
+        background = try c.decodeIfPresent(BackgroundInfo.self, forKey: .background)
+        background?.turns = try c.decode(Int.self, forKey: .rotation) / 90
+    }
 }
 
 struct NotebookInfo: Decodable, Equatable {
@@ -310,6 +328,12 @@ final class CoreNotebook {
     @discardableResult
     func setPaper(_ paper: PaperInfo, page: String?) -> Bool {
         nt_notebook_set_paper(raw, page, Float(paper.width), Float(paper.height), paper.color, Float(paper.spacing))
+    }
+
+    /// Turns a page with its ink by clockwise quarter turns, or all pages of its document.
+    @discardableResult
+    func rotatePage(_ page: String, by quarterTurns: Int, wholeDocument: Bool) -> Bool {
+        nt_notebook_rotate_page(raw, page, Int32(quarterTurns), wholeDocument)
     }
 
     @discardableResult

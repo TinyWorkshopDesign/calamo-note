@@ -13,6 +13,8 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
 | `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
 | `Notation/Storage/DocumentSearch.swift` | text search in imported documents |
+| `Notation/Storage/ScanDocument.swift`, `Notation/UI/DocumentCamera.swift` | document camera, photos to PDF |
+| `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
 | `Notation/Canvas/Renderer.swift` | Metal: `CAMetalLayer`, 4x MSAA, depth test per stroke, shader compiled at runtime |
@@ -82,9 +84,13 @@ To enable it:
 | `-selftestPages YES` | with `-selftest`: add an A5 landscape cream grid copy of page 1 |
 | `-showPages YES` | open the page manager |
 | `-importNotebook <path>` | make a notebook from that PDF and open it |
+| `-importPhoto <path>` | make a notebook from a photo, as if scanned (the simulator has no camera) |
 | `-importTestPDF <path>` | insert that PDF after the first page and draw on it (once per notebook) |
 | `-testPage <n>` | go to page n (from 1) |
 | `-testZoom <x>` | zoom, relative to fit-to-width |
+| `-testTurn <n>` | turn the page in view clockwise by n quarter turns |
+| `-testTwist <degrees>`, `-testHold <s>` | turn it as two fingers would, holding before they lift |
+| `-testClick YES` | open the right click menu |
 | `-testSearch <text>` | search the imported documents |
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
 | `-showFolder <name>` | open that folder in the list |
@@ -152,7 +158,13 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   results with their context. At most 500 results.
 - Runs in the background, one page at a time, and is cancelled when the text
   changes. Only the text of the pages is kept, until the search is closed.
-- Scanned pages have no text and handwriting is not recognized.
+- Scanned pages (less than 16 characters of text) are read with the system's
+  on-device text recognition while the search is open: after the pages that have
+  text, from the page in view on, one at a time at low priority, pausing when
+  the device is hot. The text read is kept in the app's caches, not in the
+  notebook, so each page is read once per device (again if the system clears
+  the caches). Pages scanned sideways are found once turned upright;
+  handwriting may not be found.
 
 ## Pages and export
 
@@ -166,8 +178,26 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   stored once in the package (`assets/`), each document page becomes a page of
   its size, and ink goes on top. If the paper size is changed, the document is
   fitted and centered. Password-protected files are refused.
+- Scanning: Scan Document (list, + menu) or Scan Pages (page menu) opens the
+  system's document camera. The pages become a PDF, imported like any other:
+  photos are reduced to 2400 pixels on the long side (about 200 dpi on A4) and
+  stored as JPEG, on A4 or Letter pages when their proportions are close.
+- Turning imported and scanned pages by quarter turns, with the ink on them.
+  Touch: turn two fingers on the page; it follows them and goes to the nearest
+  quarter when they lift (it starts at 20°, and not once the fingers have
+  zoomed, so that pinching does not turn pages). Mouse, also on iPad and iPhone:
+  right click on the page. Both also under Rotate in the page menu and in the
+  page manager; the menus can turn all pages of the same PDF at once. One undo
+  step. The PDF is not rewritten: the rotation is a property of the page
+  (`docs/file-format.md`). Exports, search and text recognition use the page as
+  shown, so a scan taken sideways can be searched once it is turned.
+  Shells for other systems follow the same rule: touch turns with two fingers,
+  mouse (Mac, Linux) with the right click menu.
+- Zoom: 0.2 to 12 times fit-to-width. Content smaller than the view can be
+  dragged anywhere inside it and stays there.
 - Imported pages on screen: one texture per page in or next to the view, at
-  fit-to-width resolution (6 Mpixel at most); zoomed in, once the view rests,
+  fit-to-width resolution (6 Mpixel at most; half of it in each direction when
+  zoomed out below 0.45, with many pages in view); zoomed in, once the view rests,
   the visible part is redrawn at the exact screen resolution. Memory depends on
   the screen, not on the zoom or the number of pages. A file that is not
   downloaded yet is looked for again every few seconds.

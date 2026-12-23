@@ -128,6 +128,16 @@ final class NotebookSession: NSObject, ObservableObject {
         if core.setPaper(paper, page: page) { didEdit(); onExternalChange?() }
     }
 
+    /// Turns a page with its ink by clockwise quarter turns, or all pages of its document.
+    func rotatePage(_ page: String, by quarterTurns: Int, wholeDocument: Bool = false) {
+        if core.rotatePage(page, by: quarterTurns, wholeDocument: wholeDocument) { didEdit(); onExternalChange?() }
+    }
+
+    /// Pages in the notebook that come from the same document as `page`.
+    func documentPageCount(_ page: PageInfo) -> Int {
+        info.pages.count { $0.background != nil && $0.background?.asset == page.background?.asset }
+    }
+
     func setTemplate(_ template: PageTemplate, page: String) {
         if core.setTemplate(template, page: page) { didEdit(); onExternalChange?() }
     }

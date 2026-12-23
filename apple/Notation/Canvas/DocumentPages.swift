@@ -26,6 +26,8 @@ final class DocumentPages {
 
     struct Raster {
         var paper: PaperInfo
+        /// Quarter turns of the page when it was drawn.
+        var turns: Int
         /// Covered area in page points.
         var rect: CGRect
         /// Pixels per point.
@@ -70,7 +72,8 @@ final class DocumentPages {
         isBusy = false
     }
 
-    /// What to draw for a page, in order.
+    /// What to draw for a page, in order. The base can be from before the page was
+    /// turned (`turns`): it is shown turned until the new one is ready.
     func rasters(for page: PageInfo) -> [Raster] {
         [base[page.id], detail[page.id]].compactMap { $0 }
     }
@@ -82,7 +85,7 @@ final class DocumentPages {
         if base.keys.contains(where: { !keep.contains($0) }) { base = base.filter { keep.contains($0.key) } }
         for id in detail.keys {
             guard let item = items.first(where: { $0.page.id == id }), item.isVisible,
-                  detail[id]?.paper == item.page.paper, needsDetail(item)
+                  detail[id]?.paper == item.page.paper, detail[id]?.turns == item.page.background?.turns, needsDetail(item)
             else {
                 detail[id] = nil
                 continue
@@ -94,7 +97,9 @@ final class DocumentPages {
 
     private func baseScale(_ item: Item) -> CGFloat {
         let p = item.page.paper
-        return min(item.fitScale, (Self.basePixels / (p.width * p.height)).squareRoot())
+        // Zoomed out many pages are in view: a quarter of the memory each.
+        let scale = item.scale < item.fitScale * 0.45 ? item.fitScale / 2 : item.fitScale
+        return min(scale, (Self.basePixels / (p.width * p.height)).squareRoot())
     }
 
     private func needsDetail(_ item: Item) -> Bool { item.scale > baseScale(item) * 1.1 }
@@ -105,7 +110,7 @@ final class DocumentPages {
         // Neighbours are prepared only when nothing is moving.
         for item in ready where item.isVisible || atRest {
             let p = item.page.paper, s = baseScale(item)
-            if let have = base[item.page.id], have.paper == p, abs(have.scale - s) < s * 0.1 { continue }
+            if let have = base[item.page.id], have.paper == p, have.turns == item.page.background?.turns, abs(have.scale - s) < s * 0.1 { continue }
             return Job(id: item.page.id, background: item.page.background!, isDetail: false, paper: p,
                        rect: CGRect(origin: .zero, size: p.size), scale: s,
                        width: max(1, Int((p.width * s).rounded())), height: max(1, Int((p.height * s).rounded())))
@@ -140,7 +145,7 @@ final class DocumentPages {
                 guard let self, self.generation == generation else { return }
                 self.isBusy = false
                 if let texture {
-                    let raster = Raster(paper: job.paper, rect: job.rect, scale: job.scale, texture: texture)
+                    let raster = Raster(paper: job.paper, turns: job.background.turns, rect: job.rect, scale: job.scale, texture: texture)
                     if job.isDetail { self.detail[job.id] = raster } else { self.base[job.id] = raster }
                     self.retryAfter[job.id] = nil
                 } else {

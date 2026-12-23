@@ -303,6 +303,9 @@ final class NotebookStore: ObservableObject {
             do { try FileManager.default.removeItem(at: url) } catch { self.lastError = error.localizedDescription }
         }
         if let error { lastError = error.localizedDescription }
+        if !FileManager.default.fileExists(atPath: notebook.url.path) {
+            for asset in Set(notebook.info.pages.compactMap(\.background?.asset)) { ScanReader.forget(asset: asset) }
+        }
         notebooks.removeAll { $0.url == notebook.url }
         refresh()
     }

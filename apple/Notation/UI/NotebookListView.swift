@@ -42,6 +42,7 @@ struct NotebookListView: View {
     @State private var deletedFolder: String?
     @State private var creating = false
     @State private var importing = false
+    @State private var scanning = false
     /// A PDF is being imported.
     @State private var busy = false
     @State private var renameTarget: NotebookSummary?
@@ -75,6 +76,7 @@ struct NotebookListView: View {
                     Button("New Notebook") { creating = true }
                         .buttonStyle(.borderedProminent)
                     Button("Import PDF…") { importing = true }
+                    if DocumentCamera.isSupported { Button("Scan Document…") { scanning = true } }
                 }
                 .padding(.top, 120)
             }
@@ -122,6 +124,13 @@ struct NotebookListView: View {
                     } label: {
                         Label("Import PDF…", systemImage: "doc.richtext")
                     }
+                    if DocumentCamera.isSupported {
+                        Button {
+                            scanning = true
+                        } label: {
+                            Label("Scan Document…", systemImage: "doc.viewfinder")
+                        }
+                    }
                     if folder == nil {
                         Button {
                             askFolder(for: nil)
@@ -148,6 +157,9 @@ struct NotebookListView: View {
             case .failure(let error):
                 store.lastError = error.localizedDescription
             }
+        }
+        .documentCamera(isPresented: $scanning, busy: $busy, onError: { store.lastError = $0 }) { pdf in
+            if let nb = await store.importPDF(pdf, folder: folder ?? "") { open(nb) }
         }
         .disabled(busy)
         .overlay {

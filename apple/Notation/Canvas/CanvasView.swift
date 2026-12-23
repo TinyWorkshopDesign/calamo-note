@@ -70,7 +70,7 @@ private final class WeakDisplayLinkTarget: NSObject {
 
 /// The notebook canvas: pages stacked vertically in a scroll view (fingers pan
 /// and pinch), drawn with Metal behind it; the Pencil draws and erases.
-final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegate {
+final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
     static let pageGap: CGFloat = 24
     static let sideMargin: CGFloat = 24
     static let clearColor = MTLClearColor(red: 0.91, green: 0.91, blue: 0.92, alpha: 1)
@@ -124,6 +124,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private var eraserCursor: (page: Int, point: CGPoint, radius: CGFloat)?
     private var shownPage = -1
     private var fitZoom: CGFloat = 1
+    /// Relative to fit-to-width: from several pages at once to small details.
+    private static let zoomRange: ClosedRange<CGFloat> = 0.2...12
     /// Screen points per page point at fit-to-width (size presets are drawn at this scale).
     var fitScale: CGFloat { fitZoom }
 
@@ -212,6 +214,18 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             tap.allowedTouchTypes = fingers
             scrollView.addGestureRecognizer(tap)
         }
+
+        // Imported pages are turned with two fingers, or from the menu of a right
+        // click. (No context menu interaction: its long press would get in the way
+        // of the Pencil held still.)
+        let turn = UIRotationGestureRecognizer(target: self, action: #selector(turned(_:)))
+        turn.allowedTouchTypes = fingers
+        turn.delegate = self
+        scrollView.addGestureRecognizer(turn)
+        let click = UITapGestureRecognizer(target: self, action: #selector(secondaryClick(_:)))
+        click.buttonMaskRequired = .secondary
+        click.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        scrollView.addGestureRecognizer(click)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -230,12 +244,12 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     // MARK: - Search results
 
     private var searchHits: [String: [SearchHit]] = [:]
-    private var currentHit: Int?
-    /// Highlights of the pages drawn so far, with the paper they were made for.
-    private var searchMeshes: [String: (paper: PaperInfo, mesh: GPUMesh?)] = [:]
+    private var currentHit: SearchHit.ID?
+    /// Highlights of the pages drawn so far, with the page revision they were made for.
+    private var searchMeshes: [String: (revision: UInt64, mesh: GPUMesh?)] = [:]
 
     /// Highlights occurrences over the imported pages, `current` more strongly.
-    func showSearch(_ hits: [SearchHit], current: Int?) {
+    func showSearch(_ hits: [SearchHit], current: SearchHit.ID?) {
         guard !(hits.isEmpty && searchHits.isEmpty) else { return }
         searchHits = Dictionary(grouping: hits, by: \.pageID)
         currentHit = current
@@ -245,32 +259,29 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     private func searchMesh(_ page: PageInfo) -> GPUMesh? {
         guard let hits = searchHits[page.id] else { return nil }
-        if let m = searchMeshes[page.id], m.paper == page.paper { return m.mesh }
+        if let m = searchMeshes[page.id], m.revision == page.revision { return m.mesh }
         let rects = hits.flatMap { hit in
-            let t = PdfAssets.fit(hit.pageSize, in: page.paper.size)
-            return hit.rects.map { (rect: $0.applying(t).insetBy(dx: -1, dy: -1), color: hit.id == currentHit ? UInt32(0xFF8A0080) : 0xFFD60A59) }
+            hit.rects(on: page).map { (rect: $0.insetBy(dx: -1, dy: -1), color: hit.id == currentHit ? UInt32(0xFF8A0080) : 0xFFD60A59) }
         }
         let mesh = GPUMesh(rects: rects, device: renderer.device)
-        searchMeshes[page.id] = (page.paper, mesh)
+        searchMeshes[page.id] = (page.revision, mesh)
         return mesh
     }
 
     /// Scrolls to an occurrence unless it is already well in view.
     func reveal(_ hit: SearchHit) {
-        guard let i = pages.firstIndex(where: { $0.id == hit.pageID }), let first = hit.rects.first else { return }
+        guard let i = pages.firstIndex(where: { $0.id == hit.pageID }), let onPage = hit.rects(on: pages[i]).first else { return }
         let z = scrollView.zoomScale, view = scrollView.bounds.size
-        let onPage = first.applying(PdfAssets.fit(hit.pageSize, in: pages[i].paper.size))
         let o = pageOrigin(i)
         let r = CGRect(x: (o.x + onPage.minX) * z, y: (o.y + onPage.minY) * z, width: onPage.width * z, height: onPage.height * z)
         let now = scrollView.contentOffset
         // The lower part may be under the keyboard.
         let clear = CGRect(x: now.x, y: now.y + 20, width: view.width, height: view.height * 0.5)
         guard !clear.contains(r) else { return }
-        let inset = scrollView.contentInset
-        var target = now
+        wasMoved = true
+        var target = CGPoint(x: now.x, y: r.midY - view.height * 0.25)
         if r.minX < now.x || r.maxX > now.x + view.width { target.x = r.midX - view.width / 2 }
-        target.x = min(max(target.x, -inset.left), max(-inset.left, scrollView.contentSize.width - view.width + inset.right))
-        target.y = min(max(r.midY - view.height * 0.25, 0), max(0, scrollView.contentSize.height - view.height))
+        target = reachable(target)
         // Far away, jump: animating over many pages would only show them blank.
         scrollView.setContentOffset(target, animated: abs(target.y - now.y) < view.height * 2)
     }
@@ -278,19 +289,234 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     /// Re-reads pages from the session (after undo, sync, page changes...).
     func documentChanged() {
         guard let session else { return }
+        let before = shownPages(), anchor = scrollAnchor(), zoom = scrollView.zoomScale
         pages = session.info.pages
         let frames = Self.layoutPages(pages)
         if frames != pageFrames {
             pageFrames = frames
             updateContentSize()
             setNeedsLayout()
+            if let anchor, let i = pages.firstIndex(where: { $0.id == anchor.id }) {
+                layoutIfNeeded()  // the fit-to-width zoom may change
+                keep(anchor, on: i)
+            }
         }
+        settleTurnedPages(before, zoom: zoom)
         let live = Set(pages.map(\.id))
         pageMeshes = pageMeshes.filter { live.contains($0.key) }
         refreshSelection()
         setNeedsRender()
         reportShownPage()
     }
+
+    /// Center of a page in the view.
+    private func pageCenter(_ i: Int) -> CGPoint {
+        let f = pageFrames[i], z = scrollView.zoomScale, o = viewOrigin
+        return CGPoint(x: f.midX * z + o.x, y: f.midY * z + o.y)
+    }
+
+    /// A point of a page (from its center, in page points) and where it is in the view.
+    private struct ScrollAnchor {
+        var id: String
+        var turns: Int
+        var point: CGPoint
+        var position: CGPoint
+    }
+
+    /// The center of the page in view or, zoomed in too far to see it, what is in
+    /// the middle of the view.
+    private func scrollAnchor() -> ScrollAnchor? {
+        guard bounds.width > 0, pages.indices.contains(shownPage), pageFrames.count == pages.count else { return nil }
+        let page = pages[shownPage], c = pageCenter(shownPage)
+        var out = ScrollAnchor(id: page.id, turns: page.background?.turns ?? 0, point: .zero, position: c)
+        if !bounds.contains(c) {
+            let z = scrollView.zoomScale
+            out.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            out.point = CGPoint(x: (bounds.midX - c.x) / z, y: (bounds.midY - c.y) / z)
+        }
+        return out
+    }
+
+    /// Scrolls so that the anchor is where it was, as far as the content allows.
+    private func keep(_ anchor: ScrollAnchor, on i: Int) {
+        wasMoved = true
+        var p = anchor.point
+        for _ in 0..<(((pages[i].background?.turns ?? 0) - anchor.turns + 4) % 4) { p = CGPoint(x: -p.y, y: p.x) }
+        let z = scrollView.zoomScale, c = pageCenter(i), now = scrollView.contentOffset
+        let offset = reachable(CGPoint(x: now.x + c.x + p.x * z - anchor.position.x, y: now.y + c.y + p.y * z - anchor.position.y))
+        if abs(offset.x - now.x) > 0.5 || abs(offset.y - now.y) > 0.5 { scrollView.contentOffset = offset }
+    }
+
+    // MARK: - Turning pages
+
+    /// How a page is drawn while it is being turned, on top of its rotation.
+    private struct PageTurn {
+        /// Clockwise.
+        var angle: CGFloat = 0
+        var scale: CGFloat = 1
+        /// Of the page's center, in view points.
+        var shift = CGPoint.zero
+        /// When it started moving to its place; nil while fingers turn it.
+        var settlingSince: CFTimeInterval?
+    }
+
+    private var pageTurns: [String: PageTurn] = [:]
+    private static let settleDuration: CFTimeInterval = 0.3
+
+    /// The page fingers are turning, and by how many quarter turns if they lift now.
+    private var turningPage: (id: String, quarters: Int)?
+    /// Zoom and position when two fingers started to turn; nil if they are zooming.
+    private var turnStart: (zoom: CGFloat, offset: CGPoint)?
+    /// Fingers that pinch also turn a little: it only counts from this angle.
+    private static let turnThreshold: CGFloat = 20 * .pi / 180
+
+    /// Two fingers turning: the imported page under them follows, then goes to the
+    /// nearest quarter turn.
+    @objc private func turned(_ g: UIRotationGestureRecognizer) {
+        turn(g.state, angle: g.rotation, velocity: g.velocity, at: g.location(in: contentView))
+    }
+
+    private func turn(_ state: UIGestureRecognizer.State, angle raw: CGFloat, velocity: CGFloat, at point: CGPoint) {
+        switch state {
+        case .began:
+            turnStart = (scrollView.zoomScale, scrollView.contentOffset)
+        case .changed:
+            if turningPage == nil { beginTurning(raw, at: point) }
+            guard let turning = turningPage else { return }
+            let start = Self.turnThreshold
+            // Catches up with the fingers over the first degrees.
+            let lag = start * max(0, 1 - (abs(raw) - start) / start)
+            pageTurns[turning.id] = PageTurn(angle: raw < 0 ? min(0, raw + lag) : max(0, raw - lag))
+            let quarters = Self.quarterTurns(raw)
+            if quarters != turning.quarters {
+                turningPage?.quarters = quarters
+                turnFeedback.selectionChanged()
+            }
+            setNeedsRender()
+        case .ended:
+            endTurning(quarters: Self.quarterTurns(raw + velocity * 0.08))
+        default:
+            endTurning(quarters: 0)
+        }
+    }
+
+    private lazy var turnFeedback = UISelectionFeedbackGenerator(view: self)
+
+    /// A bit less than half way is enough to turn the page.
+    private static func quarterTurns(_ angle: CGFloat) -> Int {
+        let q = Int((abs(angle) / (.pi / 2) + 0.55).rounded(.down))
+        return angle < 0 ? -q : q
+    }
+
+    private func beginTurning(_ angle: CGFloat, at point: CGPoint) {
+        guard let start = turnStart, abs(angle) > Self.turnThreshold else { return }
+        // The first clear movement decides: this one is a zoom.
+        guard gesture == nil, (0.75...1.35).contains(scrollView.zoomScale / start.zoom) else {
+            turnStart = nil
+            return
+        }
+        guard let i = pageIndex(at: point), pages[i].background != nil else { return }
+        // The page stays where it is: take back the little zoom and scroll so far.
+        scrollView.panGestureRecognizer.isEnabled = false
+        scrollView.pinchGestureRecognizer?.isEnabled = false
+        scrollView.zoomScale = start.zoom
+        scrollView.contentOffset = start.offset
+        clearSelection()
+        turningPage = (pages[i].id, 0)
+        turnFeedback.prepare()
+    }
+
+    private func endTurning(quarters: Int) {
+        turnStart = nil
+        guard let turning = turningPage else { return }
+        turningPage = nil
+        scrollView.panGestureRecognizer.isEnabled = true
+        scrollView.pinchGestureRecognizer?.isEnabled = true
+        if quarters % 4 != 0, let session {
+            session.rotatePage(turning.id, by: quarters)  // comes back in documentChanged
+        } else {
+            pageTurns[turning.id]?.angle.formRemainder(dividingBy: 2 * .pi)
+            pageTurns[turning.id]?.settlingSince = CACurrentMediaTime()
+        }
+        setNeedsRender()
+    }
+
+    /// Pages in view with their rotation and center.
+    private func shownPages() -> [(id: String, turns: Int, center: CGPoint)] {
+        guard bounds.width > 0, pageFrames.count == pages.count else { return [] }
+        let z = scrollView.zoomScale, o = viewOrigin
+        let visible = CGRect(x: -o.x / z, y: -o.y / z, width: bounds.width / z, height: bounds.height / z)
+        return pages.indices.filter { pageFrames[$0].intersects(visible) }.compactMap { i in
+            pages[i].background.map { (pages[i].id, $0.turns, pageCenter(i)) }
+        }
+    }
+
+    /// Pages turned since `before`, by fingers, a menu, undo or another device, are
+    /// drawn as they were and move to their new place.
+    private func settleTurnedPages(_ before: [(id: String, turns: Int, center: CGPoint)], zoom: CGFloat) {
+        for old in before {
+            guard let i = pages.firstIndex(where: { $0.id == old.id }), let turns = pages[i].background?.turns, turns != old.turns else { continue }
+            var turn = pageTurns[old.id] ?? PageTurn()
+            turn.angle = (turn.angle - CGFloat(turns - old.turns) * .pi / 2).remainder(dividingBy: 2 * .pi)
+            turn.scale *= zoom / scrollView.zoomScale
+            let c = pageCenter(i)
+            turn.shift = CGPoint(x: old.center.x + turn.shift.x - c.x, y: old.center.y + turn.shift.y - c.y)
+            turn.settlingSince = CACurrentMediaTime()
+            pageTurns[old.id] = UIAccessibility.isReduceMotionEnabled ? nil : turn
+        }
+    }
+
+    /// Turns as drawn now; those that are over are dropped.
+    private func currentTurns() -> [String: PageTurn] {
+        guard !pageTurns.isEmpty else { return [:] }
+        let now = CACurrentMediaTime()
+        pageTurns = pageTurns.filter { $0.value.settlingSince.map { now - $0 < Self.settleDuration } ?? true }
+        return pageTurns.mapValues { t in
+            guard let since = t.settlingSince else { return t }
+            let left = pow(1 - (now - since) / Self.settleDuration, 3)
+            return PageTurn(angle: t.angle * left, scale: 1 + (t.scale - 1) * left, shift: CGPoint(x: t.shift.x * left, y: t.shift.y * left))
+        }
+    }
+
+    // MARK: - Page menu (mouse)
+
+    /// Anchors the menu shown where the mouse was clicked.
+    private lazy var menuAnchor: UIButton = {
+        let b = UIButton(frame: .zero)
+        b.showsMenuAsPrimaryAction = true
+        b.preferredMenuElementOrder = .fixed
+        b.isAccessibilityElement = false
+        addSubview(b)
+        sendSubviewToBack(b)
+        return b
+    }()
+
+    /// Right click on an imported page.
+    @objc private func secondaryClick(_ g: UITapGestureRecognizer) { showPageMenu(at: g.location(in: self)) }
+
+    private func showPageMenu(at point: CGPoint) {
+        guard let i = pageIndex(at: convert(point, to: contentView)), pages[i].background != nil, let session else { return }
+        let id = pages[i].id
+        func items(whole: Bool) -> [UIAction] {
+            [("Rotate Right", "rotate.right", 1), ("Rotate Left", "rotate.left", -1)].map { title, symbol, quarters in
+                UIAction(title: title, image: UIImage(systemName: symbol)) { [weak session] _ in
+                    session?.rotatePage(id, by: quarters, wholeDocument: whole)
+                }
+            }
+        }
+        var groups = [UIMenu(title: "Page \(i + 1)", options: .displayInline, children: items(whole: false))]
+        let count = session.documentPageCount(pages[i])
+        if count > 1 { groups.append(UIMenu(title: "All \(count) Pages of This PDF", options: .displayInline, children: items(whole: true))) }
+        menuAnchor.frame = CGRect(origin: point, size: CGSize(width: 1, height: 1))
+        menuAnchor.menu = UIMenu(children: groups)
+        menuAnchor.performPrimaryAction()
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        g is UIRotationGestureRecognizer && (other === scrollView.pinchGestureRecognizer || other === scrollView.panGestureRecognizer)
+    }
+
+    // MARK: - Page layout
 
     /// Pages stacked vertically, centered horizontally on the widest one.
     private static func layoutPages(_ pages: [PageInfo]) -> [CGRect] {
@@ -323,20 +549,22 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     /// Scrolls so page `index` starts at the top.
     func scrollToPage(_ index: Int, animated: Bool) {
-        guard index >= 0, index < pages.count else { return }
+        // With the whole document in view there is nowhere to go.
+        guard index >= 0, index < pages.count, freeSpace.height == 0 else { return }
+        wasMoved = true
         let z = scrollView.zoomScale
-        var y = (pageOrigin(index).y - Self.pageGap / 2) * z
-        y = min(y, max(0, scrollView.contentSize.height - scrollView.bounds.height))
-        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: animated)
+        let y = (pageOrigin(index).y - Self.pageGap / 2) * z
+        scrollView.setContentOffset(reachable(CGPoint(x: scrollView.contentOffset.x, y: y)), animated: animated)
     }
 
     /// Zoom relative to fit-to-width, keeping the center of the view in place.
     func setZoom(relative: CGFloat) {
+        wasMoved = true
         let half = CGPoint(x: bounds.width / 2, y: bounds.height / 2)
         let offset = scrollView.contentOffset, before = scrollView.zoomScale
         scrollView.zoomScale = fitZoom * relative
         let k = scrollView.zoomScale / before
-        scrollView.contentOffset = CGPoint(x: (offset.x + half.x) * k - half.x, y: (offset.y + half.y) * k - half.y)
+        scrollView.contentOffset = reachable(CGPoint(x: (offset.x + half.x) * k - half.x, y: (offset.y + half.y) * k - half.y))
     }
 
     // MARK: - Layout
@@ -355,19 +583,30 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         if contentView.bounds.size == .zero {
             updateContentSize()
             fitZoom = newFit
-            scrollView.minimumZoomScale = newFit * 0.5
-            scrollView.maximumZoomScale = newFit * 6
+            scrollView.minimumZoomScale = newFit * Self.zoomRange.lowerBound
+            scrollView.maximumZoomScale = newFit * Self.zoomRange.upperBound
             scrollView.zoomScale = newFit
         } else if abs(newFit - fitZoom) > 0.0001 {
             let relative = scrollView.zoomScale / fitZoom
             fitZoom = newFit
-            scrollView.minimumZoomScale = newFit * 0.5
-            scrollView.maximumZoomScale = newFit * 6
+            scrollView.minimumZoomScale = newFit * Self.zoomRange.lowerBound
+            scrollView.maximumZoomScale = newFit * Self.zoomRange.upperBound
             scrollView.zoomScale = newFit * relative
         }
-        centerContent()
+        updateInsets()
+        if !wasMoved {
+            // A short document opens in the middle, a long one at its top.
+            scrollView.contentOffset = CGPoint(x: -freeSpace.width / 2, y: -freeSpace.height / 2)
+        }
         setNeedsRender()
     }
+
+    /// The document was scrolled or zoomed since it was opened: it stays where it is.
+    /// (While opening, the view can change size a few times.)
+    private var wasMoved = false
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { wasMoved = true }
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { wasMoved = true }
 
     private func updateContentSize() {
         let z = scrollView.zoomScale
@@ -377,19 +616,41 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         contentView.transform = CGAffineTransform(scaleX: z, y: z)
         contentView.frame.origin = .zero
         scrollView.contentSize = CGSize(width: size.width * z, height: size.height * z)
-        centerContent()
+        updateInsets()
     }
 
-    private func centerContent() {
-        let dx = max(0, (scrollView.bounds.width - scrollView.contentSize.width) / 2)
-        let inset = UIEdgeInsets(top: 0, left: dx, bottom: 0, right: dx)
-        if scrollView.contentInset != inset { scrollView.contentInset = inset }
+    /// Content smaller than the view can be moved anywhere inside it, and stays there.
+    private func updateInsets() {
+        let free = freeSpace
+        // A long column of pages does not drift sideways while scrolling.
+        scrollView.isDirectionalLockEnabled = free.width > 0 && free.height == 0
+        let inset = UIEdgeInsets(top: free.height, left: free.width, bottom: free.height, right: free.width)
+        guard scrollView.contentInset != inset else { return }
+        scrollView.contentInset = inset
+        // Under the fingers the scroll view takes care of the position.
+        if !scrollView.isZooming, !scrollView.isDragging, !scrollView.isZoomBouncing {
+            scrollView.contentOffset = reachable(scrollView.contentOffset)
+        }
+    }
+
+    /// Room left in the view by content smaller than it, in each direction.
+    private var freeSpace: CGSize {
+        let w = scrollView.bounds.width - scrollView.contentSize.width, h = scrollView.bounds.height - scrollView.contentSize.height
+        // Not a rounding error at fit-to-width.
+        return CGSize(width: w > 0.5 ? w : 0, height: h > 0.5 ? h : 0)
+    }
+
+    /// The nearest scroll position the content allows.
+    private func reachable(_ offset: CGPoint) -> CGPoint {
+        let inset = scrollView.contentInset, view = scrollView.bounds.size, content = scrollView.contentSize
+        return CGPoint(x: min(max(offset.x, -inset.left), max(-inset.left, content.width - view.width + inset.right)),
+                       y: min(max(offset.y, -inset.top), max(-inset.top, content.height - view.height + inset.bottom)))
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { contentView }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        centerContent()
+        updateInsets()
         render()
     }
 
@@ -464,38 +725,55 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             return SIMD2(Float((o.x * z + origin.x) * s), Float((o.y * z + origin.y) * s))
         }
 
-        updateDocumentPages(visible: visiblePages, scale: z * s, screenScale: s, package: session.url, offset: offset)
-        for i in visiblePages {
-            if let mesh = backgroundMesh(pages[i]) {
-                frame.draw(mesh, scale: scale, offset: offset(i), ink: false)
-            }
-            for r in documentPages.rasters(for: pages[i]) {
-                frame.drawTexture(r.texture, rect: r.rect, scale: scale, offset: offset(i))
-            }
-            if let mesh = searchMesh(pages[i]) {
-                frame.draw(mesh, scale: scale, offset: offset(i), ink: false)
-            }
+        let turns = currentTurns()
+        if !turns.isEmpty { needsRender = true }
+        func place(_ i: Int) -> PagePlacement {
+            let flat = PagePlacement(scale: scale, offset: offset(i))
+            guard let t = turns[pages[i].id] else { return flat }
+            let size = pageSize(i), center = CGPoint(x: size.width / 2, y: size.height / 2)
+            return flat.turned(by: t.angle, scale: t.scale, from: center,
+                               to: CGPoint(x: center.x + t.shift.x / z, y: center.y + t.shift.y / z))
         }
-        for i in visiblePages {
-            let page = pages[i]
-            let off = offset(i)
-            frame.setScissor(x: Double(off.x), y: Double(off.y),
-                             width: Double(pageSize(i).width * z * s), height: Double(pageSize(i).height * z * s))
+
+        updateDocumentPages(visible: visiblePages, scale: z * s, screenScale: s, package: session.url, offset: offset)
+        // Pages being turned go over their neighbours.
+        let drawn = visiblePages.filter { turns[pages[$0].id] == nil } + visiblePages.filter { turns[pages[$0].id] != nil }
+        for i in drawn {
+            let page = pages[i], at = place(i)
+            frame.resetScissor()
+            if let mesh = backgroundMesh(page) {
+                frame.draw(mesh, at: at, ink: false)
+            }
+            for r in documentPages.rasters(for: page) {
+                let old = r.paper.size, now = pageSize(i)
+                let quarters = (page.background?.turns ?? r.turns) - r.turns
+                let rasterAt = quarters == 0 ? at : at.turned(by: CGFloat(quarters) * .pi / 2,
+                                                              from: CGPoint(x: old.width / 2, y: old.height / 2),
+                                                              to: CGPoint(x: now.width / 2, y: now.height / 2))
+                frame.drawTexture(r.texture, rect: r.rect, at: rasterAt)
+            }
+            if let mesh = searchMesh(page) {
+                frame.draw(mesh, at: at, ink: false)
+            }
+            if turns[page.id] == nil {
+                frame.setScissor(x: Double(at.offset.x), y: Double(at.offset.y),
+                                 width: Double(pageSize(i).width * z * s), height: Double(pageSize(i).height * z * s))
+            }
             if pageMeshes[page.id]?.revision != page.revision {
                 pageMeshes[page.id] = (page.revision, GPUMesh(session.core.pageMesh(page.id), device: renderer.device))
             }
             if let mesh = pageMeshes[page.id]?.mesh {
-                frame.draw(mesh, scale: scale, offset: off, ink: true)
+                frame.draw(mesh, at: at, ink: true)
             }
             if activePage == i, let active = activeMesh {
-                frame.draw(active, scale: scale, offset: off, ink: true)
+                frame.draw(active, at: at, ink: true)
             }
             if selectionPage == i {
                 if selectionDirty {
                     selectionMesh = GPUMesh(session.core.selectionMesh(), device: renderer.device)
                     selectionDirty = false
                 }
-                if let m = selectionMesh { frame.draw(m, scale: scale, offset: off, ink: true) }
+                if let m = selectionMesh { frame.draw(m, at: at, ink: true) }
             }
         }
         frame.resetScissor()
@@ -921,6 +1199,23 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     }
 
     // MARK: - Self test
+
+    /// Two fingers turning by `degrees` in the middle of the view, held for
+    /// `hold` seconds before lifting (the simulator can not be scripted to do it).
+    func simulateTurn(degrees: CGFloat, hold: Double) async {
+        let point = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: contentView)
+        let angle = degrees * .pi / 180
+        turn(.began, angle: 0, velocity: 0, at: point)
+        for i in 1...30 {
+            try? await Task.sleep(for: .milliseconds(16))
+            turn(.changed, angle: angle * CGFloat(i) / 30, velocity: 0, at: point)
+        }
+        try? await Task.sleep(for: .seconds(hold))
+        turn(.ended, angle: angle, velocity: 0, at: point)
+    }
+
+    /// The menu of a right click in the middle of the view.
+    func simulateSecondaryClick() { showPageMenu(at: CGPoint(x: bounds.midX, y: bounds.midY)) }
 
     /// Launch with `-selftest YES`: draws synthetic handwriting-like strokes
     /// (pressure in the range measured on a real Pencil), a highlighter and a
