@@ -30,7 +30,7 @@ struct NotebookFolder: Identifiable, Hashable {
 
     /// A name as it can be used in a path.
     static func clean(_ name: String) -> String {
-        name.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+        name.replacingOccurrences(of: "/", with: "-").components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func contains(_ other: String) -> Bool { other == path || other.hasPrefix(path + "/") }

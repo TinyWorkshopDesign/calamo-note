@@ -10,7 +10,7 @@ struct LibrarySidebar: View {
     /// Paths of the folders shown without those inside, one per line.
     @AppStorage("notation.sidebar.closed") private var closedPaths = ""
     @State private var folderEdit: FolderEdit?
-    @State private var deletedFolder: NotebookFolder?
+    @State private var deletedFolders: FolderDeletion?
     /// Dropped to be made secure.
     @State private var toProtect: [NotebookSummary] = []
 
@@ -58,7 +58,7 @@ struct LibrarySidebar: View {
         .navigationTitle("Library")
         .barTitleFont()
         .navigationBarTitleDisplayMode(.inline)
-        .folderEditing($folderEdit, deleting: $deletedFolder)
+        .folderEditing($folderEdit, deleting: $deletedFolders)
         .protecting($toProtect)
     }
 
@@ -74,7 +74,7 @@ struct LibrarySidebar: View {
                    toggle: { setClosed(f.path, !isClosed) }, drop: { store.drop($0, into: f.path) },
                    dropFiles: { store.take($0, into: f.path) }) { go(.folder(f.path)) }
             .draggable(ListDrag.folder(f.path))
-            .contextMenu { FolderMenu(store: store, folder: f) { folderEdit = $0 } delete: { deletedFolder = $0 } }
+            .contextMenu { FolderMenu(store: store, folder: f) { folderEdit = $0 } delete: { deletedFolders = FolderDeletion(folders: [$0]) } }
     }
 
     private func setClosed(_ path: String, _ isClosed: Bool) {
@@ -83,13 +83,12 @@ struct LibrarySidebar: View {
         withAnimation(.snappy(duration: 0.2)) { closedPaths = paths.sorted().joined(separator: "\n") }
     }
 
-    /// Notebooks go at once, they can be recovered; for a folder it asks.
+    /// Notebooks go at once, they can be recovered; with folders it asks.
     private func delete(_ items: [String]) -> Bool {
         let dropped = store.notebooks(in: items)
-        if !dropped.isEmpty { store.delete(dropped) }
-        let folder = items.lazy.compactMap(ListDrag.folder(in:)).compactMap { path in store.folders.first { $0.path == path } }.first
-        if let folder { deletedFolder = folder }
-        return !dropped.isEmpty || folder != nil
+        let folders = store.folders(in: items)
+        if !folders.isEmpty { deletedFolders = FolderDeletion(folders: folders, notebooks: dropped) } else if !dropped.isEmpty { store.delete(dropped) }
+        return !dropped.isEmpty || !folders.isEmpty
     }
 }
 

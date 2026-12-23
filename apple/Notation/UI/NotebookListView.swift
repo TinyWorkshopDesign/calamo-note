@@ -47,7 +47,7 @@ struct NotebookListView: View {
     @AppStorage("notation.sort") private var sort = NotebookSort.modified
     /// Folder being made or changed.
     @State private var folderEdit: FolderEdit?
-    @State private var deletedFolder: NotebookFolder?
+    @State private var deletedFolders: FolderDeletion?
     @State private var creating = UserDefaults.standard.bool(forKey: "showNew")
     @State private var importing = false
     @State private var scanning = false
@@ -68,8 +68,9 @@ struct NotebookListView: View {
     /// Not under another screen of the navigation.
     @State private var isShown = false
     @State private var testedLibrary = false
+    @State private var testedSelection = false
     @State private var searchShown = false
-    /// Ids of the notebooks selected; nil when not selecting.
+    /// Notebooks and folders selected, as they are dragged (see `ListDrag`); nil when not selecting.
     @State private var selection: Set<String>?
 
     /// Path of the folder, if it is one.
@@ -90,11 +91,14 @@ struct NotebookListView: View {
     }
 
     private var selected: [NotebookSummary] { notebooks.filter { selection?.contains($0.info.id) == true } }
+    private var selectedFolders: [NotebookFolder] { store.folders(in: Array(selection ?? [])) }
+    /// Everything here that can be selected.
+    private var selectable: Set<String> { Set(notebooks.map(\.info.id) + folders.map { ListDrag.folder($0.path) }) }
 
     private var title: String {
         // The title bar stays in sight over an open notebook.
         if isMac, let open = actions.notebookTitle { return open }
-        if let selection { return selection.isEmpty ? loc("Select Notebooks") : selection.count == 1 ? loc("1 Selected") : loc("\(selection.count) Selected") }
+        if let selection { return selection.isEmpty ? loc("Select Items") : selection.count == 1 ? loc("1 Selected") : loc("\(selection.count) Selected") }
         // The search field closes to a button and hides its text.
         if search.isActive { return "\"\(search.text)\"" }
         switch place {
@@ -128,18 +132,18 @@ struct NotebookListView: View {
             switch action {
             case .newNotebook: creating = true
             case .importPDF: importing = true
-            case .newFolder: if canAddFolder { askFolder(for: []) }
+            case .newFolder: if canAddFolder { askFolder() }
             case .find: searchShown = true
             case .settings: showingSettings = true
             case .closeSheets:
                 (creating, importing, scanning, showingSettings, choosingLibrary) = (false, false, false, false, false)
-                (renameTarget, coverTarget, folderEdit, deletedFolder, toProtect) = (nil, nil, nil, nil, [])
+                (renameTarget, coverTarget, folderEdit, deletedFolders, toProtect) = (nil, nil, nil, nil, [])
             }
         }
-        .onChange(of: notebooks.map(\.info.id)) { _, ids in
+        .onChange(of: selectable) { _, items in
             // Those that left, dragged away or changed elsewhere.
             guard let old = selection, !old.isEmpty else { return }
-            let still = old.intersection(ids)
+            let still = old.intersection(items)
             selection = still.isEmpty ? nil : still
         }
         .navigationTitle(title)
@@ -154,7 +158,7 @@ struct NotebookListView: View {
             if place == .main, coverTarget == nil, let title = UserDefaults.standard.string(forKey: "showCover") {
                 coverTarget = list.first { $0.title == title }
             }
-            // `-findText <text>` searches the library, `-selectFirst <n>` selects notebooks.
+            // `-findText <text>` searches the library.
             guard place == .main, !list.isEmpty, !testedLibrary else { return }
             testedLibrary = true
             let d = UserDefaults.standard
@@ -172,7 +176,22 @@ struct NotebookListView: View {
                     try? await Task.sleep(for: .seconds(d.integer(forKey: "openFound")))
                     if let f = search.found.last, let m = f.matches.last { openFound(f.url, FoundText(query: search.text, pageID: m.pageID, hit: m.id)) }
                 }
-                if d.integer(forKey: "selectFirst") > 0 { selection = Set(notebooks.prefix(d.integer(forKey: "selectFirst")).map(\.info.id)) }
+            }
+        }
+        .onReceive(store.$notebooks) { list in
+            // `-selectFirst <n>` and `-selectFolders <n>` select in the list shown (see `-showFolder`).
+            let d = UserDefaults.standard
+            guard place == .main || folder != nil, (folder ?? "") == d.string(forKey: "showFolder") ?? "", !list.isEmpty, !testedSelection else { return }
+            testedSelection = true
+            Task {
+                let (books, places) = (d.integer(forKey: "selectFirst"), d.integer(forKey: "selectFolders"))
+                guard books + places > 0 else { return }
+                selection = Set(notebooks.prefix(books).map(\.info.id) + folders.prefix(places).map { ListDrag.folder($0.path) })
+                // `-moveSelected <folder>`, and `-deleteSelected ask` or `now`.
+                try? await Task.sleep(for: .seconds(1))
+                if let path = d.string(forKey: "moveSelected") { moveSelected(to: path) }
+                if d.string(forKey: "deleteSelected") == "ask" { deleteSelected() }
+                if d.string(forKey: "deleteSelected") == "now" { store.deleteFolders(selectedFolders) }
             }
         }
         .refreshable { store.refresh() }
@@ -213,7 +232,7 @@ struct NotebookListView: View {
         .sheet(item: $coverTarget) { nb in
             CoverSheet(notebook: nb) { store.setCover($0, of: nb) }
         }
-        .folderEditing($folderEdit, deleting: $deletedFolder)
+        .folderEditing($folderEdit, deleting: $deletedFolders)
         .protecting($toProtect)
         .alert("Rename Notebook", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
             TextField("Title", text: $renameText)
@@ -285,9 +304,6 @@ struct NotebookListView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(folders) { folderCard($0) }
                 }
-                // Only notebooks are selected.
-                .disabled(selection != nil)
-                .opacity(selection == nil ? 1 : 0.4)
                 .padding(.horizontal, 28)
                 .padding(.top, place == .main ? 2 : 16)
             }
@@ -300,15 +316,15 @@ struct NotebookListView: View {
             ForEach(list) { nb in
                 let isSelected = selection.map { $0.contains(nb.info.id) }
                 // A selected one takes the others with it.
-                let dragged = isSelected == true ? selected : [nb]
+                let dragged = isSelected == true ? selected : [nb], places = isSelected == true ? selectedFolders : []
                 Button {
-                    if let isSelected { select(nb, !isSelected) } else { open(nb.url) }
+                    if selection != nil { toggle(nb.info.id) } else { open(nb.url) }
                 } label: {
                     NotebookCard(notebook: nb, detail: detail(nb, isMixed: isMixed || self.isMixed), showsCreated: sort == .created, isSelected: isSelected)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected == true ? .isSelected : [])
-                .draggable(ListDrag.notebooks(dragged)) { DraggedNotebooks(notebooks: dragged) }
+                .draggable(isSelected == true ? selectedItem : nb.info.id) { DraggedNotebooks(notebooks: dragged, folders: places) }
                 .contextMenu { if selection == nil { notebookMenu(nb) } }
             }
         }
@@ -358,8 +374,22 @@ struct NotebookListView: View {
         Text(title).appFont(.subheadline, weight: .semibold).foregroundStyle(.secondary)
     }
 
-    private func select(_ nb: NotebookSummary, _ on: Bool) {
-        if on { selection?.insert(nb.info.id) } else { selection?.remove(nb.info.id) }
+    private func toggle(_ item: String) {
+        if selection?.remove(item) == nil { selection?.insert(item) }
+    }
+
+    /// All that is selected, to be dragged.
+    private var selectedItem: String { (selection ?? []).sorted().joined(separator: "\n") }
+
+    private func moveSelected(to path: String) {
+        _ = store.drop([selectedItem], into: path)
+        selection = nil
+    }
+
+    private func deleteSelected() {
+        let folders = selectedFolders
+        // Without asking: notebooks can be recovered as they were.
+        if folders.isEmpty { actOnSelected(store.delete) } else { deletedFolders = FolderDeletion(folders: folders, notebooks: selected) }
     }
 
     /// Does something to the notebooks selected and ends the selection.
@@ -370,7 +400,7 @@ struct NotebookListView: View {
 
     @ToolbarContentBuilder
     private var selectionTools: some ToolbarContent {
-        let all = Set(notebooks.map(\.info.id))
+        let all = selectable
         ToolbarItem(placement: .topBarLeading) {
             Button(selection == all ? "Deselect All" : "Select All") { selection = selection == all ? [] : all }
         }
@@ -379,24 +409,26 @@ struct NotebookListView: View {
         }
     }
 
-    /// What can be done to the notebooks selected, over the bottom of the list.
+    /// What can be done to what is selected, over the bottom of the list.
     private var selectionBar: some View {
-        let items = selected
+        let items = selected, folders = selectedFolders
         let areFavorites = !items.isEmpty && items.allSatisfy(\.info.favorite)
         return HStack(spacing: 0) {
             Menu {
-                FolderMenuItems(store: store, current: folder ?? "") { path in actOnSelected { store.move($0, to: path) } }
-                if place != .main {
+                FolderMenuItems(store: store, current: folder ?? "", isAllowed: { store.canMove(folders, items, into: $0) }, choose: moveSelected)
+                if store.canMove(folders, items, into: "") {
                     Button {
-                        actOnSelected { store.move($0, to: "") }
+                        moveSelected(to: "")
                     } label: {
                         Label("No Folder", systemImage: "tray")
                     }
                 }
-                Button {
-                    askFolder(for: items)
-                } label: {
-                    Label("New Folder…", systemImage: "folder.badge.plus")
+                if store.canGather(folders) {
+                    Button {
+                        askFolder(for: [selectedItem], staysAtTop: !folders.isEmpty)
+                    } label: {
+                        Label("New Folder…", systemImage: "folder.badge.plus")
+                    }
                 }
             } label: {
                 barItem(loc("Move"), icon: "folder")
@@ -406,23 +438,22 @@ struct NotebookListView: View {
             } label: {
                 barItem(areFavorites ? loc("Unfavorite") : loc("Favorite"), icon: areFavorites ? "star.slash" : "star")
             }
+            .notForFolders(folders)
             Button {
                 actOnSelected { toProtect = $0 }
             } label: {
                 barItem(loc("Secure"), icon: "lock")
             }
-            Button(role: .destructive) {
-                // Without asking: they can be recovered.
-                actOnSelected(store.delete)
-            } label: {
+            .notForFolders(folders)
+            Button(role: .destructive, action: deleteSelected) {
                 barItem(loc("Delete"), icon: "trash").foregroundStyle(.red)
             }
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
         .barSurface(Capsule())
-        .disabled(items.isEmpty)
-        .opacity(items.isEmpty ? 0.5 : 1)
+        .disabled(items.isEmpty && folders.isEmpty)
+        .opacity(items.isEmpty && folders.isEmpty ? 0.5 : 1)
         .padding(.bottom, 12)
     }
 
@@ -445,7 +476,7 @@ struct NotebookListView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Button { selection = [] } label: { Label("Select", systemImage: "checkmark.circle") }
-                .disabled(search.isActive || notebooks.isEmpty)
+                .disabled(search.isActive || notebooks.isEmpty && folders.isEmpty)
         }
         if place != .recents {
             ToolbarItem(placement: .primaryAction) {
@@ -480,7 +511,7 @@ struct NotebookListView: View {
                     }
                     if canAddFolder {
                         Button {
-                            askFolder(for: [])
+                            askFolder()
                         } label: {
                             Label("New Folder…", systemImage: "folder.badge.plus")
                         }
@@ -505,14 +536,19 @@ struct NotebookListView: View {
         return "\(nb.info.folder) · \((sort == .created && place != .recents ? nb.info.createdDate : nb.info.modifiedDate).formatted(date: .abbreviated, time: .omitted))"
     }
 
-    private func askFolder(for notebooks: [NotebookSummary]) {
-        folderEdit = FolderEdit(parent: canAddFolder ? folder ?? "" : NotebookFolder.parent(folder ?? ""), notebooks: notebooks)
+    private func askFolder(for items: [String] = [], staysAtTop: Bool = false) {
+        folderEdit = FolderEdit(parent: staysAtTop ? "" : canAddFolder ? folder ?? "" : NotebookFolder.parent(folder ?? ""), items: items, staysAtTop: staysAtTop)
     }
 
     private func folderCard(_ f: NotebookFolder) -> some View {
-        FolderCard(folder: f, showsParent: place == .main)
-            .draggable(ListDrag.folder(f.path))
-            .contextMenu { FolderMenu(store: store, folder: f) { folderEdit = $0 } delete: { deletedFolder = $0 } }
+        let item = ListDrag.folder(f.path), isSelected = selection.map { $0.contains(item) }
+        return FolderCard(folder: f, showsParent: place == .main, isSelected: isSelected) { toggle(item) }
+            .draggable(isSelected == true ? selectedItem : item) {
+                DraggedNotebooks(notebooks: isSelected == true ? selected : [], folders: isSelected == true ? selectedFolders : [f])
+            }
+            .contextMenu {
+                if selection == nil { FolderMenu(store: store, folder: f) { folderEdit = $0 } delete: { deletedFolders = FolderDeletion(folders: [$0]) } }
+            }
     }
 
     @ViewBuilder
@@ -543,7 +579,7 @@ struct NotebookListView: View {
                 }
             }
             Button {
-                askFolder(for: [nb])
+                askFolder(for: [nb.info.id])
             } label: {
                 Label("New Folder…", systemImage: "folder.badge.plus")
             }
@@ -561,6 +597,13 @@ struct NotebookListView: View {
         } label: {
             Label("Delete", systemImage: "trash")
         }
+    }
+}
+
+private extension View {
+    /// Folders can not be favorites or secure.
+    func notForFolders(_ folders: [NotebookFolder]) -> some View {
+        disabled(!folders.isEmpty).opacity(folders.isEmpty ? 1 : 0.35)
     }
 }
 

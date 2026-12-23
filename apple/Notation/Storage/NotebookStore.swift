@@ -522,15 +522,28 @@ final class NotebookStore: ObservableObject {
     /// Whether a folder can go inside another ("" = at the top).
     func canMove(_ folder: NotebookFolder, into parent: String) -> Bool {
         guard folder.parent != parent, !folder.contains(parent) else { return false }
-        let levels = folders.filter { folder.contains($0.path) }.map { NotebookFolder.depth($0.path) }.max() ?? 1
-        return NotebookFolder.depth(parent) + levels - NotebookFolder.depth(folder.path) + 1 <= NotebookFolder.maxDepth
+        return NotebookFolder.depth(parent) + levels(of: folder) <= NotebookFolder.maxDepth
     }
+
+    /// 1: no folder inside; 2: one level of them.
+    private func levels(of folder: NotebookFolder) -> Int {
+        (descendants(of: folder.path).map { NotebookFolder.depth($0.path) }.max() ?? NotebookFolder.depth(folder.path)) - NotebookFolder.depth(folder.path) + 1
+    }
+
+    /// Whether all of these can be inside `parent` afterwards, and some are not yet.
+    func canMove(_ moved: [NotebookFolder], _ items: [NotebookSummary], into parent: String) -> Bool {
+        let away = moved.filter { $0.parent != parent }
+        return away.allSatisfy { canMove($0, into: parent) } && !moved.contains { $0.contains(parent) }
+            && (!away.isEmpty || items.contains { $0.info.folder != parent })
+    }
+
+    /// Whether they can all go inside a new folder.
+    func canGather(_ moved: [NotebookFolder]) -> Bool { moved.allSatisfy { levels(of: $0) < NotebookFolder.maxDepth } }
 
     /// Notebooks and folders (see `ListDrag`) dropped on a folder ("" = no folder).
     func drop(_ items: [String], into path: String) -> Bool {
         var accepted = false
-        for dragged in items.compactMap(ListDrag.folder(in:)) {
-            guard let f = folders.first(where: { $0.path == dragged }), canMove(f, into: path) else { continue }
+        for f in folders(in: items) where canMove(f, into: path) {
             change(f, name: f.name, parent: path, color: f.color, symbol: f.symbol)
             accepted = true
         }
@@ -542,12 +555,13 @@ final class NotebookStore: ObservableObject {
     /// The notebooks in a folder and in those inside it.
     func contents(of folder: NotebookFolder) -> [NotebookSummary] { notebooks.filter { folder.contains($0.info.folder) } }
 
-    /// Removes a folder and those inside it; their notebooks go among the deleted
+    /// Removes folders and those inside them; their notebooks go among the deleted
     /// ones and keep their folder, which comes back with them.
-    func deleteFolder(_ folder: NotebookFolder) {
-        let gone = [folder] + descendants(of: folder.path)
-        for item in contents(of: folder) { edit(item) { $0.setDeleted(.now) } }
-        changeLibrary(gone.map { .listed($0.path, false) } + (folder.parent.isEmpty ? [] : listing(folder.parent)))
+    func deleteFolders(_ list: [NotebookFolder]) {
+        let gone = list.flatMap { [$0] + descendants(of: $0.path) }
+        for item in list.flatMap(contents(of:)) { edit(item) { $0.setDeleted(.now) } }
+        let outside = Set(list.map(\.parent)).filter { parent in !parent.isEmpty && !list.contains { $0.contains(parent) } }
+        changeLibrary(gone.map { .listed($0.path, false) } + outside.sorted().flatMap(listing))
         refresh()
     }
 
@@ -880,6 +894,13 @@ final class NotebookStore: ObservableObject {
     func notebooks(in items: [String]) -> [NotebookSummary] {
         let ids = Set(items.flatMap(ListDrag.notebooks(in:)))
         return notebooks.filter { ids.contains($0.info.id) }
+    }
+
+    /// The folders among dragged items. One that is inside another of them goes with it.
+    func folders(in items: [String]) -> [NotebookFolder] {
+        let paths = Set(items.flatMap(ListDrag.folders(in:)))
+        guard !paths.isEmpty else { return [] }
+        return folders.filter { f in paths.contains(f.path) && !NotebookFolder.chain(f.path).dropLast().contains(where: paths.contains) }
     }
 
     // MARK: - Deleting
