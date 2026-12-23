@@ -24,22 +24,22 @@ enum NotebookSort: String, CaseIterable, Identifiable {
 
 /// A folder pushed on the navigation stack.
 struct FolderRoute: Hashable {
-    var name: String
+    var path: String
 }
 
-/// The notebooks of a folder; without one, all folders and the notebooks in none.
+/// The folders and notebooks in a folder; without one, those in none.
 struct NotebookListView: View {
     @EnvironmentObject private var store: NotebookStore
+    /// Path of the folder.
     var folder: String?
     var open: (URL) -> Void
+    /// Shows another folder ("" = the main list).
+    var go: (String) -> Void = { _ in }
 
     @AppStorage("notation.sort") private var sort = NotebookSort.modified
-    /// Asking for a new folder's name; the notebook, if any, goes into it.
-    @State private var addingFolder = false
-    @State private var folderName = ""
-    @State private var folderFor: NotebookSummary?
-    @State private var renamedFolder: String?
-    @State private var deletedFolder: String?
+    /// Folder being made or changed.
+    @State private var folderEdit: FolderEdit?
+    @State private var deletedFolder: NotebookFolder?
     @State private var creating = UserDefaults.standard.bool(forKey: "showNew")
     @State private var importing = false
     @State private var scanning = false
@@ -53,7 +53,8 @@ struct NotebookListView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 28)]
 
-    private var folders: [String] { folder == nil ? store.folders : [] }
+    private var folders: [NotebookFolder] { store.subfolders(of: folder ?? "") }
+    private var canAddFolder: Bool { NotebookFolder.depth(folder ?? "") < NotebookFolder.maxDepth }
     private var notebooks: [NotebookSummary] {
         sort.sorted(store.notebooks.filter { $0.info.folder == folder ?? "" })
     }
@@ -67,6 +68,12 @@ struct NotebookListView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 28)
+                    .padding(.top, 4)
+            }
+            if let folder {
+                FolderBreadcrumb(path: folder, go: go)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
                     .padding(.top, 4)
             }
             if store.location != nil && notebooks.isEmpty && folders.isEmpty {
@@ -84,7 +91,7 @@ struct NotebookListView: View {
             }
             if !folders.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16)], alignment: .leading, spacing: 16) {
-                    ForEach(folders, id: \.self) { folderCard($0) }
+                    ForEach(folders) { folderCard($0) }
                 }
                 .padding(.horizontal, 28)
                 .padding(.top, 16)
@@ -103,7 +110,7 @@ struct NotebookListView: View {
             }
             .padding(28)
         }
-        .navigationTitle(folder ?? "Notebooks")
+        .navigationTitle(folder.map(NotebookFolder.name) ?? "Notebooks")
         .toolbar {
             if folder == nil, UIApplication.shared.supportsAlternateIcons {
                 ToolbarItem(placement: .primaryAction) {
@@ -138,7 +145,7 @@ struct NotebookListView: View {
                             Label("Scan Document…", systemImage: "doc.viewfinder")
                         }
                     }
-                    if folder == nil {
+                    if canAddFolder {
                         Button {
                             askFolder(for: nil)
                         } label: {
@@ -191,24 +198,16 @@ struct NotebookListView: View {
         .sheet(item: $coverTarget) { nb in
             CoverSheet(notebook: nb) { store.setCover($0, of: nb) }
         }
-        .alert("New Folder", isPresented: $addingFolder) {
-            TextField("Name", text: $folderName)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") {
-                if let name = store.addFolder(folderName), let nb = folderFor { store.move([nb], to: name) }
-            }
-        }
-        .alert("Rename Folder", isPresented: Binding(get: { renamedFolder != nil }, set: { if !$0 { renamedFolder = nil } })) {
-            TextField("Name", text: $folderName)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") { if let f = renamedFolder { store.renameFolder(f, to: folderName) } }
-        }
-        .confirmationDialog("Delete the folder \"\(deletedFolder ?? "")\"?",
+        .sheet(item: $folderEdit) { FolderSheet(edit: $0) }
+        .confirmationDialog("Delete the folder \"\(deletedFolder?.name ?? "")\"?",
                             isPresented: Binding(get: { deletedFolder != nil }, set: { if !$0 { deletedFolder = nil } }),
                             titleVisibility: .visible) {
             Button("Delete Folder", role: .destructive) { if let f = deletedFolder { store.deleteFolder(f) } }
         } message: {
-            Text("Its notebooks are kept, outside any folder.")
+            if let f = deletedFolder {
+                let what = store.subfolders(of: f.path).isEmpty ? "Its notebooks are kept" : "The folders inside go too; all notebooks are kept"
+                Text(f.parent.isEmpty ? "\(what), outside any folder." : "\(what), in \"\(NotebookFolder.name(f.parent))\".")
+            }
         }
         .alert("Rename Notebook", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
             TextField("Title", text: $renameText)
@@ -229,45 +228,44 @@ struct NotebookListView: View {
     }
 
     private func askFolder(for notebook: NotebookSummary?) {
-        folderFor = notebook
-        folderName = ""
-        addingFolder = true
+        folderEdit = FolderEdit(parent: canAddFolder ? folder ?? "" : NotebookFolder.parent(folder ?? ""), notebook: notebook)
     }
 
-    private func folderCard(_ name: String) -> some View {
-        let count = store.notebooks.reduce(0) { $0 + ($1.info.folder == name ? 1 : 0) }
-        return NavigationLink(value: FolderRoute(name: name)) {
-            HStack(spacing: 12) {
-                Image(systemName: "folder.fill").font(.title2).foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.headline).lineLimit(1)
-                    Text("\(count) \(count == 1 ? "notebook" : "notebooks")").font(.caption).foregroundStyle(.secondary)
+    private func folderCard(_ f: NotebookFolder) -> some View {
+        FolderCard(folder: f)
+            .draggable(ListDrag.folder(f.path))
+            .contextMenu {
+                Button {
+                    folderEdit = FolderEdit(folder: f)
+                } label: {
+                    Label("Edit Folder…", systemImage: "pencil")
                 }
-                Spacer(minLength: 0)
+                if NotebookFolder.depth(f.path) < NotebookFolder.maxDepth {
+                    Button {
+                        folderEdit = FolderEdit(parent: f.path)
+                    } label: {
+                        Label("New Folder Inside…", systemImage: "folder.badge.plus")
+                    }
+                }
+                let places = store.subfolders(of: "").filter { store.canMove(f, into: $0.path) }
+                if !places.isEmpty || !f.parent.isEmpty {
+                    Menu {
+                        ForEach(places) { p in
+                            Button(p.name) { _ = store.drop([ListDrag.folder(f.path)], into: p.path) }
+                        }
+                        if !f.parent.isEmpty {
+                            Button("No Folder") { _ = store.drop([ListDrag.folder(f.path)], into: "") }
+                        }
+                    } label: {
+                        Label("Move to Folder", systemImage: "folder")
+                    }
+                }
+                Button(role: .destructive) {
+                    deletedFolder = f
+                } label: {
+                    Label("Delete Folder", systemImage: "trash")
+                }
             }
-            .padding(14)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .dropDestination(for: String.self) { ids, _ in
-            let dropped = store.notebooks.filter { ids.contains($0.info.id) }
-            store.move(dropped, to: name)
-            return !dropped.isEmpty
-        }
-        .contextMenu {
-            Button {
-                folderName = name
-                renamedFolder = name
-            } label: {
-                Label("Rename", systemImage: "pencil")
-            }
-            Button(role: .destructive) {
-                deletedFolder = name
-            } label: {
-                Label("Delete Folder", systemImage: "trash")
-            }
-        }
     }
 
     @ViewBuilder
@@ -284,9 +282,7 @@ struct NotebookListView: View {
             Label("Cover…", systemImage: "book.closed")
         }
         Menu {
-            ForEach(store.folders.filter { $0 != nb.info.folder }, id: \.self) { f in
-                Button(f) { store.move([nb], to: f) }
-            }
+            FolderMenuItems(store: store, current: nb.info.folder) { store.move([nb], to: $0) }
             if !nb.info.folder.isEmpty {
                 Button {
                     store.move([nb], to: "")

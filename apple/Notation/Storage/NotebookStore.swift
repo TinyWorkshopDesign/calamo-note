@@ -51,6 +51,9 @@ final class NotebookStore: ObservableObject {
     private var metadataQuery: NSMetadataQuery?
     private var rootPresenter: FolderPresenter?
     private var refreshScheduled = false
+    /// Refreshes are numbered: one that ends after a newer one is dropped.
+    private var lastRefresh = 0
+    private var appliedRefresh = 0
     /// Rendered covers and first pages, keyed by package URL; reused while `Thumbnails.key` is unchanged.
     private var thumbnails: [URL: (key: String, image: UIImage, isCover: Bool)] = [:]
 
@@ -123,11 +126,15 @@ final class NotebookStore: ObservableObject {
         guard let root = rootURL else { return }
         let ext = Core.packageExtension
         let cached = thumbnails
+        lastRefresh += 1
+        let number = lastRefresh
         Task.detached(priority: .userInitiated) {
             var found: [NotebookSummary] = []
             var rendered: [URL: (key: String, image: UIImage, isCover: Bool)] = [:]
+            var entries: [String: FolderLibrary.Entry]?
             var error: NSError?
             NSFileCoordinator().coordinate(readingItemAt: root, options: [], error: &error) { url in
+                entries = FolderLibrary.read(url)
                 let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
                 for item in items where item.pathExtension == ext {
                     let packageURL = root.appendingPathComponent(item.lastPathComponent, isDirectory: true)
@@ -148,62 +155,164 @@ final class NotebookStore: ObservableObject {
             found.sort { $0.info.modified > $1.info.modified }
             let result = found
             let images = rendered
+            let folders = entries
             await MainActor.run {
+                guard number > self.appliedRefresh else { return }
+                self.appliedRefresh = number
+                if let folders { self.library = folders }
                 self.thumbnails = images
                 self.notebooks = result
+                if folders != nil { self.adoptOldFolders() }
             }
         }
     }
 
     // MARK: - Folders
 
-    private static let foldersKey = "notation.folders"
-    /// Folders made or used on this device: kept in the list even when empty.
-    @Published private var rememberedFolders = Set(UserDefaults.standard.stringArray(forKey: foldersKey) ?? []) {
-        didSet { UserDefaults.standard.set(rememberedFolders.sorted(), forKey: Self.foldersKey) }
+    /// Folders are names in the notebooks' own logs; those listed when empty, colors
+    /// and symbols are in the library beside them (see docs/file-format.md).
+    @Published private var library: [String: FolderLibrary.Entry] = [:]
+    /// Where empty folders were remembered before the library, on the device only.
+    private static let oldFoldersKey = "notation.folders"
+
+    /// Every folder, each followed by those inside it.
+    var folders: [NotebookFolder] {
+        let used = library.values.filter(\.listed).map(\.path) + notebooks.map(\.info.folder)
+        return Set(used.flatMap(NotebookFolder.chain)).map { path in
+            let entry = library[path]
+            return NotebookFolder(path: path, color: entry?.color ?? "", symbol: entry?.symbol ?? "")
+        }
+        .sorted { a, b in
+            let (x, y) = (a.path.split(separator: "/"), b.path.split(separator: "/"))
+            for (i, j) in zip(x, y) where i != j {
+                let order = String(i).localizedStandardCompare(String(j))
+                return order == .orderedSame ? i < j : order == .orderedAscending
+            }
+            return x.count < y.count
+        }
     }
 
-    /// Every folder, by name. Folders are a property of the notebooks (see
-    /// docs/file-format.md), so those of other devices appear with their notebooks.
-    var folders: [String] {
-        rememberedFolders.union(notebooks.map(\.info.folder)).subtracting([""])
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    /// The folders right inside one ("" = at the top).
+    func subfolders(of path: String) -> [NotebookFolder] { folders.filter { $0.parent == path } }
+
+    /// The folders inside one, at any level.
+    func descendants(of path: String) -> [NotebookFolder] { folders.filter { $0.path.hasPrefix(path + "/") } }
+
+    /// The folder with this path, whatever the case.
+    func folder(named path: String, except: String? = nil) -> NotebookFolder? {
+        folders.first { $0.path != except && $0.path.localizedCaseInsensitiveCompare(path) == .orderedSame }
     }
 
-    /// Adds an empty folder; returns its name as listed (nil if the name is empty).
+    /// Adds an empty folder; returns the path of it, or of one that already has
+    /// that name (nil if the name is empty).
     @discardableResult
-    func addFolder(_ name: String) -> String? {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+    func addFolder(_ name: String, in parent: String = "", color: String = "", symbol: String = "") -> String? {
+        let clean = NotebookFolder.clean(name)
         guard !clean.isEmpty else { return nil }
-        if let same = folders.first(where: { $0.localizedCaseInsensitiveCompare(clean) == .orderedSame }) { return same }
-        rememberedFolders.insert(clean)
-        return clean
+        let path = NotebookFolder.join(parent, clean)
+        if let same = folder(named: path) { return same.path }
+        changeLibrary(listing(path) + [.style(path, color: color, symbol: symbol)])
+        return path
     }
 
     /// Files notebooks in a folder ("" = none).
     func move(_ items: [NotebookSummary], to folder: String) {
-        if !folder.isEmpty { rememberedFolders.insert(folder) }
-        // Stay listed when the last notebook leaves.
-        rememberedFolders.formUnion(items.map(\.info.folder).filter { !$0.isEmpty })
-        for item in items where item.info.folder != folder {
-            edit(item) { $0.setFolder(folder) }
-        }
+        // Folders stay listed when the last notebook leaves.
+        let involved = Set([folder] + items.map(\.info.folder)).subtracting([""])
+        changeLibrary(involved.sorted().flatMap(listing))
+        file(items, in: folder)
         refresh()
     }
 
-    /// Renames a folder; the name of another folder merges the two.
-    func renameFolder(_ folder: String, to name: String) {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
-        guard !clean.isEmpty, clean != folder else { return }
-        let other = folders.first { $0 != folder && $0.localizedCaseInsensitiveCompare(clean) == .orderedSame }
-        move(notebooks.filter { $0.info.folder == folder }, to: other ?? clean)
-        rememberedFolders.remove(folder)
+    /// Changes a folder. Its new name or place moves what is inside; if another
+    /// folder is there already, the two become one.
+    func change(_ folder: NotebookFolder, name: String, parent: String, color: String, symbol: String) {
+        let clean = NotebookFolder.clean(name)
+        guard !clean.isEmpty else { return }
+        let target = NotebookFolder.join(parent, clean)
+        if target == folder.path {
+            if (color, symbol) != (folder.color, folder.symbol) {
+                changeLibrary(listing(folder.path) + [.style(folder.path, color: color, symbol: symbol)])
+            }
+            return
+        }
+        guard !target.hasPrefix(folder.path + "/") else { return }
+        let old = [folder] + descendants(of: folder.path)
+        let others = folders.filter { !folder.contains($0.path) }
+        var changes: [FolderLibrary.Change] = []
+        var moved: [String: String] = [:]
+        for f in old {
+            let suffix = String(f.path.dropFirst(folder.path.count))
+            let wanted = (moved[folder.path] ?? target) + suffix
+            let same = others.first { $0.path.localizedCaseInsensitiveCompare(wanted) == .orderedSame }
+            let new = same?.path ?? wanted
+            moved[f.path] = new
+            if same == nil {
+                let style = f == folder ? (color, symbol) : (f.color, f.symbol)
+                changes += listing(new) + [.style(new, color: style.0, symbol: style.1)]
+            }
+            changes.append(.listed(f.path, false))
+        }
+        changeLibrary(changes)
+        for (from, to) in moved { file(notebooks.filter { $0.info.folder == from }, in: to) }
+        refresh()
     }
 
-    /// Removes a folder; its notebooks are kept, outside any folder.
-    func deleteFolder(_ folder: String) {
-        move(notebooks.filter { $0.info.folder == folder }, to: "")
-        rememberedFolders.remove(folder)
+    /// Whether a folder can go inside another ("" = at the top).
+    func canMove(_ folder: NotebookFolder, into parent: String) -> Bool {
+        guard folder.parent != parent, !folder.contains(parent) else { return false }
+        let levels = folders.filter { folder.contains($0.path) }.map { NotebookFolder.depth($0.path) }.max() ?? 1
+        return NotebookFolder.depth(parent) + levels - NotebookFolder.depth(folder.path) + 1 <= NotebookFolder.maxDepth
+    }
+
+    /// Notebooks and folders (see `ListDrag`) dropped on a folder ("" = no folder).
+    func drop(_ items: [String], into path: String) -> Bool {
+        var accepted = false
+        for dragged in items.compactMap(ListDrag.folder(in:)) {
+            guard let f = folders.first(where: { $0.path == dragged }), canMove(f, into: path) else { continue }
+            change(f, name: f.name, parent: path, color: f.color, symbol: f.symbol)
+            accepted = true
+        }
+        let ids = Set(items)
+        let dropped = notebooks.filter { ids.contains($0.info.id) && $0.info.folder != path }
+        if !dropped.isEmpty { move(dropped, to: path) }
+        return accepted || !dropped.isEmpty
+    }
+
+    /// Removes a folder and those inside it; the notebooks go to the folder it was in.
+    func deleteFolder(_ folder: NotebookFolder) {
+        let gone = [folder] + descendants(of: folder.path)
+        changeLibrary(gone.map { .listed($0.path, false) } + (folder.parent.isEmpty ? [] : listing(folder.parent)))
+        file(notebooks.filter { folder.contains($0.info.folder) }, in: folder.parent)
+        refresh()
+    }
+
+    private func file(_ items: [NotebookSummary], in folder: String) {
+        for item in items where item.info.folder != folder { edit(item) { $0.setFolder(folder) } }
+    }
+
+    /// Changes that list a folder and those it is in, where they are not yet.
+    private func listing(_ path: String) -> [FolderLibrary.Change] {
+        NotebookFolder.chain(path).filter { library[$0]?.listed != true }.map { .listed($0, true) }
+    }
+
+    private func changeLibrary(_ changes: [FolderLibrary.Change]) {
+        guard let root = rootURL, !changes.isEmpty else { return }
+        do {
+            try FolderLibrary.write(changes, in: root)
+            if let entries = FolderLibrary.read(root) { library = entries }
+            // What refreshes already running have read is older than this.
+            appliedRefresh = lastRefresh
+            scheduleRefresh()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func adoptOldFolders() {
+        guard let old = UserDefaults.standard.stringArray(forKey: Self.oldFoldersKey) else { return }
+        changeLibrary(old.map(NotebookFolder.clean).filter { !$0.isEmpty }.flatMap(listing))
+        UserDefaults.standard.removeObject(forKey: Self.oldFoldersKey)
     }
 
     // MARK: - Notebooks

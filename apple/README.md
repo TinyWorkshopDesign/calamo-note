@@ -18,6 +18,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
 | `Notation/UI/NotebookBar.swift` | the bars floating over an open notebook |
+| `Notation/Storage/FolderLibrary.swift`, `Notation/UI/FolderViews.swift` | folders of the list: log beside the notebooks, cards, editing |
 | `Notation/Canvas/Covers.swift`, `Notation/UI/CoverPicker.swift`, `Notation/UI/CoverZoom.swift` | notebook covers: title over the core's drawing, choice |
 | `Notation/Canvas/Renderer.swift` | Metal: `CAMetalLayer`, 4x MSAA, depth test per stroke, shader compiled at runtime |
 | `Notation/UI/` | notebook list, bars, tool presets, choice of the app icon |
@@ -101,7 +102,8 @@ To enable it:
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
-| `-showFolder <name>` | open that folder in the list |
+| `-showFolder <path>` | open that folder in the list, e.g. `School/Physics` |
+| `-folderDemo YES` | make some folders with colors and symbols |
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
 | `-testTool <kind>` | select a tool, e.g. `eraser` or `lasso` |
 | `-showOptions YES` | open the options of the selected tool |
@@ -164,12 +166,16 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
 
 ## Notebook list
 
-- Folders (one level): New Folder in the + menu; drag a notebook onto a folder
-  or use Move to Folder in its menu. A notebook created or imported inside a
-  folder goes there. Renaming a folder to the name of another merges them;
-  deleting one keeps its notebooks, outside any folder. The folder is stored in
-  the notebook's log, so it syncs with it and packages never move on disk;
-  empty folders are only remembered on the device.
+- Folders, in two levels, each with a color and a symbol: New Folder in the +
+  menu, Edit Folder in a folder's menu. Drag notebooks and folders onto a folder,
+  or onto the path shown at the top of one to take them out; or use Move to
+  Folder in their menu. A notebook created or imported inside a folder goes
+  there. Giving a folder the name of another in the same place merges them;
+  deleting one deletes those inside it and keeps the notebooks, in the folder it
+  was in.
+- The folder of a notebook is stored in its log, so it syncs with it and packages
+  never move on disk. Empty folders, colors and symbols are in the library log
+  beside the notebooks (`Storage/FolderLibrary.swift`), which syncs too.
 - Sort menu: last modified, date created or title. Moving a notebook to a
   folder does not count as a modification.
 

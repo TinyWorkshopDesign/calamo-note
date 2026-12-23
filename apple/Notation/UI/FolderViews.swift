@@ -1,0 +1,316 @@
+import SwiftUI
+
+/// Pictures a folder can have. The names are those of the file format.
+enum FolderSymbol: String, CaseIterable, Identifiable {
+    case book, school, science, math, language, history, music, art, work, home, travel, idea, heart, star, code, sport, health, food, money, archive
+    var id: String { rawValue }
+
+    var systemName: String {
+        switch self {
+        case .book: return "book.fill"
+        case .school: return "graduationcap.fill"
+        case .science: return "atom"
+        case .math: return "function"
+        case .language: return "character.bubble.fill"
+        case .history: return "building.columns.fill"
+        case .music: return "music.note"
+        case .art: return "paintpalette.fill"
+        case .work: return "briefcase.fill"
+        case .home: return "house.fill"
+        case .travel: return "airplane"
+        case .idea: return "lightbulb.fill"
+        case .heart: return "heart.fill"
+        case .star: return "star.fill"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .sport: return "figure.run"
+        case .health: return "cross.fill"
+        case .food: return "fork.knife"
+        case .money: return "creditcard.fill"
+        case .archive: return "archivebox.fill"
+        }
+    }
+}
+
+enum FolderColor {
+    /// The first is the app's own color.
+    static let all: [(hex: String, name: String)] = [
+        ("", "Default"), ("#c0392b", "Red"), ("#d9772b", "Orange"), ("#c79a1e", "Yellow"), ("#2f8f5b", "Green"),
+        ("#2a8c99", "Teal"), ("#4a55c0", "Indigo"), ("#8547a8", "Purple"), ("#d0608f", "Pink"), ("#8a6242", "Brown"), ("#66707a", "Gray"),
+    ]
+
+    static func color(_ hex: String) -> Color {
+        guard hex.count == 7, hex.hasPrefix("#"), let rgb = UInt32(hex.dropFirst(), radix: 16) else { return .accentColor }
+        return Color(rgba: rgb << 8 | 0xFF)
+    }
+}
+
+/// A folder in its color, with its symbol on it.
+struct FolderIcon: View {
+    var color: String
+    var symbol: String
+    /// Height of the folder.
+    var size: CGFloat
+
+    var body: some View {
+        Image(systemName: "folder.fill")
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(FolderColor.color(color))
+            .overlay {
+                if let s = FolderSymbol(rawValue: symbol) {
+                    Image(systemName: s.systemName)
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(.white)
+                        .frame(width: size * 0.52, height: size * 0.44)
+                        .offset(y: size * 0.09)
+                }
+            }
+            .frame(width: size * 1.25, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// What is dragged in the list: the id of a notebook, or a folder.
+enum ListDrag {
+    private static let prefix = "folder:"
+    static func folder(_ path: String) -> String { prefix + path }
+    static func folder(in item: String) -> String? { item.hasPrefix(prefix) ? String(item.dropFirst(prefix.count)) : nil }
+}
+
+struct FolderCard: View {
+    @EnvironmentObject private var store: NotebookStore
+    var folder: NotebookFolder
+    @State private var targeted = false
+
+    var body: some View {
+        NavigationLink(value: FolderRoute(path: folder.path)) {
+            HStack(spacing: 14) {
+                FolderIcon(color: folder.color, symbol: folder.symbol, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folder.name).font(.headline).lineLimit(1)
+                    Text(contents).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FolderColor.color(folder.color), lineWidth: targeted ? 2.5 : 0))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dropDestination(for: String.self) { items, _ in store.drop(items, into: folder.path) } isTargeted: { targeted = $0 }
+    }
+
+    private var contents: String {
+        let count = store.notebooks.reduce(0) { $0 + (folder.contains($1.info.folder) ? 1 : 0) }
+        let inside = store.subfolders(of: folder.path).count
+        let notebooks = "\(count) \(count == 1 ? "notebook" : "notebooks")"
+        return inside == 0 ? notebooks : "\(inside) \(inside == 1 ? "folder" : "folders") · \(notebooks)"
+    }
+}
+
+/// Where the shown folder is: each step goes there, and takes what is dropped on it.
+struct FolderBreadcrumb: View {
+    @EnvironmentObject private var store: NotebookStore
+    var path: String
+    var go: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            step("", name: "Notebooks")
+            ForEach(NotebookFolder.chain(path), id: \.self) { p in
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                if p == path {
+                    Text(NotebookFolder.name(p)).lineLimit(1).foregroundStyle(.secondary)
+                } else {
+                    step(p, name: NotebookFolder.name(p))
+                }
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private func step(_ p: String, name: String) -> some View {
+        BreadcrumbStep(name: name) { go(p) } drop: { store.drop($0, into: p) }
+    }
+}
+
+private struct BreadcrumbStep: View {
+    var name: String
+    var go: () -> Void
+    var drop: ([String]) -> Bool
+    @State private var targeted = false
+
+    var body: some View {
+        Button(name, action: go)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.accentColor.opacity(targeted ? 0.25 : 0), in: Capsule())
+            .contentShape(Capsule())
+            .dropDestination(for: String.self) { items, _ in drop(items) } isTargeted: { targeted = $0 }
+    }
+}
+
+/// Folders as menu items, those with others inside as submenus.
+struct FolderMenuItems: View {
+    var store: NotebookStore
+    /// Not offered: where the item already is.
+    var current: String
+    var choose: (String) -> Void
+
+    var body: some View {
+        ForEach(store.subfolders(of: "")) { f in
+            let inside = store.descendants(of: f.path)
+            if inside.isEmpty {
+                item(f, title: f.name)
+            } else {
+                Menu {
+                    item(f, title: f.name)
+                    Divider()
+                    ForEach(inside) { item($0, title: String($0.path.dropFirst(f.path.count + 1))) }
+                } label: {
+                    label(f, title: f.name)
+                }
+            }
+        }
+    }
+
+    private func item(_ f: NotebookFolder, title: String) -> some View {
+        Button { choose(f.path) } label: { label(f, title: title) }
+            .disabled(f.path == current)
+    }
+
+    private func label(_ f: NotebookFolder, title: String) -> some View {
+        Label(title, systemImage: FolderSymbol(rawValue: f.symbol)?.systemName ?? "folder")
+    }
+}
+
+/// What the folder sheet is for.
+struct FolderEdit: Identifiable {
+    let id = UUID()
+    /// nil: a new one.
+    var folder: NotebookFolder?
+    /// Where a new one is proposed.
+    var parent = ""
+    /// Goes into the new folder.
+    var notebook: NotebookSummary?
+}
+
+/// Makes a folder, or changes its name, place, color and symbol.
+struct FolderSheet: View {
+    @EnvironmentObject private var store: NotebookStore
+    @Environment(\.dismiss) private var dismiss
+    var edit: FolderEdit
+    @State private var name: String
+    @State private var parent: String
+    @State private var color: String
+    @State private var symbol: String
+    @FocusState private var naming: Bool
+
+    init(edit: FolderEdit) {
+        self.edit = edit
+        _name = State(initialValue: edit.folder?.name ?? "")
+        _parent = State(initialValue: edit.folder?.parent ?? edit.parent)
+        _color = State(initialValue: edit.folder?.color ?? "")
+        _symbol = State(initialValue: edit.folder?.symbol ?? "")
+    }
+
+    /// A folder with others inside stays at the top.
+    private var places: [NotebookFolder] {
+        if let f = edit.folder, !store.subfolders(of: f.path).isEmpty { return [] }
+        return store.subfolders(of: "").filter { $0.path != edit.folder?.path }
+    }
+
+    private var target: String { NotebookFolder.join(parent, NotebookFolder.clean(name)) }
+    /// Another folder that already has this name in this place.
+    private var existing: NotebookFolder? { store.folder(named: target, except: edit.folder?.path) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 18) {
+                        FolderIcon(color: color, symbol: symbol, size: 52)
+                        TextField("Name", text: $name)
+                            .font(.title3)
+                            .focused($naming)
+                            .submitLabel(.done)
+                            .onSubmit(save)
+                    }
+                    .padding(.vertical, 6)
+                    if !places.isEmpty {
+                        Picker("Inside", selection: $parent) {
+                            Text("No Folder").tag("")
+                            ForEach(places) { Text($0.name).tag($0.path) }
+                        }
+                    }
+                } footer: {
+                    if let existing, !name.isEmpty {
+                        Text(edit.folder == nil ? "\"\(existing.name)\" already exists." : "\"\(existing.name)\" already exists: the two will become one.")
+                    }
+                }
+                Section("Color") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], spacing: 8) {
+                        ForEach(FolderColor.all, id: \.hex) { c in
+                            Button { color = c.hex } label: {
+                                Circle()
+                                    .fill(FolderColor.color(c.hex))
+                                    .frame(width: 30, height: 30)
+                                    .padding(4)
+                                    .overlay(Circle().strokeBorder(.primary, lineWidth: color == c.hex ? 2 : 0))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(c.name)
+                            .accessibilityAddTraits(color == c.hex ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section("Symbol") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 8)], spacing: 8) {
+                        symbolButton("", systemName: "folder")
+                        ForEach(FolderSymbol.allCases) { symbolButton($0.rawValue, systemName: $0.systemName) }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .navigationTitle(edit.folder == nil ? "New Folder" : "Folder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(edit.folder == nil ? "Create" : "Done", action: save)
+                        .disabled(NotebookFolder.clean(name).isEmpty)
+                }
+            }
+            .onAppear { naming = edit.folder == nil }
+        }
+    }
+
+    private func symbolButton(_ value: String, systemName: String) -> some View {
+        let selected = symbol == value
+        return Button { symbol = value } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 19))
+                .frame(width: 42, height: 42)
+                .foregroundStyle(selected ? .white : .primary)
+                .background(selected ? FolderColor.color(color) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(value.isEmpty ? "No symbol" : value.capitalized)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func save() {
+        guard !NotebookFolder.clean(name).isEmpty else { return }
+        dismiss()
+        if let folder = edit.folder {
+            store.change(folder, name: name, parent: parent, color: color, symbol: symbol)
+        } else {
+            let path = store.addFolder(name, in: parent, color: color, symbol: symbol)
+            if let path, let nb = edit.notebook { store.move([nb], to: path) }
+        }
+    }
+}

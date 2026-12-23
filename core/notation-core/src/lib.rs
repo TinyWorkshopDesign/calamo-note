@@ -9,6 +9,7 @@ pub mod document;
 pub mod erase;
 pub mod geometry;
 pub mod ink;
+pub mod library;
 pub mod mesh;
 pub mod model;
 pub mod notebook;
