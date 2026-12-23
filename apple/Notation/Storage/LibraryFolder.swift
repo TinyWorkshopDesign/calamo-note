@@ -155,7 +155,7 @@ enum LibraryTransfer {
             progress(i, items.count)
             let dest = to.appendingPathComponent(item.lastPathComponent, isDirectory: true)
             var error: NSError?
-            var why: String? = "not reached"
+            var why: String? = loc("They could not be reached.")
             // The read brings what is still in the cloud.
             NSFileCoordinator().coordinate(readingItemAt: item, options: [], writingItemAt: dest, options: .forMerging, error: &error) { item, dest in
                 why = Core.mergePackage(item, into: dest)
@@ -166,7 +166,7 @@ enum LibraryTransfer {
             }
             out.done += 1
             guard removes else { continue }
-            why = "not removed"
+            why = loc("They could not be removed.")
             NSFileCoordinator().coordinate(writingItemAt: item, options: .forDeleting, error: &error) { item in
                 // Once more, for what came in meanwhile.
                 why = Core.mergePackage(item, into: dest)

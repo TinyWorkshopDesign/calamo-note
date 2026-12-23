@@ -276,13 +276,13 @@ struct ToolPanel<Extras: View>: View {
                     Slider(value: Binding(get: { tools.widthSlider }, set: { tools.resize(to: $0, at: i) }), in: 0...1)
                         .tint(.accentColor)
                         .accessibilityLabel("Size")
-                        .accessibilityValue(String(format: "%.1f points", size))
+                        .accessibilityValue(loc("\(decimal(size)) points"))
                 }
                 .padding(16)
                 .frame(width: 280)
                 .presentationCompactAdaptation(.popover)
             }
-            .accessibilityLabel(String(format: "Size %d, %.1f points", i + 1, size))
+            .accessibilityLabel(loc("Size \(i + 1), \(decimal(size)) points"))
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }

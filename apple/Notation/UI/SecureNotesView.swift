@@ -36,7 +36,7 @@ struct SecureNotesView: View {
                 if store.isLoaded { introduction } else { Color.clear }
             }
         }
-        .navigationTitle(isMac ? actions.notebookTitle ?? "Secure Notes" : "Secure Notes")
+        .navigationTitle(isMac ? actions.notebookTitle ?? loc("Secure Notes") : loc("Secure Notes"))
         .barTitleFont()
         .toolbar { if isUnlocked { tools } }
         .disabled(busy || store.securing)
@@ -99,7 +99,8 @@ struct SecureNotesView: View {
             Button("Delete", role: .destructive) { store.remove([nb]) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Secure notebooks do not go to Recently Deleted. This can not be undone\(store.location?.isShared == true ? ", and applies to all your devices" : "").")
+            Text(store.location?.isShared == true ? "Secure notebooks do not go to Recently Deleted. This can not be undone, and applies to all your devices."
+                 : "Secure notebooks do not go to Recently Deleted. This can not be undone.")
         }
     }
 
@@ -118,7 +119,7 @@ struct SecureNotesView: View {
         ContentUnavailableView {
             Label("No Secure Notes", systemImage: "lock")
         } description: {
-            Text("Notebooks you keep here are encrypted with a password of your choice. They open with it, or with \(BiometricKey.name ?? "Face ID or Touch ID"), and no search finds them.")
+            Text("Notebooks you keep here are encrypted with a password of your choice. They open with it, or with \(BiometricKey.name ?? loc("Face ID or Touch ID")), and no search finds them.")
         } actions: {
             Button("Choose a Password…") { choosingPassword = true }.buttonStyle(.borderedProminent)
         }
@@ -248,7 +249,7 @@ struct UnlockForm: View {
             let isRight = (try? await store.unlock(password: password)) == true
             isTrying = false
             password = ""
-            problem = isRight ? nil : "This is not the password."
+            problem = isRight ? nil : loc("This is not the password.")
             if isRight { done() } else { isTyping = true }
         }
     }
@@ -391,8 +392,9 @@ private struct Protecting: ViewModifier {
                     store.lockIfNotShown()
                 }
             } message: {
-                Text("Encrypted, only you can open \(items.count == 1 ? "it" : "them") in Secure Notes, and searches no longer find \(items.count == 1 ? "it" : "them")."
-                     + (store.location?.isShared == true ? " The service that syncs your notebooks can keep the old version, not encrypted, among the files it lets you recover: usually for 30 days." : ""))
+                Text((items.count == 1 ? loc("Encrypted, only you can open it in Secure Notes, and searches no longer find it.")
+                      : loc("Encrypted, only you can open them in Secure Notes, and searches no longer find them."))
+                     + (store.location?.isShared == true ? " " + loc("The service that syncs your notebooks can keep the old version, not encrypted, among the files it lets you recover: usually for 30 days.") : ""))
             }
     }
 }
@@ -439,7 +441,8 @@ struct SecureSettingsView: View {
             Section {
                 Picker("Lock When Leaving the App", selection: $autoLock) { ForEach(AutoLock.allCases) { Text($0.name).tag($0) } }
             } footer: {
-                Text("Secure notes always lock when you close one or leave their list.\(isMac ? " With one open, the time counts from when you use another app." : "")").appFont(.footnote)
+                Text(isMac ? "Secure notes always lock when you close one or leave their list. With one open, the time counts from when you use another app."
+                     : "Secure notes always lock when you close one or leave their list.").appFont(.footnote)
             }
         }
         .navigationTitle("Secure Notes")

@@ -13,13 +13,13 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 
     var name: String {
         switch self {
-        case .nib: return "Nib"
-        case .blueprint: return "Blueprint"
-        case .anime: return "Anime"
-        case .terminal: return "Terminal"
-        case .ribbon: return "Ribbon"
-        case .page: return "Page"
-        case .dots: return "Dots"
+        case .nib: return loc("Nib")
+        case .blueprint: return loc("Blueprint")
+        case .anime: return loc("Anime")
+        case .terminal: return loc("Terminal")
+        case .ribbon: return loc("Ribbon")
+        case .page: return loc("Page")
+        case .dots: return loc("Dots")
         }
     }
 

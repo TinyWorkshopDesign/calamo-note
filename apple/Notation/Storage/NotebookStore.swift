@@ -30,9 +30,9 @@ enum StorageLocation: Equatable {
         case .folder(let name, _): return name
         case .local:
             #if targetEnvironment(macCatalyst)
-            return "On this Mac"
+            return loc("On this Mac")
             #else
-            return "On this iPad"
+            return loc("On this iPad")
             #endif
         }
     }
@@ -59,7 +59,7 @@ struct NotebookSummary: Identifiable, Equatable {
     /// `thumbnail` is a cover.
     var showsCover = false
     var id: URL { url }
-    var title: String { info.title.isEmpty ? "Untitled" : info.title }
+    var title: String { info.title.isEmpty ? loc("Untitled") : info.title }
 }
 
 /// Finds the notebooks folder (the one chosen by the user, else the iCloud Drive
@@ -238,7 +238,7 @@ final class NotebookStore: ObservableObject {
             }
             return Choice(folder: folder, access: access)
         } catch {
-            folderError = "This folder can not be used: \(error.localizedDescription)"
+            folderError = loc("This folder can not be used: \(error.localizedDescription)")
             return nil
         }
     }
@@ -278,7 +278,8 @@ final class NotebookStore: ObservableObject {
         moving = nil
         if let reason = outcome.reason {
             let n = outcome.failed.count
-            folderError = n == 0 ? reason : "\(n == 1 ? "A notebook" : "\(n) notebooks") stayed where they were, nothing is lost: \(reason)"
+            folderError = n == 0 ? reason
+                : n == 1 ? loc("A notebook stayed where it was, nothing is lost: \(reason)") : loc("\(n) notebooks stayed where they were, nothing is lost: \(reason)")
         }
     }
 
@@ -647,7 +648,7 @@ final class NotebookStore: ObservableObject {
                         try Self.addNotebook(file, in: root, known: known, folder: folder, device: device)
                     }.value)
                 } catch {
-                    lastError = "“\(file.deletingPathExtension().lastPathComponent)” was not added: \(error.localizedDescription)"
+                    lastError = loc("“\(file.deletingPathExtension().lastPathComponent)” was not added: \(error.localizedDescription)")
                 }
             } else if let url = await importPDF(file, folder: folder ?? "") {
                 added.append(url)
@@ -658,11 +659,11 @@ final class NotebookStore: ObservableObject {
     }
 
     nonisolated private static func addNotebook(_ source: URL, in root: URL, known: [String: URL], folder: String?, device: String) throws -> URL {
-        guard let id = Core.identify(source)?.id, UUID(uuidString: id) != nil else { throw CoreError(message: "It is not a readable notebook.") }
+        guard let id = Core.identify(source)?.id, UUID(uuidString: id) != nil else { throw CoreError(message: loc("It is not a readable notebook.")) }
         let dest = known[id] ?? root.appendingPathComponent("\(id).\(Core.packageExtension)", isDirectory: true)
         let isNew = !FileManager.default.fileExists(atPath: dest.path)
         var error: NSError?
-        var result: Result<Void, Error> = .failure(CoreError(message: "It could not be read."))
+        var result: Result<Void, Error> = .failure(CoreError(message: loc("It could not be read.")))
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], writingItemAt: dest, options: .forMerging, error: &error) { source, dest in
             result = Result {
                 if let why = Core.mergePackage(source, into: dest) { throw CoreError(message: why) }
@@ -697,10 +698,10 @@ final class NotebookStore: ObservableObject {
     /// Title of a notebook somewhere else, and whether it is also here.
     func outside(_ file: URL) async -> (title: String, isKnown: Bool)? {
         if let id = await Task.detached(operation: { Core.identify(file) }).value, id.vault != nil {
-            return ("Secure Notebook", locked.contains { $0.url.lastPathComponent == file.lastPathComponent } || secure.contains { $0.info.id == id.id })
+            return (loc("Secure Notebook"), locked.contains { $0.url.lastPathComponent == file.lastPathComponent } || secure.contains { $0.info.id == id.id })
         }
         guard let info = await Task.detached(operation: { Self.info(of: file) }).value else { return nil }
-        return (info.title.isEmpty ? "Untitled" : info.title, (notebooks + deleted).contains { $0.info.id == info.id })
+        return (info.title.isEmpty ? loc("Untitled") : info.title, (notebooks + deleted).contains { $0.info.id == info.id })
     }
 
     /// Builds the notebook in a temporary folder and moves it into `root` when it
@@ -731,7 +732,7 @@ final class NotebookStore: ObservableObject {
     /// Puts a package that is complete in the library.
     nonisolated private static func move(_ draft: URL, to dest: URL) throws {
         var coordinationError: NSError?
-        var moved: Result<Void, Error> = .failure(CoreError(message: "Could not save the notebook."))
+        var moved: Result<Void, Error> = .failure(CoreError(message: loc("Could not save the notebook.")))
         NSFileCoordinator().coordinate(writingItemAt: dest, options: .forReplacing, error: &coordinationError) { url in
             moved = Result { try FileManager.default.moveItem(at: draft, to: url) }
         }
@@ -762,7 +763,7 @@ final class NotebookStore: ObservableObject {
         let path = "\(PdfAssets.directory)/\(UUID().uuidString).jpg"
         let dest = package.appendingPathComponent(path)
         var coordinationError: NSError?
-        var copied: Result<Void, Error> = .failure(CoreError(message: "Could not save the picture."))
+        var copied: Result<Void, Error> = .failure(CoreError(message: loc("Could not save the picture.")))
         NSFileCoordinator().coordinate(writingItemAt: dest, options: .forReplacing, error: &coordinationError) { _ in
             copied = Result { try PdfAssets.store(photo, as: path, in: package) }
         }
@@ -1009,7 +1010,7 @@ final class NotebookStore: ObservableObject {
         updateSecureState()
         if biometric {
             // The password works all the same.
-            do { try BiometricKey.save(vault: id) } catch { lastError = "\(BiometricKey.name ?? "The key") can not be used: \(error.localizedDescription)" }
+            do { try BiometricKey.save(vault: id) } catch { lastError = loc("\(BiometricKey.name ?? loc("The key")) can not be used: \(error.localizedDescription)") }
         }
         refresh()
     }
@@ -1087,7 +1088,7 @@ final class NotebookStore: ObservableObject {
         let packages = secure.map(\.url)
         try await Task.detached(priority: .userInitiated) {
             let vaults = Core.unlockedVaults.filter { Core.isPassword(old, ofVault: $0) }
-            guard !vaults.isEmpty else { throw CoreError(message: "The current password is not right.") }
+            guard !vaults.isEmpty else { throw CoreError(message: loc("The current password is not right.")) }
             for vault in vaults { try Core.changePassword(ofVault: vault, to: new) }
             packages.forEach(Self.updateLock)
         }.value
@@ -1118,12 +1119,12 @@ final class NotebookStore: ObservableObject {
         }
         for nb in items {
             do {
-                guard Self.isDownloaded(nb.url) else { throw CoreError(message: "“\(nb.title)” is still being downloaded. Try again in a moment.") }
+                guard Self.isDownloaded(nb.url) else { throw CoreError(message: loc("“\(nb.title)” is still being downloaded. Try again in a moment.")) }
                 let copy = try await Task.detached(priority: .userInitiated) { try Self.convert(nb, in: root, vault: vault) }.value
                 guard LibraryWatch.logs(in: nb.url.appendingPathComponent("ops", isDirectory: true)) == copy.logs else {
                     // Something came in meanwhile, and it is not in the copy.
                     try? FileManager.default.removeItem(at: copy.url)
-                    throw CoreError(message: "“\(nb.title)” was being changed by another device. Try again in a moment.")
+                    throw CoreError(message: loc("“\(nb.title)” was being changed by another device. Try again in a moment."))
                 }
                 removePackage(nb)
                 notebooks.removeAll { $0.url == nb.url }
@@ -1143,7 +1144,7 @@ final class NotebookStore: ObservableObject {
         defer { try? fm.removeItem(at: work) }
         let draft = work.appendingPathComponent(name, isDirectory: true)
         var error: NSError?
-        var result: Result<String, Error> = .failure(CoreError(message: "The notebook could not be read."))
+        var result: Result<String, Error> = .failure(CoreError(message: loc("The notebook could not be read.")))
         // The read brings what is still in the cloud.
         NSFileCoordinator().coordinate(readingItemAt: nb.url, options: [], error: &error) { package in
             result = Result {

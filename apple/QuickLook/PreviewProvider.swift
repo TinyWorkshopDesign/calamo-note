@@ -12,16 +12,16 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
         let package = request.fileURL
         let nb = try CoreNotebook.open(at: package, device: Thumbnails.readerDevice)
         let info = nb.info
-        guard let first = info.pages.first else { throw CoreError(message: "This notebook has no pages.") }
-        let title = info.title.isEmpty ? "Untitled" : info.title
+        guard let first = info.pages.first else { throw CoreError(message: loc("This notebook has no pages.")) }
+        let title = info.title.isEmpty ? loc("Untitled") : info.title
         let reply = QLPreviewReply(dataOfContentType: .pdf, contentSize: first.paper.size) { _ in
             let picture = Thumbnails.shared.picture(nb, info: info, package: package, width: 1080)
             let data = Exporter.pdf(nb, title: title, pages: Array(info.pages.prefix(Self.mostPages)), package: package,
                                     dpi: Self.dpi, cover: picture.isCover ? picture.image : nil)
-            guard let data else { throw CoreError(message: "The pages could not be drawn.") }
+            guard let data else { throw CoreError(message: loc("The pages could not be drawn.")) }
             return data
         }
-        reply.title = info.pages.count > Self.mostPages ? "\(title) (first \(Self.mostPages) of \(info.pages.count) pages)" : title
+        reply.title = info.pages.count > Self.mostPages ? loc("\(title) (first \(Self.mostPages) of \(info.pages.count) pages)") : title
         return reply
     }
 }

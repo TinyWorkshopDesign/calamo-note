@@ -53,13 +53,13 @@ enum BiometricKey {
 
     private static func check(_ status: OSStatus) throws {
         guard status != errSecSuccess else { return }
-        throw CoreError(message: SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status).")
+        throw CoreError(message: SecCopyErrorMessageString(status, nil) as String? ?? loc("Keychain error \(status)."))
     }
 
     static func save(vault: String) throws {
         let secret = try Core.secret(ofVault: vault)
         guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, nil) else {
-            throw CoreError(message: "This device can not keep the key.")
+            throw CoreError(message: loc("This device can not keep the key."))
         }
         forget()
         try check(SecItemAdd(item.merging([kSecValueData: Data(secret.utf8), kSecAttrAccessControl: access]) { $1 } as CFDictionary, nil))
@@ -75,7 +75,7 @@ enum BiometricKey {
     /// Waits for the person: call off the main thread.
     static func unlock() throws -> Bool {
         let context = LAContext()
-        context.localizedReason = "Unlock your secure notes"
+        context.localizedReason = loc("Unlock your secure notes")
         context.localizedFallbackTitle = ""
         var found: CFTypeRef?
         let status = SecItemCopyMatching(item.merging([kSecReturnData: true, kSecUseAuthenticationContext: context]) { $1 } as CFDictionary, &found)
@@ -84,7 +84,7 @@ enum BiometricKey {
         case errSecUserCanceled, errSecAuthFailed: return false
         case errSecItemNotFound:
             forget()
-            throw CoreError(message: "The faces or fingers of this device have changed. Unlock with the password.")
+            throw CoreError(message: loc("The faces or fingers of this device have changed. Unlock with the password."))
         default: try check(status)
         }
         guard let data = found as? Data, let secret = String(data: data, encoding: .utf8) else { return false }
@@ -128,11 +128,11 @@ enum AutoLock: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var name: String {
         switch self {
-        case .now: return "Immediately"
-        case .minute: return "After 1 minute"
-        case .fiveMinutes: return "After 5 minutes"
-        case .quarter: return "After 15 minutes"
-        case .hour: return "After 1 hour"
+        case .now: return loc("Immediately")
+        case .minute: return loc("After 1 minute")
+        case .fiveMinutes: return loc("After 5 minutes")
+        case .quarter: return loc("After 15 minutes")
+        case .hour: return loc("After 1 hour")
         }
     }
 }

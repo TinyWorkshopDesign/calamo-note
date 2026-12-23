@@ -92,9 +92,10 @@ struct SearchNotesIntent: AppIntent {
         var seen: Set<String> = []
         let found = hits.filter { seen.insert($0.notebook.info.id).inserted }
         guard let first = found.first else { return .result(value: [], dialog: "I found nothing about \(text).") }
-        let place = first.page.map { "page \($0)" } ?? "the title"
-        let more = found.count == 1 ? "" : " and in \(found.count - 1) more"
-        return .result(value: found.map { NotebookEntity($0.notebook) }, dialog: "I found it in \(first.notebook.title), \(place)\(more).")
+        let title = first.notebook.title
+        var answer = first.page.map { loc("I found it in \(title), page \($0).") } ?? loc("I found it in the title of \(title).")
+        if found.count > 1 { answer += " " + (found.count == 2 ? loc("It is in another notebook too.") : loc("It is in \(found.count - 1) more notebooks too.")) }
+        return .result(value: found.map { NotebookEntity($0.notebook) }, dialog: "\(answer)")
     }
 }
 

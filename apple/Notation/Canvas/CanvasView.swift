@@ -258,7 +258,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             guard let self else { return }
             delegate?.canvasViewDidTapTitle(self)
         }, for: .touchUpInside)
-        titleButton.accessibilityHint = "Renames the notebook"
+        titleButton.accessibilityHint = loc("Renames the notebook")
         scrollView.addSubview(titleButton)
 
         let pencil = UIPencilInteraction()
@@ -598,7 +598,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             if selects { clearSelection() }
             if InkClipboard.hasContent {
                 groups.append(UIMenu(options: .displayInline, children: [
-                    UIAction(title: "Paste", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in self?.pasteFromMenu(at: point) }]))
+                    UIAction(title: loc("Paste"), image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in self?.pasteFromMenu(at: point) }]))
             }
             groups += rotationMenus(page: i)
         }
@@ -628,13 +628,13 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             UIAction(title: title, image: UIImage(systemName: symbol), attributes: attributes) { [weak self] _ in if let self { run(self) } }
         }
         let edits = UIMenu(options: .displayInline, children: [
-            item("Cut", "scissors") { $0.cutSelection() }, item("Copy", "doc.on.doc") { $0.copySelection() },
-            item("Duplicate", "plus.square.on.square") { $0.duplicateSelection() },
-            item("Delete", "trash", .destructive) { $0.deleteSelection() }])
+            item(loc("Cut"), "scissors") { $0.cutSelection() }, item(loc("Copy"), "doc.on.doc") { $0.copySelection() },
+            item(loc("Duplicate"), "plus.square.on.square") { $0.duplicateSelection() },
+            item(loc("Delete"), "trash", .destructive) { $0.deleteSelection() }])
         edits.preferredElementSize = .small
         var groups = [edits]
         if text != nil, selectedTexts.count == 1 {
-            groups.append(UIMenu(options: .displayInline, children: [item("Edit Text", "character.cursor.ibeam") { _ = $0.openText(at: doc) }]))
+            groups.append(UIMenu(options: .displayInline, children: [item(loc("Edit Text"), "character.cursor.ibeam") { _ = $0.openText(at: doc) }]))
         }
         if let look = selectedLook {
             groups.append(UIMenu(options: .displayInline, children: TextFormatMenu.items(look).map { $0.element { [weak self] in self?.format($0) } }))
@@ -647,15 +647,15 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         guard pages[i].background != nil, let session else { return [] }
         let id = pages[i].id
         func items(whole: Bool) -> [UIAction] {
-            [("Rotate Right", "rotate.right", 1), ("Rotate Left", "rotate.left", -1)].map { title, symbol, quarters in
+            [(loc("Rotate Right"), "rotate.right", 1), (loc("Rotate Left"), "rotate.left", -1)].map { title, symbol, quarters in
                 UIAction(title: title, image: UIImage(systemName: symbol)) { [weak session] _ in
                     session?.rotatePage(id, by: quarters, wholeDocument: whole)
                 }
             }
         }
-        var groups = [UIMenu(title: "Page \(i + 1)", options: .displayInline, children: items(whole: false))]
+        var groups = [UIMenu(title: loc("Page \(i + 1)"), options: .displayInline, children: items(whole: false))]
         let count = session.documentPageCount(pages[i])
-        if count > 1 { groups.append(UIMenu(title: "All \(count) Pages of This PDF", options: .displayInline, children: items(whole: true))) }
+        if count > 1 { groups.append(UIMenu(title: loc("All \(count) Pages of This PDF"), options: .displayInline, children: items(whole: true))) }
         return groups
     }
 
@@ -709,11 +709,11 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let angles = [0, 30, 45, 60, 90, 120, 135, 150].map { degrees in
             UIAction(title: "\(degrees)°") { [weak self] _ in self?.turnRuler(toDegrees: CGFloat(degrees)) }
         }
-        let hide = UIAction(title: "Hide Ruler", image: UIImage(systemName: "eye.slash")) { [weak self] _ in
+        let hide = UIAction(title: loc("Hide Ruler"), image: UIImage(systemName: "eye.slash")) { [weak self] _ in
             guard let self else { return }
             delegate?.canvasViewDidHideRuler(self)
         }
-        showMenu(UIMenu(children: [UIMenu(title: "Angle", options: .displayInline, children: angles),
+        showMenu(UIMenu(children: [UIMenu(title: loc("Angle"), options: .displayInline, children: angles),
                                    UIMenu(options: .displayInline, children: [hide])]), at: point)
     }
 

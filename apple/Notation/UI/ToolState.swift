@@ -52,12 +52,12 @@ struct ToolSlot: Codable, Identifiable, Equatable {
     var title: String {
         switch kind {
         case .pen: return penType.title
-        case .pencil: return "Pencil"
-        case .highlighter: return "Highlighter"
-        case .eraser: return eraserPartial ? "Eraser (Partial)" : "Eraser (Whole Strokes)"
-        case .lasso: return "Lasso"
-        case .select: return "Select"
-        case .text: return "Text"
+        case .pencil: return loc("Pencil")
+        case .highlighter: return loc("Highlighter")
+        case .eraser: return eraserPartial ? loc("Eraser (Partial)") : loc("Eraser (Whole Strokes)")
+        case .lasso: return loc("Lasso")
+        case .select: return loc("Select")
+        case .text: return loc("Text")
         }
     }
 

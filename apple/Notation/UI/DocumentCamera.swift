@@ -83,7 +83,7 @@ private struct DocumentCameraModifier: ViewModifier {
                 }
             }
         case .failure(let error):
-            onError("The camera is not available: \(error.localizedDescription) Camera access can be changed in Settings > Apps > Notation.")
+            onError(loc("The camera is not available: \(error.localizedDescription) Camera access can be changed in Settings > Apps > Notation."))
         case .success(nil), nil:
             break
         }

@@ -15,11 +15,11 @@ struct AppFont: RawRepresentable, Hashable, Identifiable {
 
     var name: String {
         switch self {
-        case .system: return "System"
-        case .rounded: return "System Rounded"
-        case .serif: return "System Serif"
-        case .monospaced: return "System Monospaced"
-        case .sameAsInterface: return "Same as Interface"
+        case .system: return loc("System")
+        case .rounded: return loc("System Rounded")
+        case .serif: return loc("System Serif")
+        case .monospaced: return loc("System Monospaced")
+        case .sameAsInterface: return loc("Same as Interface")
         default: return rawValue
         }
     }

@@ -10,7 +10,7 @@ final class ThumbnailProvider: QLThumbnailProvider {
             let info = nb.info
             let width = min(max(Int(most.width * request.scale), 64), 1024)
             let (image, isCover, _) = Thumbnails.shared.picture(nb, info: info, package: package, width: width)
-            guard let image else { throw CoreError(message: "Nothing to show.") }
+            guard let image else { throw CoreError(message: loc("Nothing to show.")) }
             let fit = min(most.width / image.size.width, most.height / image.size.height)
             let size = CGSize(width: image.size.width * fit, height: image.size.height * fit)
             // Composed apart: the Mac hands over a context with the vertical axis upside down.

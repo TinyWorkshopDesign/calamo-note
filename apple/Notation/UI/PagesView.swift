@@ -176,6 +176,14 @@ struct PageManagerView: View {
 enum PaperSize: String, CaseIterable, Identifiable {
     case a4 = "A4", a5 = "A5", letter = "Letter", legal = "Legal", square = "Square"
     var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .a4, .a5: return rawValue
+        case .letter: return loc("Letter")
+        case .legal: return loc("Legal")
+        case .square: return loc("Square")
+        }
+    }
     var portrait: CGSize {
         switch self {
         case .a4: return CGSize(width: 595, height: 842)
@@ -194,7 +202,7 @@ enum PaperSize: String, CaseIterable, Identifiable {
 
 /// Paper colors offered (0xRRGGBBAA).
 let paperColors: [(name: String, rgba: UInt32)] = [
-    ("White", 0xFFFFFFFF), ("Cream", 0xFBF6E9FF), ("Gray", 0xF1F1F3FF), ("Blue", 0xEEF4FBFF), ("Green", 0xF0F7EEFF),
+    (loc("White"), 0xFFFFFFFF), (loc("Cream"), 0xFBF6E9FF), (loc("Gray"), 0xF1F1F3FF), (loc("Blue"), 0xEEF4FBFF), (loc("Green"), 0xF0F7EEFF),
 ]
 
 /// Template, size, orientation, color and ruling spacing of the current page
@@ -237,7 +245,7 @@ struct PaperSettingsView: View {
                         if PaperSize.matching(paper) == nil {
                             Text("\(Int(paper.width)) × \(Int(paper.height)) pt").tag(PaperSize?.none)
                         }
-                        ForEach(PaperSize.allCases) { Text($0.rawValue).tag(PaperSize?.some($0)) }
+                        ForEach(PaperSize.allCases) { Text($0.name).tag(PaperSize?.some($0)) }
                     }
                     Picker("Orientation", selection: Binding(get: { paper.isLandscape }, set: { landscape in
                         update { p in
@@ -306,14 +314,14 @@ extension Exporter {
     static func export(session: NotebookSession, kind: Kind, page: Int) -> URL? {
         let pages = session.info.pages
         guard !pages.isEmpty else { return nil }
-        let title = session.info.title.isEmpty ? "Notebook" : session.info.title
+        let title = session.info.title.isEmpty ? loc("Notebook") : session.info.title
         let safe = title.replacingOccurrences(of: "/", with: "-")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let data: Data?, name: String
         switch kind {
         case .png:
-            name = "\(safe) - page \(page + 1).png"
+            name = "\(safe) - \(loc("page \(page + 1)")).png"
             data = png(session.core, page: pages[min(max(page, 0), pages.count - 1)], package: session.url)
         case .pdf:
             name = "\(safe).pdf"

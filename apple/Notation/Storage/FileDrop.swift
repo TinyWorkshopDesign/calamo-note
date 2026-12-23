@@ -53,9 +53,9 @@ enum FileDrop {
             /// The file is there only during the call.
             func take(_ url: URL?, _ error: Error?) {
                 let result = Result {
-                    guard let url else { throw error ?? CoreError(message: "The file could not be read.") }
+                    guard let url else { throw error ?? CoreError(message: loc("The file could not be read.")) }
                     guard ["pdf", Core.packageExtension].contains(url.pathExtension.lowercased()) else {
-                        throw CoreError(message: "“\(url.lastPathComponent)” is not a PDF or a notebook.")
+                        throw CoreError(message: loc("“\(url.lastPathComponent)” is not a PDF or a notebook."))
                     }
                     return try copy(url, to: folder.appendingPathComponent("\(i)", isDirectory: true), name: name)
                 }
@@ -112,7 +112,7 @@ enum FileDrop {
         if (file as NSString).pathExtension.lowercased() != url.pathExtension.lowercased() { file += "." + url.pathExtension }
         let dest = folder.appendingPathComponent(file)
         var coordinationError: NSError?
-        var result: Result<Void, Error> = .failure(CoreError(message: "The file could not be read."))
+        var result: Result<Void, Error> = .failure(CoreError(message: loc("The file could not be read.")))
         NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { url in
             result = Result {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

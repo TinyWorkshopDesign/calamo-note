@@ -7,9 +7,9 @@ enum NotebookSort: String, CaseIterable, Identifiable {
 
     var name: String {
         switch self {
-        case .modified: return "Last Modified"
-        case .created: return "Date Created"
-        case .title: return "Title"
+        case .modified: return loc("Last Modified")
+        case .created: return loc("Date Created")
+        case .title: return loc("Title")
         }
     }
 
@@ -94,13 +94,13 @@ struct NotebookListView: View {
     private var title: String {
         // The title bar stays in sight over an open notebook.
         if isMac, let open = actions.notebookTitle { return open }
-        if let selection { return selection.isEmpty ? "Select Notebooks" : "\(selection.count) Selected" }
+        if let selection { return selection.isEmpty ? loc("Select Notebooks") : selection.count == 1 ? loc("1 Selected") : loc("\(selection.count) Selected") }
         // The search field closes to a button and hides its text.
         if search.isActive { return "\"\(search.text)\"" }
         switch place {
-        case .recents: return "Recents"
-        case .favorites: return "Favorites"
-        default: return folder.map(NotebookFolder.name) ?? "Notebooks"
+        case .recents: return loc("Recents")
+        case .favorites: return loc("Favorites")
+        default: return folder.map(NotebookFolder.name) ?? loc("Notebooks")
         }
     }
 
@@ -321,18 +321,18 @@ struct NotebookListView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !folders.isEmpty {
-                    resultsTitle("Folders")
+                    resultsTitle(loc("Folders"))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16)], alignment: .leading, spacing: 16) {
                         ForEach(folders) { folderCard($0) }
                     }
                     .padding(.bottom, 14)
                 }
                 if !titles.isEmpty {
-                    resultsTitle("Titles")
+                    resultsTitle(loc("Titles"))
                     grid(titles, isMixed: true).padding(.bottom, 14)
                 }
                 if !search.found.isEmpty {
-                    resultsTitle("In Notebooks")
+                    resultsTitle(loc("In Notebooks"))
                     DocumentResults(search: search, open: openFound)
                 }
                 if search.isSearching {
@@ -399,23 +399,23 @@ struct NotebookListView: View {
                     Label("New Folder…", systemImage: "folder.badge.plus")
                 }
             } label: {
-                barItem("Move", icon: "folder")
+                barItem(loc("Move"), icon: "folder")
             }
             Button {
                 actOnSelected { store.setFavorite($0, !areFavorites) }
             } label: {
-                barItem(areFavorites ? "Unfavorite" : "Favorite", icon: areFavorites ? "star.slash" : "star")
+                barItem(areFavorites ? loc("Unfavorite") : loc("Favorite"), icon: areFavorites ? "star.slash" : "star")
             }
             Button {
                 actOnSelected { toProtect = $0 }
             } label: {
-                barItem("Secure", icon: "lock")
+                barItem(loc("Secure"), icon: "lock")
             }
             Button(role: .destructive) {
                 // Without asking: they can be recovered.
                 actOnSelected(store.delete)
             } label: {
-                barItem("Delete", icon: "trash").foregroundStyle(.red)
+                barItem(loc("Delete"), icon: "trash").foregroundStyle(.red)
             }
         }
         .buttonStyle(.plain)
@@ -602,10 +602,15 @@ struct NotebookCard: View {
                         .accessibilityLabel("Favorite")
                 }
             }
-            Text(detail ?? "\(notebook.info.pages.count) \(notebook.info.pages.count == 1 ? "page" : "pages") · \(date.formatted(date: .abbreviated, time: .shortened))")
+            Text(detail ?? "\(pages) · \(date.formatted(date: .abbreviated, time: .shortened))")
                 .appFont(.caption1)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var pages: String {
+        let count = notebook.info.pages.count
+        return count == 1 ? loc("1 page") : loc("\(count) pages")
     }
 
     @ViewBuilder
@@ -752,6 +757,6 @@ struct NewNotebookSheet: View {
 
     private var name: String {
         let t = title.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty ? "Untitled" : t
+        return t.isEmpty ? loc("Untitled") : t
     }
 }

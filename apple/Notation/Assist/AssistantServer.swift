@@ -56,7 +56,7 @@ final class AssistantServer: ObservableObject {
         if !isService { SearchService.Signal.settings.send() }
         guard isWanted, isService || !SearchService.shared.isOn else { return stop() }
         guard listener == nil else { return }
-        guard !key.isEmpty else { return state = .failed("No key could be made.") }
+        guard !key.isEmpty else { return state = .failed(loc("No key could be made.")) }
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.port)!)
         parameters.allowLocalEndpointReuse = true

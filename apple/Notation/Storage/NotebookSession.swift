@@ -41,7 +41,7 @@ final class NotebookSession: NSObject, ObservableObject {
 
     static func open(url: URL) throws -> NotebookSession {
         var error: NSError?
-        var result: Result<CoreNotebook, Error> = .failure(CoreError(message: "not opened"))
+        var result: Result<CoreNotebook, Error> = .failure(CoreError(message: loc("The notebook could not be opened.")))
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { url in
             result = Result { try CoreNotebook.open(at: url, device: DeviceIdentity.id) }
         }

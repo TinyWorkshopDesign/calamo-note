@@ -312,7 +312,7 @@ struct NotebookView: View {
                 session.lastError = loaded.error
                 for file in loaded.files {
                     guard file.pathExtension.lowercased() == "pdf" else {
-                        session.lastError = "Only PDFs can be added to a notebook."
+                        session.lastError = loc("Only PDFs can be added to a notebook.")
                         continue
                     }
                     let count = pages.count
@@ -345,7 +345,7 @@ struct NotebookView: View {
         }
     }
 
-    private var title: String { session.info.title.isEmpty ? "Untitled" : session.info.title }
+    private var title: String { session.info.title.isEmpty ? loc("Untitled") : session.info.title }
 
     private func rename() {
         newTitle = session.info.title
@@ -512,7 +512,7 @@ struct NotebookView: View {
             await Task.yield()
             let url = Exporter.export(session: session, kind: kind, page: shownPage)
             exporting = false
-            if let url { shareItem = ShareItem(url: url) } else { session.lastError = "Export failed" }
+            if let url { shareItem = ShareItem(url: url) } else { session.lastError = loc("Export failed") }
         }
     }
 
@@ -769,7 +769,7 @@ struct ToolboxEditor: View {
                                 Circle().fill(Color(rgba: slot.color | 0xFF)).frame(width: 16, height: 16)
                             }
                             if slot.kind != .lasso {
-                                Text(String(format: "%.1f pt", slot.width))
+                                Text(verbatim: "\(decimal(slot.width)) pt")
                                     .appFont(.caption1, digits: true)
                                     .foregroundStyle(.secondary)
                             }
@@ -979,10 +979,10 @@ struct SelectionMenu: View {
 
     private var bar: some View {
         HStack(spacing: 16) {
-            action("Cut", "scissors") { controller.canvas?.cutSelection() }
-            action("Copy", "doc.on.doc") { controller.canvas?.copySelection() }
-            action("Duplicate", "plus.square.on.square") { controller.canvas?.duplicateSelection() }
-            action("Delete", "trash") { controller.canvas?.deleteSelection() }
+            action(loc("Cut"), "scissors") { controller.canvas?.cutSelection() }
+            action(loc("Copy"), "doc.on.doc") { controller.canvas?.copySelection() }
+            action(loc("Duplicate"), "plus.square.on.square") { controller.canvas?.duplicateSelection() }
+            action(loc("Delete"), "trash") { controller.canvas?.deleteSelection() }
             Divider().frame(height: 20)
             ForEach(ToolState.defaultPenColors, id: \.self) { rgba in
                 Button {
@@ -1080,7 +1080,7 @@ struct SizeSlider: View {
             .anchorPreference(key: SizeSliderAnchor.self, value: .bounds) { $0 }
                 .frame(width: 104)
                 .accessibilityLabel("Size")
-                .accessibilityValue(String(format: "%.1f points", width))
+                .accessibilityValue(loc("\(decimal(width)) points"))
         }
     }
 }
@@ -1131,7 +1131,7 @@ struct SizePreview: View {
                 }
             }
             .frame(width: 220, height: max(70, tools.kind == .eraser ? width * 2 + 16 : width * scale + 40))
-            Text(String(format: "%.1f pt", width))
+            Text(verbatim: "\(decimal(width)) pt")
                 .appFont(.caption1, digits: true)
                 .foregroundStyle(.secondary)
         }

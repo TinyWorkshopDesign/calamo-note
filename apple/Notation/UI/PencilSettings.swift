@@ -31,13 +31,13 @@ enum PencilAction: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .system: return "System Setting"
-        case .toggleEraser: return "Eraser On/Off"
-        case .holdEraser: return "Eraser: Hold or Quick Squeeze"
-        case .previousTool: return "Switch to Previous Tool"
-        case .showPalette: return "Show Tool Palette"
-        case .undo: return "Undo"
-        case .nothing: return "Off"
+        case .system: return loc("System Setting")
+        case .toggleEraser: return loc("Eraser On/Off")
+        case .holdEraser: return loc("Eraser: Hold or Quick Squeeze")
+        case .previousTool: return loc("Switch to Previous Tool")
+        case .showPalette: return loc("Show Tool Palette")
+        case .undo: return loc("Undo")
+        case .nothing: return loc("Off")
         }
     }
 
@@ -69,7 +69,7 @@ enum WritingHand: String, CaseIterable, Identifiable {
     case right, left
     static let key = "writingHand"
     var id: String { rawValue }
-    var title: String { self == .right ? "Right Hand" : "Left Hand" }
+    var title: String { self == .right ? loc("Right Hand") : loc("Left Hand") }
 
     /// Right unless the user chose left.
     static var current: WritingHand {

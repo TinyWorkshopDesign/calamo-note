@@ -82,8 +82,16 @@ struct CoverChooser: View {
     var currentPhoto: URL?
 
     private enum Tab: String, CaseIterable, Identifiable {
-        case simple = "Simple", paper = "Papers", pattern = "Patterns", other = "Other"
+        case simple, paper, pattern, other
         var id: String { rawValue }
+        var name: String {
+            switch self {
+            case .simple: return loc("Simple")
+            case .paper: return loc("Papers")
+            case .pattern: return loc("Patterns")
+            case .other: return loc("Other")
+            }
+        }
         var group: CoverDesign.Group? {
             switch self {
             case .simple: return .simple
@@ -105,7 +113,7 @@ struct CoverChooser: View {
     var body: some View {
         Group {
             Picker("Style", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Tab.allCases) { Text($0.name).tag($0) }
             }
             .pickerStyle(.segmented)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -186,13 +194,13 @@ struct CoverChooser: View {
         Button {
             draft = CoverDraft()
         } label: {
-            item("First Page", selected: draft.cover.isFirstPage) { placeholder("doc.text") }
+            item(loc("First Page"), selected: draft.cover.isFirstPage) { placeholder("doc.text") }
         }
         .buttonStyle(.plain)
         Button {
             if zoomed == nil { pickingPhoto = true }
         } label: {
-            item(draft.cover.isPhoto ? "Change Photo…" : "Photo…", selected: draft.cover.isPhoto) {
+            item(draft.cover.isPhoto ? loc("Change Photo…") : loc("Photo…"), selected: draft.cover.isPhoto) {
                 if draft.cover.isPhoto {
                     CoverView(cover: draft.cover, title: title, photo: draft.photo ?? currentPhoto, width: 84)
                 } else {

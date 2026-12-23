@@ -72,21 +72,23 @@ private struct ServerSection: View {
                     }
                 }
                 LabeledContent("Address") { Text(AssistantServer.address).textSelection(.enabled) }
-                copyButton("Copy Configuration", configuration)
-                copyButton("Copy Command for Claude Code", command)
+                copyButton(loc("Copy Configuration"), configuration)
+                copyButton(loc("Copy Command for Claude Code"), command)
                 Button("New Key") { server.renewKey() }
             }
         } footer: {
-            Text("Programs that speak the Model Context Protocol (MCP) can search and read your notebooks and add to them, while Notation is open or its service is on. "
-                 + "Only those on this Mac to which you give the key, that is in the configuration. An AI that runs on the internet receives what it reads; one that runs on this Mac does not send it anywhere. "
-                 + "A new key shuts out those that have the old one.")
+            Text("""
+                Programs that speak the Model Context Protocol (MCP) can search and read your notebooks and add to them, while Notation is open or its service is on. \
+                Only those on this Mac to which you give the key, that is in the configuration. An AI that runs on the internet receives what it reads; one that runs on this Mac does not send it anywhere. \
+                A new key shuts out those that have the old one.
+                """)
                 .appFont(.footnote)
         }
         .onChange(of: isOn) { server.update() }
     }
 
     private func copyButton(_ title: String, _ text: String) -> some View {
-        Button(copied == title ? "Copied" : title) {
+        Button(copied == title ? loc("Copied") : title) {
             UIPasteboard.general.string = text
             copied = title
         }

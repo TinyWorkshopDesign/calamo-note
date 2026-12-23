@@ -44,7 +44,7 @@ enum PdfAssets {
         let path = "\(directory)/\(UUID().uuidString).pdf"
         let dest = package.appendingPathComponent(path)
         var coordinationError: NSError?
-        var result: Result<Imported, Error> = .failure(CoreError(message: "The PDF could not be read."))
+        var result: Result<Imported, Error> = .failure(CoreError(message: loc("The PDF could not be read.")))
         NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges,
                                        writingItemAt: dest, options: .forReplacing,
                                        error: &coordinationError) { source, _ in
@@ -79,13 +79,13 @@ enum PdfAssets {
 
     private static func pageSizes(of url: URL) throws -> [CGSize] {
         guard let doc = CGPDFDocument(url as CFURL) else {
-            throw CoreError(message: "This file is not a readable PDF.")
+            throw CoreError(message: loc("This file is not a readable PDF."))
         }
         guard doc.isUnlocked else {
-            throw CoreError(message: "This PDF is protected with a password.")
+            throw CoreError(message: loc("This PDF is protected with a password."))
         }
         guard doc.numberOfPages > 0 else {
-            throw CoreError(message: "This PDF has no pages.")
+            throw CoreError(message: loc("This PDF has no pages."))
         }
         // One size per page, so that sizes and page numbers stay aligned.
         return (1...doc.numberOfPages).map { n in

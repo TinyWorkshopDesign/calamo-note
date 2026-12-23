@@ -39,8 +39,8 @@ struct SettingsSheet: View {
                 }
                 Section {
                     sample
-                    fontRow("Interface", interface, .interface, .interfaceFont)
-                    fontRow("Folders", folders, .folders, .folderFont)
+                    fontRow(loc("Interface"), interface, .interface, .interfaceFont)
+                    fontRow(loc("Folders"), folders, .folders, .folderFont)
                 } header: {
                     Text("Fonts").appFont(.subheadline)
                 } footer: {
@@ -63,8 +63,8 @@ struct SettingsSheet: View {
                 case .library: LibraryLocationView()
                 case .secure: SecureSettingsView()
                 case .assistants: AssistantSettingsView()
-                case .interfaceFont: FontChooser(title: "Interface Font", selection: $interface)
-                case .folderFont: FontChooser(title: "Folder Font", selection: $folders, inherits: interface)
+                case .interfaceFont: FontChooser(title: loc("Interface Font"), selection: $interface)
+                case .folderFont: FontChooser(title: loc("Folder Font"), selection: $folders, inherits: interface)
                 case .icon: AppIconView()
                 }
             }
@@ -103,8 +103,8 @@ struct FontChooser: View {
         List {
             if let inherits, query.isEmpty { Section { row(.sameAsInterface, shownIn: inherits) } }
             section(nil, AppFont.designs)
-            section("Suggested", AppFont.suggested)
-            section("All Fonts", AppFont.others)
+            section(loc("Suggested"), AppFont.suggested)
+            section(loc("All Fonts"), AppFont.others)
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Fonts")
         .navigationTitle(title)

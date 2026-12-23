@@ -60,12 +60,12 @@ enum CoverLabel: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var name: String {
         switch self {
-        case .label: return "Label"
-        case .plate: return "Framed Plate"
-        case .slip: return "Vertical Slip"
-        case .band: return "Band"
-        case .plain: return "On the Cover"
-        case .none: return "None"
+        case .label: return loc("Label")
+        case .plate: return loc("Framed Plate")
+        case .slip: return loc("Vertical Slip")
+        case .band: return loc("Band")
+        case .plain: return loc("On the Cover")
+        case .none: return loc("None")
         }
     }
 
@@ -79,7 +79,13 @@ enum CoverLabel: String, CaseIterable, Identifiable {
 enum Covers {
     static let catalog: [CoverDesign] = {
         let json = Core.takeString(nt_cover_catalog_json()) ?? "[]"
-        return (try? JSONDecoder().decode([CoverDesign].self, from: Data(json.utf8))) ?? []
+        var all = (try? JSONDecoder().decode([CoverDesign].self, from: Data(json.utf8))) ?? []
+        // The core has the English names, which are the keys here.
+        for i in all.indices {
+            all[i].name = loc(String.LocalizationValue(all[i].name))
+            for j in all[i].variants.indices { all[i].variants[j].name = loc(String.LocalizationValue(all[i].variants[j].name)) }
+        }
+        return all
     }()
 
     static let aspectRatio: CGFloat = 540.0 / 750.0
@@ -158,7 +164,7 @@ enum Covers {
     static func preparePhoto(_ data: Data) throws -> URL {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = thumbnail(source, maxPixels: 1600),
               let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.85) else {
-            throw CoreError(message: "This picture could not be read.")
+            throw CoreError(message: loc("This picture could not be read."))
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("cover-\(UUID().uuidString).jpg")
         try jpeg.write(to: url)

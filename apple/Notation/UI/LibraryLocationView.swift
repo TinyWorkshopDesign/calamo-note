@@ -22,7 +22,7 @@ struct LibraryLocationView: View {
                 if isFolder, let location = store.location {
                     row(location.title, location.symbol, true)
                 } else if let missing = store.missingFolder {
-                    row("\(missing) (not available)", "folder.badge.questionmark", true)
+                    row(loc("\(missing) (not available)"), "folder.badge.questionmark", true)
                 }
                 Button(isFolder || store.missingFolder != nil ? "Choose Another Folder…" : "Choose Folder…") { picking = true }
             } footer: {
@@ -57,7 +57,7 @@ struct LibraryLocationView: View {
         } message: { _ in
             Text("A notebook that is there already is joined with yours. Those you leave stay where they are, and are shown again when you go back there.")
         }
-        .alert("Keep the Notebooks \(Self.device)?", isPresented: $leaving) {
+        .alert(isMac ? "Keep the Notebooks on This Mac?" : "Keep the Notebooks on This iPad?", isPresented: $leaving) {
             Button("Copy \(notebooks) Here") { Task { await store.useOwnFolder(takes: true) } }
             Button("Do Not Copy") { Task { await store.useOwnFolder(takes: false) } }
             Button("Cancel", role: .cancel) {}
@@ -71,7 +71,7 @@ struct LibraryLocationView: View {
         }
     }
 
-    private var notebooks: String { store.movable == 1 ? "1 Notebook" : "\(store.movable) Notebooks" }
+    private var notebooks: String { store.movable == 1 ? loc("1 Notebook") : loc("\(store.movable) Notebooks") }
 
     private func row(_ title: String, _ symbol: String, _ isOn: Bool) -> some View {
         HStack {

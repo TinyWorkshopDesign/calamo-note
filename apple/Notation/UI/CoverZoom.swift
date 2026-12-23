@@ -10,7 +10,7 @@ struct ZoomedCover: Identifiable {
 
     /// Design and color, e.g. "Yagasuri · Indigo".
     var name: String {
-        guard let design = Covers.design(cover.design) else { return cover.isPhoto ? "Photo" : "" }
+        guard let design = Covers.design(cover.design) else { return cover.isPhoto ? loc("Photo") : "" }
         let variant = design.variants.first { $0.color == cover.color } ?? design.variants.first
         return design.variants.count > 1 ? [design.name, variant?.name].compactMap { $0 }.joined(separator: " · ") : design.name
     }
