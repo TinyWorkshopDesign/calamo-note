@@ -230,6 +230,12 @@ enum Core {
         return try? JSONDecoder().decode(NotebookInfo.self, from: data)
     }
 
+    /// Adds a notebook package to another place, or to the same notebook there.
+    /// Returns why it could not; nil: all of it is there.
+    static func mergePackage(_ from: URL, into: URL) -> String? {
+        nt_package_merge(from.path, into.path) ? nil : CoreError.last().localizedDescription
+    }
+
     /// Title, pages and dates of a notebook package without keeping it open.
     static func summary(at url: URL) -> NotebookInfo? {
         decodeInfo(takeString(nt_notebook_summary_json(url.path)))

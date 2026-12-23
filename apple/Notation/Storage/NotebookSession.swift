@@ -23,6 +23,9 @@ final class NotebookSession: NSObject, ObservableObject {
     private var flushScheduled = false
     private var reloadScheduled = false
     private var isOpen = true
+    private var watch: Timer?
+    /// `LibraryWatch.logs` of the other devices when they were last read.
+    private var watched: String?
     private let presenterQueue: OperationQueue = {
         let q = OperationQueue()
         q.maxConcurrentOperationCount = 1
@@ -49,6 +52,10 @@ final class NotebookSession: NSObject, ObservableObject {
         super.init()
         NSFileCoordinator.addFilePresenter(self)
         startDownloadingLogs()
+        // In a folder the user chose, not every service tells about its changes.
+        if LibraryFolder.saved != nil {
+            watch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        }
         // The last strokes may still be waiting to be written.
         for name in [UIApplication.willTerminateNotification, UIApplication.didEnterBackgroundNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(leaving), name: name, object: nil)
@@ -60,6 +67,7 @@ final class NotebookSession: NSObject, ObservableObject {
         textEditing?.finishText()
         flush()
         isOpen = false
+        watch?.invalidate()
         NSFileCoordinator.removeFilePresenter(self)
     }
 
@@ -201,6 +209,19 @@ final class NotebookSession: NSObject, ObservableObject {
             do { try core.flush() } catch { lastError = error.localizedDescription }
         }
         if let error { lastError = error.localizedDescription }
+    }
+
+    private func look() {
+        guard UIApplication.shared.applicationState != .background else { return }
+        let ops = url.appendingPathComponent("ops", isDirectory: true), known = watched
+        Task.detached(priority: .utility) { [weak self] in
+            let now = LibraryWatch.logs(in: ops, except: DeviceIdentity.id)
+            guard now != known else { return }
+            await MainActor.run {
+                self?.watched = now
+                self?.scheduleReload()
+            }
+        }
     }
 
     private func scheduleReload() {

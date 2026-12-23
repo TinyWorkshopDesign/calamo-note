@@ -20,6 +20,7 @@ extension NotebookSession: Identifiable {}
 /// Launch arguments (also settable in the Xcode scheme):
 ///   -openFirst YES    open the most recent notebook (creates one if there is none)
 ///   -testLibrary <name>  use a library of its own, in the caches folder
+///   -chooseLibrary <path>  choose that folder for the notebooks and move them there; "own": go back
 ///   -importNotebook <path>  make a notebook from that PDF and open it
 ///   -importPhoto <path>  the same from a photo, as if scanned with the camera
 ///   -fileFirst <name>  move the most recent notebook outside folders into that folder
@@ -31,7 +32,7 @@ extension NotebookSession: Identifiable {}
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
-///   -showSettings <screen>  open the settings: main, interfaceFont, folderFont or icon
+///   -showSettings <screen>  open the settings: main, library, interfaceFont, folderFont or icon
 ///   -font.interface <font>, -font.folders <font>  e.g. rounded, serif, "Avenir Next"
 ///   -showIcons YES   open the choice of the app icon
 ///   -testIcon <asset>  take that icon
@@ -114,6 +115,14 @@ struct RootView: View {
                 autoOpened = true
                 // The published list is set after this call.
                 Task { store.move([first], to: name) }
+                return
+            }
+            if let path = UserDefaults.standard.string(forKey: "chooseLibrary") {
+                autoOpened = true
+                Task {
+                    if path == "own" { return await store.useOwnFolder(takes: true) }
+                    if let choice = await store.choice(URL(fileURLWithPath: path, isDirectory: true)) { await store.use(choice, takes: true) }
+                }
                 return
             }
             if UserDefaults.standard.bool(forKey: "folderDemo") {

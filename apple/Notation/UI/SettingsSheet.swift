@@ -2,8 +2,9 @@ import SwiftUI
 
 /// Options of the app, from the notebook list.
 struct SettingsSheet: View {
-    enum Screen: String, Hashable { case interfaceFont, folderFont, icon }
+    enum Screen: String, Hashable { case library, interfaceFont, folderFont, icon }
 
+    @EnvironmentObject private var store: NotebookStore
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppFonts.interfaceKey) private var interface = AppFont.system
     @AppStorage(AppFonts.foldersKey) private var folders = AppFont.sameAsInterface
@@ -15,6 +16,13 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack(path: $path) {
             Form {
+                Section {
+                    NavigationLink(value: Screen.library) {
+                        LabeledContent("Notebooks") {
+                            if let location = store.location { Label(location.title, systemImage: location.symbol) } else { Text(store.missingFolder ?? "") }
+                        }
+                    }
+                }
                 Section {
                     sample
                     fontRow("Interface", interface, .interface, .interfaceFont)
@@ -38,6 +46,7 @@ struct SettingsSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(for: Screen.self) { screen in
                 switch screen {
+                case .library: LibraryLocationView()
                 case .interfaceFont: FontChooser(title: "Interface Font", selection: $interface)
                 case .folderFont: FontChooser(title: "Folder Font", selection: $folders, inherits: interface)
                 case .icon: AppIconView()

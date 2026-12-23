@@ -62,7 +62,7 @@ struct RecentlyDeletedView: View {
             Button("Delete", role: .destructive) { store.remove(items) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text(store.location == .iCloud ? "This can not be undone, and applies to all your devices." : "This can not be undone.")
+            Text(store.location?.isShared == true ? "This can not be undone, and applies to all your devices." : "This can not be undone.")
         }
     }
 
