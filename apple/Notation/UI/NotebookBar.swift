@@ -113,6 +113,7 @@ struct ToolPanel<Extras: View>: View {
                 ForEach(tools.slots) { slot in
                     toolButton(slot).frame(maxWidth: .infinity)
                 }
+                rulerButton.frame(maxWidth: .infinity)
                 Divider().frame(height: 22).padding(.horizontal, 4)
                 extras.frame(maxWidth: .infinity)
                 Button { customizing = true } label: { BarIcon(symbol: "slider.horizontal.3") }
@@ -169,6 +170,21 @@ struct ToolPanel<Extras: View>: View {
         .accessibilityLabel(slot.title)
         .accessibilityHint(selected ? "Opens or closes the options" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// On or off beside the selected tool, not instead of it.
+    private var rulerButton: some View {
+        Button { tools.showsRuler.toggle() } label: {
+            BarIcon(symbol: "ruler")
+                .opacity(tools.showsRuler ? 1 : 0.6)
+                .background {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(.primary.opacity(tools.showsRuler ? 0.14 : 0))
+                        .frame(width: 38, height: 34)
+                }
+        }
+        .accessibilityLabel("Ruler")
+        .accessibilityAddTraits(tools.showsRuler ? .isSelected : [])
     }
 
     private var colors: some View {

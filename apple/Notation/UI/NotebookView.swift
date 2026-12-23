@@ -46,7 +46,7 @@ struct NotebookView: View {
         GeometryReader { geo in
             let inset = geo.safeAreaInsets.top + BarMetrics.height(width: geo.size.width, searching: searching)
             ZStack(alignment: .top) {
-                CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset, title: title,
+                CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset, title: title, showsRuler: tools.showsRuler,
                                     shownPage: $shownPage, scrollRequest: $scrollRequest,
                                     onPencilGesture: handlePencil, onFinishedErasing: finishedErasing, onTitle: rename)
                     .overlay { SelectionMenu(controller: canvas, top: inset) }
@@ -103,6 +103,8 @@ struct NotebookView: View {
             }
             // Debug: `-showOptions YES` opens the options of the tool.
             if UserDefaults.standard.bool(forKey: "showOptions") { tools.showsOptions = true }
+            // Debug: `-showRuler <degrees>` lays the ruler on the page at that angle.
+            if UserDefaults.standard.object(forKey: "showRuler") != nil { tools.showsRuler = true }
             // Debug: `-toolboxDemo YES` adds a blue copy of the pen.
             if UserDefaults.standard.bool(forKey: "toolboxDemo"), tools.slots.filter({ $0.kind == .pen }).count == 1,
                let pen = tools.slots.first(where: { $0.kind == .pen }) {
@@ -145,6 +147,12 @@ struct NotebookView: View {
                 if d.double(forKey: "testZoom") > 0 {
                     try? await Task.sleep(for: .seconds(1))
                     canvas.canvas?.setZoom(relative: d.double(forKey: "testZoom"))
+                }
+                if d.object(forKey: "showRuler") != nil { canvas.canvas?.turnRuler(toDegrees: d.double(forKey: "showRuler")) }
+                // `-testRulerInk YES` draws along the ruler.
+                if d.bool(forKey: "testRulerInk") {
+                    try? await Task.sleep(for: .seconds(1))
+                    canvas.canvas?.simulateRulerStrokes()
                 }
                 // `-testTurn <n>` turns the page in view by n quarter turns.
                 if d.integer(forKey: "testTurn") != 0 {
@@ -695,6 +703,7 @@ struct CanvasRepresentable: UIViewRepresentable {
     /// Height covered by the bars.
     var topInset: CGFloat
     var title: String
+    var showsRuler: Bool
     @Binding var shownPage: Int
     @Binding var scrollRequest: ScrollRequest?
     var onPencilGesture: (PencilGesture, CGPoint?) -> Bool
@@ -729,6 +738,8 @@ struct CanvasRepresentable: UIViewRepresentable {
             if parent.tools.showsOptions { parent.tools.showsOptions = false }
         }
 
+        func canvasViewDidHideRuler(_ canvas: CanvasView) { parent.tools.showsRuler = false }
+
         func canvasViewDidFinishErasing(_ canvas: CanvasView) {
             parent.onFinishedErasing()
         }
@@ -741,6 +752,7 @@ struct CanvasRepresentable: UIViewRepresentable {
         canvas.delegate = context.coordinator
         canvas.topInset = topInset
         canvas.title = title
+        canvas.showsRuler = showsRuler
         let tools = self.tools
         canvas.currentTool = { tools.selection }
         canvas.attach(session)
@@ -763,6 +775,7 @@ struct CanvasRepresentable: UIViewRepresentable {
         context.coordinator.parent = self
         canvas.topInset = topInset
         canvas.title = title
+        canvas.showsRuler = showsRuler
         if let r = scrollRequest, r != context.coordinator.lastScroll {
             context.coordinator.lastScroll = r
             DispatchQueue.main.async { canvas.scrollToPage(r.page, animated: true) }

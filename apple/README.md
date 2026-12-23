@@ -17,6 +17,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
+| `Notation/Canvas/RulerView.swift` | the ruler over the page: moving, turning, marks, edges that ink follows |
 | `Notation/UI/NotebookBar.swift` | the bars floating over an open notebook |
 | `Notation/Storage/FolderLibrary.swift`, `Notation/UI/FolderViews.swift` | folders of the list: log beside the notebooks, cards, editing |
 | `Notation/Canvas/Covers.swift`, `Notation/UI/CoverPicker.swift`, `Notation/UI/CoverZoom.swift` | notebook covers: title over the core's drawing, choice |
@@ -107,6 +108,8 @@ To enable it:
 | `-exportTest YES` | write a PDF export to Documents/export-test.pdf |
 | `-testTool <kind>` | select a tool, e.g. `eraser` or `lasso` |
 | `-showOptions YES` | open the options of the selected tool |
+| `-showRuler <degrees>` | lay the ruler on the page at that angle |
+| `-testRulerInk YES` | with `-showRuler`: draw shaky strokes along its edges, and one away from it |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
 ## Bars
@@ -150,6 +153,13 @@ To enable it:
   The menu above cuts, copies, duplicates, deletes or recolors; a lasso tap on
   empty paper offers Paste (the clipboard works across notebooks). Every
   change is one undo step.
+- Ruler (after the tools in the bar): lies over the page together with any tool
+  and stays in place while the page scrolls and zooms under it. One finger moves
+  it, two turn it (it stops at multiples of 15°). Ink that starts on it, or
+  within 18 pt of an edge, follows that edge, and the length drawn is shown
+  instead of the angle. Marks are centimeters and millimeters of the page. Tap
+  the angle, or right click the ruler, for common angles and Hide Ruler. The
+  eraser and the lasso ignore it.
 - Hold the Pencil still at the end of a stroke to snap it to a line, circle,
   ellipse, triangle, rectangle or polygon (Apple Pencil menu > Shape Recognition).
 - Two-finger tap: undo. Three-finger tap: redo.

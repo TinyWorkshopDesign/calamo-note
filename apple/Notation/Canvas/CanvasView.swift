@@ -49,6 +49,8 @@ struct ToolSelection: Equatable {
     func canvasView(_ canvas: CanvasView, selectionFrameChanged frame: CGRect?)
     /// A lasso tap on empty paper: offer Paste there (nil hides the offer).
     func canvasView(_ canvas: CanvasView, offerPasteAt point: CGPoint?)
+    /// Hide Ruler was chosen in the ruler's menu.
+    func canvasViewDidHideRuler(_ canvas: CanvasView)
 }
 
 private final class MetalLayerView: UIView {
@@ -168,6 +170,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     private var lastMoveTime: CFTimeInterval = 0
     private var snapTried = false
 
+    private let ruler = RulerView()
+    /// Edge of the ruler that the stroke follows (document points), and where on it it started.
+    private var inkGuide: (line: InkGuide, start: CGPoint)?
+
     override init(frame: CGRect) {
         guard let renderer = Renderer() else { fatalError("Metal is not available") }
         self.renderer = renderer
@@ -248,6 +254,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         click.buttonMaskRequired = .secondary
         click.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         scrollView.addGestureRecognizer(click)
+
+        setUpRuler()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -529,13 +537,74 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         var groups = [UIMenu(title: "Page \(i + 1)", options: .displayInline, children: items(whole: false))]
         let count = session.documentPageCount(pages[i])
         if count > 1 { groups.append(UIMenu(title: "All \(count) Pages of This PDF", options: .displayInline, children: items(whole: true))) }
+        showMenu(UIMenu(children: groups), at: point)
+    }
+
+    private func showMenu(_ menu: UIMenu, at point: CGPoint) {
         menuAnchor.frame = CGRect(origin: point, size: CGSize(width: 1, height: 1))
-        menuAnchor.menu = UIMenu(children: groups)
+        menuAnchor.menu = menu
         menuAnchor.performPrimaryAction()
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         g is UIRotationGestureRecognizer && (other === scrollView.pinchGestureRecognizer || other === scrollView.panGestureRecognizer)
+    }
+
+    // MARK: - Ruler
+
+    var showsRuler = false {
+        didSet {
+            guard showsRuler != oldValue else { return }
+            ruler.isHidden = !showsRuler
+            ruler.scale = scrollView.zoomScale
+            ruler.setNeedsDisplay()
+            hoverPoint = nil
+            setNeedsLayout()
+        }
+    }
+
+    func turnRuler(toDegrees degrees: CGFloat) { ruler.setAngle(degrees: degrees) }
+
+    private func setUpRuler() {
+        ruler.isHidden = true
+        ruler.onPencil = { [weak self] touches, event, phase in
+            switch phase {
+            case .began: self?.inputBegan(touches, event)
+            case .moved: self?.inputMoved(touches, event)
+            default: self?.inputEnded(touches, event, cancelled: phase == .cancelled)
+            }
+        }
+        ruler.onGrab = { [weak self] in
+            guard let self else { return }
+            delegate?.canvasViewWasTouched(self)
+        }
+        ruler.onSnap = { [weak self] in self?.playSnapHaptic(at: $0) }
+        ruler.onMenu = { [weak self] in self?.showRulerMenu(at: $0) }
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
+        hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        ruler.addGestureRecognizer(hover)
+        addSubview(ruler)
+    }
+
+    private func showRulerMenu(at point: CGPoint) {
+        let angles = [0, 30, 45, 60, 90, 120, 135, 150].map { degrees in
+            UIAction(title: "\(degrees)°") { [weak self] _ in self?.turnRuler(toDegrees: CGFloat(degrees)) }
+        }
+        let hide = UIAction(title: "Hide Ruler", image: UIImage(systemName: "eye.slash")) { [weak self] _ in
+            guard let self else { return }
+            delegate?.canvasViewDidHideRuler(self)
+        }
+        showMenu(UIMenu(children: [UIMenu(title: "Angle", options: .displayInline, children: angles),
+                                   UIMenu(options: .displayInline, children: [hide])]), at: point)
+    }
+
+    /// The edge of the ruler near a point of the view, `clearance` page points
+    /// outside it, in document points.
+    private func rulerGuide(at p: CGPoint, clearance: CGFloat) -> InkGuide? {
+        let z = scrollView.zoomScale, o = viewOrigin
+        guard var line = ruler.guide(at: p, clearance: clearance * z) else { return nil }
+        line.point = CGPoint(x: (line.point.x - o.x) / z, y: (line.point.y - o.y) / z)
+        return line
     }
 
     // MARK: - Under the bars
@@ -659,6 +728,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             scrollView.zoomScale = newFit * relative
         }
         updateInsets()
+        ruler.area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset)).insetBy(dx: 32, dy: 32)
+        ruler.fit(bounds.size)
+        ruler.scale = scrollView.zoomScale
         if !wasMoved {
             // A short document opens in the middle of the room below the bars, a long one at its top.
             let y = max(topInset, (scrollView.bounds.height + topInset - scrollView.contentSize.height) / 2)
@@ -726,6 +798,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { contentView }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        ruler.scale = scrollView.zoomScale
         updateInsets()
         render()
     }
@@ -925,14 +998,15 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         t.type == .pencil || (fingerDraws && t.type == .direct)
     }
 
-    private func pagePoint(_ t: UITouch, page: Int) -> CGPoint {
-        let p = t.preciseLocation(in: contentView)
+    private func pagePoint(_ t: UITouch, page: Int, along guide: InkGuide? = nil) -> CGPoint {
+        var p = t.preciseLocation(in: contentView)
+        if let guide { p = guide.project(p) }
         let o = pageOrigin(page)
         return CGPoint(x: p.x - o.x, y: p.y - o.y)
     }
 
     private func sample(_ t: UITouch, page: Int) -> InkSample {
-        let p = pagePoint(t, page: page)
+        let p = pagePoint(t, page: page, along: inkGuide?.line)
         let isPencil = t.type == .pencil
         let pressure: Float = isPencil && t.maximumPossibleForce > 0 ? Float(t.force / t.maximumPossibleForce) : 0.12
         return InkSample(x: Float(p.x), y: Float(p.y), pressure: pressure,
@@ -951,7 +1025,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             selectionDragging = true
             delegate?.canvasView(self, selectionFrameChanged: nil)
         } else {
-            guard let page = pageIndex(at: t.preciseLocation(in: contentView)) else {
+            var start = t.preciseLocation(in: contentView)
+            // Ink on the ruler goes to its edge, which can be on another page.
+            if inkStyle(tool) != nil, let edge = rulerGuide(at: t.preciseLocation(in: self), clearance: 0) { start = edge.project(start) }
+            guard let page = pageIndex(at: start) else {
                 if tool.kind == .lasso { clearSelection() }
                 return
             }
@@ -962,23 +1039,39 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         // A resting palm or finger must not scroll the page while the Pencil is down.
         scrollView.panGestureRecognizer.isEnabled = false
         scrollView.pinchGestureRecognizer?.isEnabled = false
+        ruler.isMovable = false
         ingest(t, event)
+    }
+
+    /// Style of the ink a tool leaves at this zoom; nil for tools without ink.
+    /// Presets are sizes on screen: zoomed in, the stroke is finer on the page, so
+    /// details can be corrected precisely.
+    private func inkStyle(_ tool: ToolSelection) -> InkStyle? {
+        var style: InkStyle
+        switch tool.kind {
+        case .pen: style = tool.penStyle
+        case .pencil: style = tool.pencilStyle
+        case .highlighter: style = tool.highlighterStyle
+        case .eraser, .lasso: return nil
+        }
+        style.width /= Float(scrollView.zoomScale / fitZoom)
+        return style
     }
 
     private func beginGesture(_ tool: ToolSelection, core: CoreNotebook, touch t: UITouch, page: Int) {
         delegate?.canvasView(self, offerPasteAt: nil)
         switch tool.kind {
         case .pen, .pencil, .highlighter:
-            var style = tool.kind == .pen ? tool.penStyle : tool.kind == .pencil ? tool.pencilStyle : tool.highlighterStyle
-            // Presets are sizes on screen: zoomed in, the stroke is finer on the
-            // page, so details can be corrected precisely.
-            style.width /= Float(scrollView.zoomScale / fitZoom)
-            guard core.beginStroke(page: pages[page].id, style: style) else { return }
+            guard let style = inkStyle(tool), core.beginStroke(page: pages[page].id, style: style) else { return }
+            inkGuide = rulerGuide(at: t.preciseLocation(in: self), clearance: CGFloat(style.width) / 2).map {
+                ($0, $0.project(t.preciseLocation(in: contentView)))
+            }
             gesture = .ink(page: page)
             activePage = page
             holdAnchor = t.preciseLocation(in: self)
             lastMoveTime = t.timestamp
-            snapTried = false
+            // Along the ruler it is straight already.
+            snapTried = inkGuide != nil
         case .eraser:
             core.beginGroup()
             let p = pagePoint(t, page: page)
@@ -1003,6 +1096,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             session.core.endStroke()
             activeMesh = nil
             activePage = nil
+            inkGuide = nil
+            ruler.drawnLength = nil
         case .erase:
             session.core.endGroup()
             DispatchQueue.main.async { [weak self] in
@@ -1031,6 +1126,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         activeTouch = nil
         scrollView.panGestureRecognizer.isEnabled = true
         scrollView.pinchGestureRecognizer?.isEnabled = true
+        ruler.isMovable = true
         session.didEdit()
         pages = session.info.pages
         render()
@@ -1053,6 +1149,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
             let predicted = predict ? (event?.predictedTouches(for: t) ?? []) : []
             session.core.setPredicted(predicted.map { sample($0, page: page) })
             activeMesh = GPUMesh(session.core.activeMesh(), device: renderer.device)
+            if let g = inkGuide {
+                let p = g.line.project(t.preciseLocation(in: contentView))
+                ruler.drawnLength = hypot(p.x - g.start.x, p.y - g.start.y)
+            }
         case .erase(let page, var last, let partial, let radius):
             var changed = false
             let id = pages[page].id
@@ -1090,7 +1190,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         let enabled = UserDefaults.standard.object(forKey: PencilSettings.hoverKey) as? Bool ?? true
         switch g.state {
         case .began, .changed:
-            let doc = g.location(in: contentView)
+            var doc = g.location(in: contentView)
+            if let style = inkStyle(currentTool()), let edge = rulerGuide(at: g.location(in: self), clearance: CGFloat(style.width) / 2) {
+                doc = edge.project(doc)
+            }
             if enabled, let page = pageIndex(at: doc) {
                 let o = pageOrigin(page)
                 hoverPoint = (page, CGPoint(x: doc.x - o.x, y: doc.y - o.y))
@@ -1115,9 +1218,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
         case .lasso:
             return nil
         case .pen, .pencil, .highlighter:
-            let style = tool.kind == .pen ? tool.penStyle : tool.kind == .pencil ? tool.pencilStyle : tool.highlighterStyle
-            let width = CGFloat(style.width) / (z / fitZoom)
-            let r = Float(max(width * 0.5, 1 / z))
+            guard let style = inkStyle(tool) else { return nil }
+            let r = Float(max(CGFloat(style.width) * 0.5, 1 / z))
             // A ring as wide as its radius is a filled disc.
             mesh = Core.ringMesh(x: Float(p.x), y: Float(p.y), radius: r * 0.5, width: r,
                                  color: (style.color & 0xFFFFFF00) | 0x99)
@@ -1294,6 +1396,33 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIPencilInteractionDelegat
 
     /// The menu of a right click in the middle of the view.
     func simulateSecondaryClick() { showPageMenu(at: CGPoint(x: bounds.midX, y: bounds.midY)) }
+
+    /// Shaky strokes with the current tool along both edges of the ruler, and one
+    /// too far from it to follow it.
+    func simulateRulerStrokes() {
+        guard let session, !pages.isEmpty, let style = inkStyle(currentTool()) else { return }
+        let c = ruler.center, along = CGVector(dx: cos(ruler.angle), dy: sin(ruler.angle)), z = scrollView.zoomScale, o = viewOrigin
+        for away in [-RulerView.thickness / 2 - 10, RulerView.thickness / 2 - 10, RulerView.thickness / 2 + RulerView.reach + 20] {
+            let points = (0...200).map { i in
+                let u = CGFloat(i) - 100, d = away + (i == 0 ? 0 : 6 * sin(CGFloat(i) / 7))
+                return CGPoint(x: c.x + along.dx * u * 1.6 - along.dy * d, y: c.y + along.dy * u * 1.6 + along.dx * d)
+            }
+            let edge = rulerGuide(at: points[0], clearance: CGFloat(style.width) / 2)
+            let doc = points.map { p in
+                let q = CGPoint(x: (p.x - o.x) / z, y: (p.y - o.y) / z)
+                return edge?.project(q) ?? q
+            }
+            guard let page = pageIndex(at: doc[0]), session.core.beginStroke(page: pages[page].id, style: style) else { continue }
+            session.core.addSamples(doc.enumerated().map { i, p in
+                InkSample(x: Float(p.x - pageOrigin(page).x), y: Float(p.y - pageOrigin(page).y), pressure: 0.12,
+                          altitude: .pi / 3, azimuth: 0, timestamp: Double(i) / 240)
+            })
+            session.core.endStroke()
+            if edge != nil { ruler.drawnLength = hypot(doc[200].x - doc[0].x, doc[200].y - doc[0].y) }
+        }
+        session.didEdit()
+        documentChanged()
+    }
 
     /// Launch with `-selftest YES`: draws synthetic handwriting-like strokes
     /// (pressure in the range measured on a real Pencil), a highlighter and a
