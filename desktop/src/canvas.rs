@@ -22,7 +22,12 @@ const MOUSE_PRESSURE: f32 = 0.12;
 const HOLD: f64 = 0.55;
 const HOLD_REACH: f32 = 3.0;
 /// A second finger this soon after the first means scrolling, not writing (seconds).
-const SECOND_FINGER: f64 = 0.25;
+const SECOND_FINGER: f64 = 0.3;
+/// Fingers lifted this soon (seconds), and moved less than so many screen points, tapped.
+const FINGER_TAP: f64 = 0.35;
+const TAP_REACH: f32 = 12.0;
+/// Screen points kept around the cursor of a text being written.
+const CURSOR_ROOM: f32 = 24.0;
 /// Changes are written to the file once there are none for this long.
 const SAVE_AFTER: f64 = 0.6;
 /// Text being written goes in the notebook when nothing was typed for this long.
@@ -65,7 +70,8 @@ pub struct Frame {
 
 enum Gesture {
     Ink { page: usize, still: (f32, f32), since: f64, tried: bool },
-    Erase { page: usize, last: (f32, f32), radius: f32, partial: bool },
+    /// `changed`: it took something away already.
+    Erase { page: usize, last: (f32, f32), radius: f32, partial: bool, changed: bool },
     /// Page points.
     Lasso { page: usize, points: Vec<(f32, f32)> },
     Drag { drag: Drag, start: (f32, f32) },
@@ -81,6 +87,17 @@ enum Drag {
     Rotate((f32, f32)),
 }
 
+/// Fingers that may be tapping: one writes a text, two undo, three redo.
+struct Tap {
+    since: f64,
+    /// Where each came down (pixels), also those that lifted already.
+    fingers: Vec<(usize, (f32, f32))>,
+    /// Before they moved it.
+    view: Place,
+    /// How a text would look, with the tool for it.
+    text: Option<TextStyle>,
+}
+
 /// A text box being written in.
 pub struct Editing {
     pub text: TextBox,
@@ -91,6 +108,9 @@ pub struct Editing {
     pub changed: Option<f64>,
     /// Letters selected in it (from, to); the same where the cursor is.
     pub range: (usize, usize),
+    /// The cursor, the size of the window and what the bar covered when the cursor was last
+    /// brought in sight.
+    seen: Option<(usize, usize, (f32, f32), f32)>,
 }
 
 pub struct Canvas {
@@ -105,7 +125,9 @@ pub struct Canvas {
     /// Pixels per point of the screen.
     pixels: f32,
     /// Pixels covered by the bar.
-    pub top: f32,
+    top: f32,
+    /// Frames left in which the bar takes its place: the pages start below it.
+    opening: u8,
     gesture: Option<(Source, Gesture)>,
     /// When the gesture began, and where its pointer was last (pixels).
     started: f64,
@@ -116,6 +138,7 @@ pub struct Canvas {
     /// Of the fingers, pixels per second; goes on when they lift.
     speed: (f32, f32),
     moved: f64,
+    tap: Option<Tap>,
     hover: Option<Touch>,
     active: Option<Arc<GpuMesh>>,
     active_changed: bool,
@@ -159,6 +182,7 @@ impl Canvas {
             size: (0.0, 0.0),
             pixels: 1.0,
             top: 0.0,
+            opening: 3,
             gesture: None,
             started: 0.0,
             last_at: (0.0, 0.0),
@@ -167,6 +191,7 @@ impl Canvas {
             fingers: Vec::new(),
             speed: (0.0, 0.0),
             moved: 0.0,
+            tap: None,
             hover: None,
             active: None,
             active_changed: false,
@@ -288,6 +313,18 @@ impl Canvas {
         self.view.scale / self.fit()
     }
 
+    /// What the bar covers changes also with the options of a tool, which open over the pages:
+    /// those move only while the notebook opens.
+    pub fn set_top(&mut self, top: f32) {
+        if self.opening > 0 {
+            self.opening -= 1;
+            if self.view.scale > 0.0 {
+                self.view.y += top - self.top;
+            }
+        }
+        self.top = top;
+    }
+
     pub fn resize(&mut self, size: (f32, f32), pixels: f32) {
         if self.size == size && self.pixels == pixels {
             return;
@@ -400,18 +437,26 @@ impl Canvas {
     pub fn press(&mut self, t: Touch, tools: &Tools) {
         self.speed = (0.0, 0.0);
         if let Source::Finger(id) = t.source {
-            let writes = self.drawing.finger_draws && self.gesture.is_none() && self.fingers.is_empty();
-            if !writes {
+            // Text is written where a finger taps: until it lifts it may be scrolling. Outside the
+            // pages there is nothing to write on.
+            let writes = self.drawing.finger_draws && tools.kind != Kind::Text && self.page_at(t.x, t.y).is_some();
+            if !writes || self.gesture.is_some() || !self.fingers.is_empty() {
                 match self.gesture {
                     // Two fingers scroll: the first one was not writing.
                     Some((Source::Finger(first), _)) if t.time - self.started < SECOND_FINGER => {
                         self.cancel_gesture(t.time);
                         self.fingers = vec![(first, self.last_at), (id, (t.x, t.y))];
+                        self.tap = Some(Tap { since: self.started, fingers: self.fingers.clone(), view: self.view, text: None });
                         self.moved = t.time;
                     }
                     // A hand resting on the screen while the pen writes.
                     None => {
+                        if self.fingers.is_empty() {
+                            let text = (tools.kind == Kind::Text).then(|| tools.text.clone());
+                            self.tap = Some(Tap { since: t.time, fingers: Vec::new(), view: self.view, text });
+                        }
                         self.fingers.push((id, (t.x, t.y)));
+                        self.tap.iter_mut().for_each(|tap| tap.fingers.push((id, (t.x, t.y))));
                         self.moved = t.time;
                     }
                     _ => {}
@@ -420,6 +465,7 @@ impl Canvas {
             }
         }
         self.fingers.clear();
+        self.tap = None;
         self.hover = None;
         let Some(page) = self.page_at(t.x, t.y).filter(|_| self.gesture.is_none()) else {
             if self.gesture.is_none() {
@@ -447,7 +493,7 @@ impl Canvas {
         } else {
             self.notebook.begin_group();
             // On the point of a pen the eraser is the one chosen; its own end is a whole eraser too.
-            Gesture::Erase { page, last: self.on_page(page, t.x, t.y), radius: tools.eraser() * self.pixels / self.view.scale, partial: tools.partial }
+            Gesture::Erase { page, last: self.on_page(page, t.x, t.y), radius: tools.eraser() * self.pixels / self.view.scale, partial: tools.partial, changed: false }
         };
         self.gesture = Some((t.source, gesture));
         (self.started, self.last_at) = (t.time, (t.x, t.y));
@@ -474,9 +520,10 @@ impl Canvas {
                     self.notebook.add_samples(&[self.sample(*page, &t)]);
                     self.active_changed = true;
                 }
-                Gesture::Erase { page, last, radius, partial } => {
+                Gesture::Erase { page, last, radius, partial, changed } => {
                     let p = self.on_page(*page, t.x, t.y);
                     if self.notebook.erase(&self.pages[*page].id, Eraser { a: *last, b: p, radius: *radius }, *partial) {
+                        *changed = true;
                         self.edited(t.time);
                     }
                     *last = p;
@@ -509,6 +556,11 @@ impl Canvas {
             // Held still before lifting: nothing goes on.
             if t.time - self.moved > 0.08 || !self.fingers.is_empty() {
                 self.speed = (0.0, 0.0);
+            }
+            if self.fingers.is_empty() {
+                if let Some(tap) = self.tap.take().filter(|tap| t.time - tap.since < FINGER_TAP) {
+                    self.tapped(tap, t.time);
+                }
             }
             return false;
         }
@@ -553,7 +605,20 @@ impl Canvas {
         false
     }
 
-    /// What a finger began was the start of scrolling.
+    fn tapped(&mut self, tap: Tap, time: f64) {
+        (self.view, self.speed) = (tap.view, (0.0, 0.0));
+        match (tap.fingers.as_slice(), tap.text) {
+            (&[(_, (x, y))], Some(style)) => match self.page_at(x, y) {
+                Some(page) => self.write_at(page, self.on_page(page, x, y), &style, time),
+                None => self.finish_text(time),
+            },
+            ([_, _], _) => self.undo(true, time),
+            ([_, _, _], _) => self.undo(false, time),
+            _ => {}
+        }
+    }
+
+    /// What a finger began was the start of scrolling: it is taken back.
     fn cancel_gesture(&mut self, time: f64) {
         match self.gesture.take() {
             Some((_, Gesture::Ink { .. })) => {
@@ -561,9 +626,12 @@ impl Canvas {
                 self.active = None;
                 self.active_changed = false;
             }
-            Some((_, Gesture::Erase { .. })) => {
+            Some((_, Gesture::Erase { changed, .. })) => {
                 self.notebook.end_group();
-                self.edited(time);
+                if changed {
+                    self.notebook.undo();
+                    self.edited(time);
+                }
             }
             Some((_, Gesture::Lasso { .. })) => {}
             Some((_, Gesture::Drag { .. })) => {
@@ -582,7 +650,10 @@ impl Canvas {
             _ if self.gesture.as_ref().is_some_and(|g| g.0 == source) => {
                 self.release(Touch { source, x: 0.0, y: 0.0, pressure: None, altitude: 0.0, azimuth: 0.0, time });
             }
-            Source::Finger(id) => self.fingers.retain(|f| f.0 != id),
+            Source::Finger(id) => {
+                self.fingers.retain(|f| f.0 != id);
+                self.tap = None;
+            }
             _ => {}
         }
     }
@@ -590,11 +661,15 @@ impl Canvas {
     /// The pen is near: fingers on the screen are the hand that holds it.
     pub fn drop_fingers(&mut self) {
         self.fingers.clear();
+        self.tap = None;
         self.speed = (0.0, 0.0);
     }
 
     fn finger_moved(&mut self, id: usize, t: &Touch) {
         let Some(i) = self.fingers.iter().position(|f| f.0 == id) else { return };
+        let reach = TAP_REACH * self.pixels;
+        let stays = |tap: &Tap| tap.fingers.iter().all(|f| f.0 != id || (t.x - f.1.0).hypot(t.y - f.1.1) < reach);
+        self.tap = self.tap.take().filter(stays);
         let grip = |f: &[(usize, (f32, f32))]| {
             let n = f.len() as f32;
             let c = f.iter().fold((0.0, 0.0), |a, (_, p)| (a.0 + p.0 / n, a.1 + p.1 / n));
@@ -828,7 +903,7 @@ impl Canvas {
         let text = TextBox { id: String::new(), page: self.pages[page].id.clone(), frame, content };
         self.clear_selection();
         self.notebook.begin_group();
-        self.editing = Some(Editing { text, fresh: true, room, changed: None, range: (0, 0) });
+        self.editing = Some(Editing { text, fresh: true, room, changed: None, range: (0, 0), seen: None });
     }
 
     pub fn open_text(&mut self, text: TextBox) {
@@ -836,7 +911,24 @@ impl Canvas {
         self.notebook.begin_group();
         let room = self.pages.iter().find(|p| p.id == text.page).map_or(200.0, |p| p.paper.width - text.frame.x as f32 / 100.0 - 12.0);
         let end = text.content.text.chars().count();
-        self.editing = Some(Editing { text, fresh: false, room, changed: None, range: (end, end) });
+        self.editing = Some(Editing { text, fresh: false, room, changed: None, range: (end, end), seen: None });
+    }
+
+    /// Scrolls as little as needed to have the cursor in sight (x, y, width and height in
+    /// pixels), when it moved, or when the room for the pages changed. `at`: the letter it is
+    /// before, and how many there are. True if it scrolled.
+    pub fn show_cursor(&mut self, cursor: [f32; 4], at: (usize, usize)) -> bool {
+        let now = Some((at.0, at.1, self.size, self.top));
+        let Some(e) = self.editing.as_mut().filter(|e| e.seen != now) else { return false };
+        e.seen = now;
+        let room = CURSOR_ROOM * self.pixels;
+        // The start comes first where not all of it fits.
+        let by = |from: f32, length: f32, first: f32, last: f32| (last - from - length).min(0.0).max(first - from);
+        let [x, y, w, h] = cursor;
+        let (left, right, top, bottom) = (room, self.size.0 - room, self.top + room / 2.0, self.size.1 - room);
+        let before = (self.view.x, self.view.y);
+        self.pan(by(x, w, left, right), by(y, h, top, bottom));
+        before != (self.view.x, self.view.y)
     }
 
     /// Puts what is typed so far in the notebook.
@@ -1093,5 +1185,161 @@ fn transform(drag: Drag, start: (f32, f32), p: (f32, f32)) -> Affine {
             let (sin, cos) = angle.sin_cos();
             Affine { a: cos, b: sin, c: -sin, d: cos, tx: c.0 - cos * c.0 + sin * c.1, ty: c.1 - sin * c.0 - cos * c.1 }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A notebook of three pages in a window of 800 by 600.
+    fn canvas(name: &str) -> (std::path::PathBuf, Canvas) {
+        let dir = std::env::temp_dir().join(format!("notation-canvas-{name}-{}.notation", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut notebook = Notebook::create(&dir, "test", "", "", notation_core::PageTemplate::Blank).unwrap();
+        notebook.add_page_after(None, None);
+        notebook.add_page_after(None, None);
+        let mut c = Canvas::new(notebook);
+        c.drawing.finger_draws = true;
+        c.top = 60.0;
+        c.resize((800.0, 600.0), 1.0);
+        (dir, c)
+    }
+
+    fn at(source: Source, x: f32, y: f32, time: f64) -> Touch {
+        Touch { source, x, y, pressure: None, altitude: 1.5, azimuth: 0.0, time }
+    }
+
+    fn line(c: &mut Canvas, source: Source, tools: &Tools, from: (f32, f32), to: (f32, f32), time: f64) {
+        c.press(at(source, from.0, from.1, time), tools);
+        for i in 1..=10 {
+            let k = i as f32 / 10.0;
+            c.moved(at(source, from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k, time + 0.01 * i as f64));
+        }
+    }
+
+    /// The ink of the first page.
+    fn strokes(c: &mut Canvas) -> Vec<[f32; 2]> {
+        let id = c.pages[0].id.clone();
+        c.notebook.page_mesh(&id).vertices.iter().map(|v| [v.x, v.y]).collect()
+    }
+
+    fn tap(c: &mut Canvas, tools: &Tools, fingers: usize, time: f64) {
+        for i in 0..fingers {
+            c.press(at(Source::Finger(i), 300.0 + 60.0 * i as f32, 300.0, time + 0.02 * i as f64), tools);
+        }
+        // Never quite still.
+        c.moved(at(Source::Finger(0), 303.0, 302.0, time + 0.08));
+        for i in 0..fingers {
+            c.release(at(Source::Finger(i), 300.0, 300.0, time + 0.1));
+        }
+    }
+
+    #[test]
+    fn a_second_finger_takes_back_what_the_first_did() {
+        let (dir, mut c) = canvas("fingers");
+        let mut tools = Tools::default();
+        line(&mut c, Source::Mouse, &tools, (200.0, 300.0), (500.0, 300.0), 1.0);
+        c.release(at(Source::Mouse, 500.0, 300.0, 1.2));
+        let (ink, view) = (strokes(&mut c), c.view);
+        assert!(!ink.is_empty());
+        for (kind, start) in [(Kind::Pen, 2.0), (Kind::Eraser, 4.0)] {
+            tools.kind = kind;
+            c.view = view;
+            line(&mut c, Source::Finger(0), &tools, (300.0, 280.0), (320.0, 320.0), start);
+            assert!(c.is_busy());
+            if kind == Kind::Eraser {
+                assert_ne!(strokes(&mut c), ink);
+            }
+            c.press(at(Source::Finger(1), 400.0, 320.0, start + 0.2), &tools);
+            assert!(!c.is_busy());
+            assert_eq!(strokes(&mut c), ink, "{kind:?}");
+            // Together they scroll.
+            let y = c.view.y;
+            c.moved(at(Source::Finger(0), 320.0, 220.0, start + 0.25));
+            c.moved(at(Source::Finger(1), 400.0, 220.0, start + 0.3));
+            assert!((c.view.y - (y - 100.0)).abs() < 1.0);
+            c.release(at(Source::Finger(0), 320.0, 220.0, start + 0.5));
+            c.release(at(Source::Finger(1), 400.0, 220.0, start + 0.5));
+            assert_eq!(strokes(&mut c), ink);
+        }
+        // Later, it is a hand that rests.
+        tools.kind = Kind::Pen;
+        line(&mut c, Source::Finger(0), &tools, (300.0, 280.0), (320.0, 320.0), 6.0);
+        c.press(at(Source::Finger(1), 400.0, 320.0, 6.5), &tools);
+        assert!(c.is_busy());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_fingers_undo_and_three_redo() {
+        let (dir, mut c) = canvas("taps");
+        let tools = Tools::default();
+        line(&mut c, Source::Mouse, &tools, (200.0, 300.0), (500.0, 300.0), 1.0);
+        c.release(at(Source::Mouse, 500.0, 300.0, 1.2));
+        let (ink, view) = (strokes(&mut c), c.view);
+        // Whether fingers write or not.
+        for (i, writes) in [true, false].into_iter().enumerate() {
+            c.drawing.finger_draws = writes;
+            let time = 2.0 + 4.0 * i as f64;
+            tap(&mut c, &tools, 2, time);
+            assert!(strokes(&mut c).is_empty());
+            tap(&mut c, &tools, 3, time + 1.0);
+            assert_eq!(strokes(&mut c), ink);
+            // The page stays where it was.
+            assert_eq!((c.view.x, c.view.y, c.view.scale), (view.x, view.y, view.scale));
+        }
+        // Held, or moved, they do not.
+        c.press(at(Source::Finger(0), 300.0, 300.0, 20.0), &tools);
+        c.press(at(Source::Finger(1), 400.0, 300.0, 20.0), &tools);
+        c.release(at(Source::Finger(0), 300.0, 300.0, 21.0));
+        c.release(at(Source::Finger(1), 400.0, 300.0, 21.0));
+        assert_eq!(strokes(&mut c), ink);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_finger_writes_text_where_it_taps_and_scrolls_where_it_moves() {
+        let (dir, mut c) = canvas("text");
+        let mut tools = Tools::default();
+        tools.kind = Kind::Text;
+        line(&mut c, Source::Finger(0), &tools, (300.0, 300.0), (300.0, 200.0), 1.0);
+        c.release(at(Source::Finger(0), 300.0, 200.0, 1.2));
+        assert!(c.editing.is_none());
+        tap(&mut c, &tools, 1, 2.0);
+        assert!(c.editing.is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_cursor_and_the_page_stay_in_sight_when_the_window_changes() {
+        let (dir, mut c) = canvas("window");
+        c.show_page(1);
+        c.pan(0.0, -200.0);
+        let place = |c: &Canvas| (c.top - c.view.y) / c.view.scale;
+        let before = place(&c);
+        for size in [(420.0, 900.0), (900.0, 420.0), (800.0, 600.0)] {
+            c.resize(size, 1.0);
+            assert!((place(&c) - before).abs() < 0.5, "{size:?}");
+        }
+        let p = c.on_page(1, 300.0, 560.0);
+        c.write_at(1, p, &TextStyle::default(), 1.0);
+        let cursor = |c: &Canvas| {
+            let place = c.place(1);
+            [place.x + p.0 * place.scale, place.y + p.1 * place.scale, 1.0, 20.0]
+        };
+        assert!(c.show_cursor(cursor(&c), (0, 0)));
+        assert!((cursor(&c)[1] + 20.0 - (600.0 - CURSOR_ROOM)).abs() < 1.0);
+        // Then it can be scrolled away from.
+        c.pan(0.0, 300.0);
+        assert!(!c.show_cursor(cursor(&c), (0, 0)));
+        c.resize((800.0, 300.0), 1.0);
+        assert!(c.show_cursor(cursor(&c), (0, 0)));
+        let y = cursor(&c)[1];
+        assert!(y >= c.top && y + 20.0 <= 300.0);
+        // Where there is no room at all, it still ends somewhere.
+        c.resize((60.0, 40.0), 1.0);
+        c.show_cursor([10.0, 10.0, 1.0, 90.0], (0, 0));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
