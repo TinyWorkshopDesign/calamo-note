@@ -194,14 +194,16 @@ final class ServiceProgram {
                 guard !Task.isCancelled else { return }
                 let (found, isComplete) = await DocumentIndex.shared.prepare(nb) { self.report(reading: new.count - n) }
                 guard !Task.isCancelled else { return }
-                if isComplete { read[nb.info.id] = nb.info.modified } else { missing = true }
+                let isShared = await SharedReading.share(nb, access: store.access)
+                guard !Task.isCancelled else { return }
+                if isComplete, isShared { read[nb.info.id] = nb.info.modified } else { missing = true }
                 if found { SpotlightIndex.shared.textChanged(nb.info.id, in: store.notebooks) }
             }
-            NSLog("Search is ready: %d notebooks looked at%@", new.count, missing ? ", some documents are not here yet" : "")
+            NSLog("Search is ready: %d notebooks looked at%@", new.count, missing ? ", some are not complete yet" : "")
             reading = nil
             report(reading: 0)
             forgetSoon()
-            // Documents that were not downloaded yet.
+            // Documents that were not downloaded yet, or notebooks that could not be written to.
             guard missing else { return }
             try? await Task.sleep(for: .seconds(600))
             if reading == nil { readSoon(store.notebooks) }
@@ -217,6 +219,61 @@ final class ServiceProgram {
             await HandwritingReader.shared.forgetMemory()
             await DocumentIndex.shared.forgetMemory()
         }
+    }
+}
+
+/// Leaves in the notebooks what was read in them, for devices that can not recognize
+/// text (`recognized.rs`). Only the service does it.
+enum SharedReading {
+    /// A line of the log: of handwriting or of a scanned page.
+    private struct Item: Encodable {
+        var type: String
+        var key: UInt64?
+        var languages: [String]?
+        var readings: [ScannedText]?
+        var asset: String?
+        var page: Int?
+        var turns: Int?
+        var reading: ScannedText?
+    }
+
+    /// False if it could not. `access`: what lets the program in the folder, until the end.
+    static func share(_ notebook: NotebookSummary, access: LibraryFolder.Access?) async -> Bool {
+        var items: [Item] = []
+        for page in notebook.info.pages {
+            if page.ink != 0, let writing = await HandwritingReader.shared.known(page, of: notebook.info.id) {
+                items += writing.lines.map { Item(type: "line", key: $0.key, languages: writing.languages, readings: $0.readings) }
+            }
+            if let bg = page.background, let scanned = ScanReader.cached(bg) {
+                items.append(Item(type: "scan", asset: bg.asset, page: bg.page, turns: bg.turns, reading: scanned))
+            }
+        }
+        guard !items.isEmpty else { return true }
+        guard let data = try? JSONEncoder().encode(items) else { return false }
+        let (json, package) = (String(decoding: data, as: UTF8.self), notebook.url)
+        return await Task.detached(priority: .background) {
+            withExtendedLifetime(access) { write(json, to: package) }
+        }.value
+    }
+
+    private static func write(_ json: String, to package: URL) -> Bool {
+        let device = DeviceIdentity.id
+        // Most times there is nothing new, and nobody has to wait for it.
+        var added = Core.addRecognized(json, to: package, device: device, onlyLook: true)
+        if added > 0 {
+            var error: NSError?
+            let log = package.appendingPathComponent("recognized/\(device).jsonl")
+            added = -1
+            NSFileCoordinator().coordinate(writingItemAt: log, options: .forMerging, error: &error) { _ in
+                added = Core.addRecognized(json, to: package, device: device, onlyLook: false)
+            }
+            if let error {
+                NSLog("Text could not be shared: %@", error.localizedDescription)
+                return false
+            }
+        }
+        if added < 0 { NSLog("Text could not be shared: %@", CoreError.last().localizedDescription) }
+        return added >= 0
     }
 }
 #endif

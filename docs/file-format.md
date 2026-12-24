@@ -17,9 +17,11 @@ Physics.notation/                 any folder name; the app uses <uuid>.notation
 ├── assets/                       imported documents (<uuid>.pdf) and cover
 │                                 photos (<uuid>.jpg); each written once,
 │                                 never modified
-└── ops/
-    ├── 3f9c1a2b7d4e8f01.jsonl    append-only log of device 3f9c1a2b7d4e8f01
-    └── a07b55e1c2d39f6e.jsonl    append-only log of another device
+├── ops/
+│   ├── 3f9c1a2b7d4e8f01.jsonl    append-only log of device 3f9c1a2b7d4e8f01
+│   └── a07b55e1c2d39f6e.jsonl    append-only log of another device
+└── recognized/
+    └── 5be0c7719a3d2f46.jsonl    text a device read in handwriting and scans
 ```
 
 ## manifest.json
@@ -277,6 +279,32 @@ So a text moved on one device and edited on another keeps both changes.
 
 Text being typed is saved now and then, each time as a whole.
 
+## Recognized text: `recognized/<device>.jsonl`
+
+Not every device can recognize text. One that can leaves what it read in the notebook,
+for the search of the others (`core/notation-core/src/recognized.rs`); on the Mac the
+service does it. These logs are append-only with one writer each, like those in `ops/`,
+but they are no part of the content: without them nothing is lost, and whoever does not
+search does not read them. Secure notebooks have none.
+
+```json
+{"type":"line","key":9843120984312,"languages":["it-IT","en-US"],"readings":[{"text":"Lens equation","words":[0,4,600,1200,310,140,5,8,940,1195,620,150],"lines":[0]}]}
+{"type":"scan","asset":"assets/<uuid>.pdf","page":0,"turns":1,"reading":{"text":"…","words":[],"lines":[]}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `key` | the line of handwriting: a number of 64 bits without sign made of the ids of its strokes and the turns of the page (`writing.rs`). Strokes never change, so a line written further, or partly erased, has another key |
+| `languages` | those looked for; a device reads a line again if they change, and then its last text counts |
+| `readings` | different guesses, the best first; none if nothing was recognized |
+| `asset`, `page`, `turns` | a page of an imported document that has no text of its own, shown with that many clockwise quarter turns |
+| `text` | what was read, its lines joined by spaces |
+| `words` | six numbers per word: offset and length in `text`, in units of UTF-16, then x, y, width and height in tenths of a point from the top-left corner of the page as shown (for a scan, of the page of the document) |
+| `lines` | offset in `text` of each line |
+
+A device does not write what is there already, whoever read it. Lines that do not parse
+are skipped, and files set aside by Syncthing are read, as for the other logs.
+
 ## Writing
 
 The app appends its pending operations after each stroke or eraser gesture
@@ -291,7 +319,7 @@ when a sync service set a version of it aside. A copy is joined with the other b
 
 - adding the files that are missing: assets are written once, so those present in
   both are the same;
-- adding to each log the operations it does not have.
+- adding to each log, also those of recognized text, the lines it does not have.
 
 A device has one log, so its two copies normally differ only in length. If they
 have different operations with the same Lamport time, the device wrote to both
