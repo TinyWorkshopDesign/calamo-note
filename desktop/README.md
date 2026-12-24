@@ -43,9 +43,11 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
   and can be turned.
 - Export (⋯): the notebook as a PDF, where imported pages stay as they were and text
   boxes stay text, or the page in sight as a PNG.
-- Search (Ctrl+F, the magnifier): in a notebook, its text boxes and documents, with
-  the results marked on the pages and listed; in the list, titles and contents of all
-  notebooks, each result opening its page. Case and accents do not count.
+- Search (Ctrl+F, the magnifier): in a notebook, its text boxes, documents and
+  handwriting, with the results marked on the pages and listed; in the list, titles and
+  contents of all notebooks, each result opening its page. Case and accents do not count.
+  Handwriting and scans are read by a Mac, with Always Ready on in its settings, that has
+  the same notebooks: the text comes with them. The bar says how many pages nobody has read yet.
 - Settings (the gear, or Ctrl+,): the folder of the notebooks, which can be copied to
   another one; the password of secure notes, the time after which they lock once the
   window is left; the fonts of the interface and of the folders.
@@ -54,9 +56,8 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
   menu.
 - The menu of a notebook (⋯): shape recognition, the tip under the pointer, writing with
   one finger (two then scroll and zoom), back to the last pen after erasing.
-- Not yet: handwriting in search (it needs text recognition), assistants, files
-  dropped on the window, dragging notebooks onto folders, photo covers, lists in text
-  boxes, the system clipboard.
+- Not yet: assistants, files dropped on the window, dragging notebooks onto folders, photo
+  covers, lists in text boxes, the system clipboard.
 
 | | |
 | --- | --- |
@@ -97,6 +98,7 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 | `pdf.rs` | imported documents: sizes, pictures of their pages, their text (`hayro`) |
 | `export.rs`, `files.rs` | pages as PDF (`krilla`) or PNG; the dialogs of files |
 | `search.rs`, `search_ui.rs` | searching a notebook, and its bar |
+| `written.rs` | finding text in handwriting and scans, as another device read them |
 | `library_search.rs` | searching all notebooks, apart from the window |
 | `gfx.rs`, `ink.wgsl` | meshes of the core and pictures of pages drawn with wgpu |
 | `library.rs` | a thread that reads the folder and draws covers; copying it elsewhere |

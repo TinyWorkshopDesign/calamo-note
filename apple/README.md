@@ -160,8 +160,9 @@ delete.
   `NotationSearch`, a program without windows inside the app. It reads new handwriting and scans
   20 seconds after they stop changing, one page at a time, not while the Mac is hot or
   saves its battery; looks for changes every 30 seconds and before each answer; keeps the
-  second folder the same as the library, looking every 5 seconds (`LibraryCopy.swift`); and
-  has the server in place of the app. In the logs of the notebooks it is a device of its own
+  second folder the same as the library, looking every 5 seconds (`LibraryCopy.swift`); leaves
+  what it read in the notebooks, for computers that can not recognize text (`SharedReading`,
+  `recognized/` in `docs/file-format.md`); and has the server in place of the app. In the logs of the notebooks it is a device of its own
   (`notation.serviceID`), so the app and it never write to the same file. It does not
   tidy the library, and never opens secure notebooks. Texts leave its memory after a
   minute. The app and it tell each other of changes with Darwin notifications.

@@ -27,6 +27,7 @@ mod texts;
 mod tools;
 mod ui;
 mod window;
+mod written;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

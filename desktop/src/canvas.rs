@@ -253,6 +253,10 @@ impl Canvas {
         if self.gesture.is_some() {
             return false;
         }
+        // Also when only what was read in it is new.
+        if let Some(s) = &mut self.search {
+            s.dirty = true;
+        }
         match self.notebook.reload() {
             Ok(true) => self.refresh(),
             Ok(false) => {}
@@ -989,9 +993,10 @@ impl Canvas {
         }
     }
 
-    /// Something there is to search: text boxes or imported pages.
+    /// Something there is to search: text boxes, imported pages or handwriting, which in
+    /// secure notebooks nobody reads.
     pub fn has_text(&self) -> bool {
-        self.pages.iter().any(|p| p.background.is_some() || !p.texts.is_empty())
+        self.pages.iter().any(|p| p.background.is_some() || !p.texts.is_empty() || (p.ink != 0 && !self.secure))
     }
 
     /// Finds the results again if needed, and brings the current one in sight.
@@ -999,7 +1004,7 @@ impl Canvas {
         let shown = self.shown_page();
         let Some(s) = &mut self.search else { return };
         if s.dirty {
-            s.update(&self.pages, self.notebook.dir(), self.documents.as_ref(), shown);
+            s.update(&self.pages, &self.notebook, self.documents.as_ref(), shown);
         }
         if !std::mem::take(&mut s.moved) {
             return;
@@ -1007,7 +1012,7 @@ impl Canvas {
         let Some(hit) = s.current.and_then(|i| s.hits.get(i)).cloned() else { return };
         let Some(i) = self.pages.iter().position(|p| p.id == hit.page) else { return };
         let rect = match &hit.place {
-            crate::search::Place::Document { rects } => rects.first().copied(),
+            crate::search::Place::Page { rects } => rects.first().copied(),
             crate::search::Place::Text { id, .. } => self.pages[i].texts.iter().find(|t| &t.id == id).map(|t| {
                 let f = t.frame;
                 [f.x as f32 / 100.0, f.y as f32 / 100.0, f.width as f32 / 100.0, f.height as f32 / 100.0]

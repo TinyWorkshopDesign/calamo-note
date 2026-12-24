@@ -16,6 +16,7 @@ pub mod model;
 pub mod notebook;
 pub mod ops;
 pub mod placement;
+pub mod recognized;
 pub mod shapes;
 pub mod store;
 pub mod text;

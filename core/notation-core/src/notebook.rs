@@ -741,6 +741,10 @@ impl Notebook {
         out
     }
 
+    pub fn is_secure(&self) -> bool {
+        self.manifest.secure
+    }
+
     /// The handwriting of a page, as shown, split in lines for text recognition.
     pub fn writing(&self, page: &str) -> Vec<(InkLine, Vec<&Stroke>)> {
         let Some(p) = self.doc.page(page) else { return Vec::new() };

@@ -15,7 +15,7 @@ use notation_core::library;
 use notation_core::vault;
 use zeroize::Zeroize;
 use notation_core::mesh::{self, Mesh, Vertex};
-use notation_core::{bridge, TextBox, Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
+use notation_core::{bridge, recognized, TextBox, Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
@@ -381,6 +381,17 @@ pub unsafe extern "C" fn nt_package_merge(from: *const c_char, into: *const c_ch
         set_error(e);
     }
     result.is_ok()
+}
+
+// MARK: - Recognized text
+
+/// Adds what was read in a notebook (`recognized::Recognized`, a JSON list) for other
+/// devices. How much was new, -1 on error; with `only_look` nothing is written.
+#[no_mangle]
+pub unsafe extern "C" fn nt_recognized_add(package: *const c_char, device: *const c_char, found: *const c_char, only_look: bool) -> i32 {
+    let (Some(package), Some(device), Some(found)) = (str_arg(package), str_arg(device), str_arg(found)) else { return -1 };
+    let result = serde_json::from_str(found).map_err(std::io::Error::from).and_then(|f| recognized::add(Path::new(package), device, f, only_look));
+    result.map_err(set_error).map_or(-1, |n| n as i32)
 }
 
 // MARK: - Two folders kept the same

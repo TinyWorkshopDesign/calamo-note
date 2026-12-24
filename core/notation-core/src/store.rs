@@ -173,19 +173,7 @@ fn append_ops_to<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>], key:
     if ops.is_empty() {
         return Ok(());
     }
-    fs::create_dir_all(ops_dir)?;
-    let path = ops_dir.join(format!("{device}.{LOG_EXTENSION}"));
-    let mut f = OpenOptions::new().read(true).append(true).create(true).open(&path)?;
-    let len = f.metadata()?.len();
     let mut buf = String::new();
-    if len > 0 {
-        let mut last = [0u8; 1];
-        f.seek(SeekFrom::Start(len - 1))?;
-        f.read_exact(&mut last)?;
-        if last[0] != b'\n' {
-            buf.push('\n');
-        }
-    }
     for op in ops {
         match key {
             Some(key) => {
@@ -196,7 +184,23 @@ fn append_ops_to<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>], key:
             None => buf.push_str(&op.to_line()),
         }
     }
-    f.write_all(buf.as_bytes())?;
+    append_lines(ops_dir, device, &buf)
+}
+
+/// Appends complete lines to the log of a device in a directory, made if needed.
+pub(crate) fn append_lines(dir: &Path, device: &str, lines: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{device}.{LOG_EXTENSION}"));
+    let mut f = OpenOptions::new().read(true).append(true).create(true).open(&path)?;
+    let len = f.metadata()?.len();
+    let mut last = [b'\n'];
+    if len > 0 {
+        f.seek(SeekFrom::Start(len - 1))?;
+        f.read_exact(&mut last)?;
+    }
+    // In one write, also the end of a line cut short.
+    let start = if last[0] == b'\n' { "" } else { "\n" };
+    f.write_all(format!("{start}{lines}").as_bytes())?;
     f.sync_data()
 }
 
