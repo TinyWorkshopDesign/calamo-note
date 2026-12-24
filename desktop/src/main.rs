@@ -1,15 +1,31 @@
 //! Notation for Linux. See README.md.
 
+mod actions;
 mod app;
+mod app_icon;
 mod canvas;
 mod config;
 mod covers;
+mod dialogs;
+mod export;
+mod files;
+mod folders;
 mod fonts;
 mod gfx;
 mod icons;
 mod lang;
 mod library;
+mod library_search;
+mod library_ui;
+mod page_ui;
+mod pdf;
 mod picture;
+mod search;
+mod search_ui;
+mod secure;
+mod settings;
+mod texts;
+mod theme;
 mod tools;
 mod ui;
 mod window;
@@ -26,7 +42,8 @@ notation [NOTEBOOK]
   --language CODE      instead of that of the system
   --pen                prints what the pen and the touch screen say
   --picture FILE       writes a picture of the app instead of opening a window, after
-                       --do \"ACTIONS\" (see src/picture.rs); --size 1200x800, --scale 2, --dark
+                       --do \"ACTIONS\" (see src/picture.rs); --size 1200x800, --scale 2, --dark,
+                       --theme FILE with the colors of a theme of Omarchy
 ";
 
 #[derive(Default)]
@@ -41,6 +58,7 @@ struct Arguments {
     size: (f32, f32),
     scale: f32,
     dark: bool,
+    theme: Option<PathBuf>,
 }
 
 fn read(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Arguments, String> {
@@ -63,6 +81,7 @@ fn read(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Arguments
             }
             "--scale" => out.scale = value()?.to_string_lossy().parse().map_err(|_| "--scale is a number.")?,
             "--dark" => out.dark = true,
+            "--theme" => out.theme = Some(absolute(value()?)?),
             _ if name.starts_with('-') => return Err(HELP.into()),
             _ => out.notebook = Some(absolute(a)?),
         }
@@ -73,14 +92,16 @@ fn read(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Arguments
 fn run() -> Result<(), String> {
     let a = read(std::env::args_os().skip(1))?;
     lang::start(a.language.as_deref());
+    // Tests leave what is installed as it is.
+    let is_installed = a.config.is_none();
     let mut config = config::Config::open(a.config).map_err(|e| e.to_string())?;
     if a.library.is_some() {
         config.settings.library = a.library;
     }
     if let Some(file) = &a.picture {
-        return picture::take(config, &picture::Options { file, notebook: a.notebook.as_deref(), size: a.size, scale: a.scale, dark: a.dark, actions: &a.actions });
+        return picture::take(config, &picture::Options { file, notebook: a.notebook.as_deref(), size: a.size, scale: a.scale, dark: a.dark, theme: a.theme.as_deref(), actions: &a.actions });
     }
-    window::run(config, a.notebook, a.pen)
+    window::run(config, a.notebook, a.pen, is_installed)
 }
 
 fn main() -> ExitCode {

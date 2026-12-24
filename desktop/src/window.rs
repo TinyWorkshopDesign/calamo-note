@@ -78,11 +78,13 @@ struct Shell {
     drags: bool,
     /// Prints what the pen says.
     tells_pen: bool,
+    is_installed: bool,
     /// Why it could not start.
     error: Rc<RefCell<Option<String>>>,
 }
 
-pub fn run(config: Config, open: Option<PathBuf>, tells_pen: bool) -> Result<(), String> {
+/// `is_installed`: the icon among the other apps is that of this one.
+pub fn run(config: Config, open: Option<PathBuf>, tells_pen: bool, is_installed: bool) -> Result<(), String> {
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     let error = Rc::new(RefCell::new(None));
     let shell = Shell {
@@ -95,6 +97,7 @@ pub fn run(config: Config, open: Option<PathBuf>, tells_pen: bool) -> Result<(),
         mouse: PhysicalPosition::default(),
         drags: false,
         tells_pen,
+        is_installed,
         error: error.clone(),
     };
     events.run_app(Box::new(shell)).map_err(|e| e.to_string())?;
@@ -134,6 +137,8 @@ impl Shell {
         let proxy = self.proxy.clone();
         let settings = self.config.take().ok_or("The window was closed by the system.")?;
         let mut app = App::new(gfx, settings, move || proxy.wake_up())?;
+        app.follow_desktop();
+        app.gives_icon = self.is_installed;
         if let Some(path) = self.open.take() {
             app.open(&path);
         }
@@ -221,7 +226,9 @@ impl ApplicationHandler for Shell {
 
     /// There are news from the thread that reads.
     fn proxy_wake_up(&mut self, _: &dyn ActiveEventLoop) {
-        if let Some(s) = &self.shown {
+        if let Some(s) = &mut self.shown {
+            // The icon changes with the theme also while the window is out of sight, and not drawn.
+            s.app.take_look();
             s.window.request_redraw();
         }
     }
@@ -332,20 +339,23 @@ impl ApplicationHandler for Shell {
                     app.text(text.to_string());
                 }
             }
-            WindowEvent::Focused(false) => {
+            WindowEvent::Focused(focused) => {
+                let time = self.time();
+                let app = &mut self.shown.as_mut().unwrap().app;
+                app.time = time;
+                app.focused(focused);
                 // Changes are safe before something else is done.
-                if let Some(c) = self.shown.as_mut().unwrap().app.canvas.as_mut().filter(|c| !c.is_busy()) {
+                if let Some(c) = app.canvas.as_mut().filter(|c| !focused && !c.is_busy()) {
                     c.save();
                 }
             }
-            WindowEvent::ThemeChanged(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true) | WindowEvent::Occluded(false) => {}
+            WindowEvent::ThemeChanged(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {}
             _ => return,
         }
         let s = self.shown.as_mut().unwrap();
         if let Some((phase, touch)) = pointer {
             s.app.pointer(phase, touch);
         }
-        s.app.set_dark(s.window.theme() == Some(winit::window::Theme::Dark));
         s.window.request_redraw();
     }
 }
