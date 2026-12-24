@@ -207,7 +207,9 @@ bool nt_package_merge(const char *from, const char *into);
 int32_t nt_recognized_add(const char *package, const char *device, const char *found, bool only_look);
 
 // Two folders kept the same (bridge.rs); `state` is a file where it is remembered what was
-// joined. The plan is {"join":[{"name","seen","copy"}],"gone":[name]}; NULL: error.
+// joined. The plan is {"join":[{"name","seen","copy"}],"gone":[name],"replaced":[name],
+// "replacedMain":[name]}; NULL: error. `gone` and `replaced` are to be taken out of `copy`,
+// `replacedMain` out of `main`.
 // For each to join: nt_bridge_bring, then, if it is 1, nt_package_merge from `copy` to
 // `main`, then nt_bridge_joined with that item of the plan. -1: error.
 char *nt_bridge_plan_json(const char *main, const char *copy, const char *state);

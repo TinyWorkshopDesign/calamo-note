@@ -156,6 +156,8 @@ Off until turned on in Settings > Assistants. Everything goes through
 end of one, on a new page unless the last has only typed text. It can not change or
 delete.
 
+- The second folder of the Mac (`LibraryCopy.swift`) gets them encrypted, and the old one
+  in clear is removed from it as soon as the new one is in both (`replaces` in the manifest).
 - **Siri, Shortcuts and Spotlight** (`SiriIntents.swift`): intents to search, open,
   read, create and add. Spotlight gets titles, typed text and what was already
   recognized; notebooks deleted or made secure are taken back.

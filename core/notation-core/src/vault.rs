@@ -697,13 +697,16 @@ fn convert(from: &Path, into: &Path, id: &str, how: Target) -> io::Result<()> {
         if matches!(how, Target::Left(_)) {
             manifest.version = store::LEFT_VERSION;
         }
+        let logs = clear_logs(from, old_key.as_ref())?;
+        let last = logs.iter().filter_map(|(device, log)| Some((device.clone(), log.lines().filter_map(lamport).max()?)));
+        manifest.replaces = Some(store::Replaced { id: old.id.clone(), last: last.collect() });
         store::write_manifest(&work, &manifest)?;
         let new_key = match how {
             Target::Clear => None,
             Target::Vault(vault) => Some(make_lock(&work, id, vault)?),
             Target::Left(lock) => Some(make_lock_left(&work, id, lock)?),
         };
-        for (device, log) in clear_logs(from, old_key.as_ref())? {
+        for (device, log) in logs {
             let mut out = String::new();
             for line in log.lines() {
                 // What a newer version wrote is kept too.

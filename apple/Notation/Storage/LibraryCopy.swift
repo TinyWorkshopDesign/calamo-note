@@ -132,6 +132,9 @@ final class LibraryCopy: ObservableObject {
         struct Changed: Codable { var name: String, seen: String, copy: String }
         var join: [Changed]
         var gone: [String]
+        /// Made secure, or not any more: all that is in them is in others, in both folders.
+        var replaced: [String]
+        var replacedMain: [String]
     }
 
     private struct Outcome {
@@ -170,6 +173,17 @@ final class LibraryCopy: ObservableObject {
         for name in plan.gone {
             // Where it can be found again.
             do { try fm.trashItem(at: copy.appendingPathComponent(name, isDirectory: true), resultingItemURL: nil) } catch { out.error = error.localizedDescription }
+        }
+        for name in plan.replaced {
+            // Not in the Trash: it can be what was in clear of a notebook that is secure now.
+            do { try fm.removeItem(at: copy.appendingPathComponent(name, isDirectory: true)) } catch { out.error = error.localizedDescription }
+        }
+        for name in plan.replacedMain {
+            var error: NSError?
+            NSFileCoordinator().coordinate(writingItemAt: main.appendingPathComponent(name, isDirectory: true), options: .forDeleting, error: &error) { url in
+                do { try fm.trashItem(at: url, resultingItemURL: nil) } catch { out.error = error.localizedDescription }
+            }
+            if let error { out.error = error.localizedDescription }
         }
         if let why = joinFolders(main: main, copy: copy) { out.error = why }
         return out
