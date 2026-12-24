@@ -340,6 +340,21 @@ final class CoreNotebook {
         return CoreNotebook(p)
     }
 
+    /// For the list: also a secure notebook that is locked. Of that only title, folder, cover,
+    /// favorite and deletion are known, and can be changed.
+    static func openListed(at url: URL, device: String) throws -> CoreNotebook {
+        guard let p = nt_notebook_open_listed(url.path, device) else { throw CoreError.last() }
+        return CoreNotebook(p)
+    }
+
+    var isLocked: Bool { nt_notebook_is_locked(raw) }
+    /// The list shows something else while this secure notebook is locked, as one written
+    /// by an older version.
+    var isListingOld: Bool { nt_notebook_is_listing_old(raw) }
+    /// Corrects that. True if there was something to correct.
+    @discardableResult
+    func updateListing() -> Bool { nt_notebook_update_listing(raw) }
+
     var info: NotebookInfo {
         guard let info = Core.decodeInfo(Core.takeString(nt_notebook_info_json(raw))) else {
             fatalError("core returned invalid notebook info")

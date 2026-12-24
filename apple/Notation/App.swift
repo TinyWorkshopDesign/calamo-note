@@ -83,8 +83,9 @@ struct RootView: View {
     @State private var autoOpened = false
     /// Given by the system to open, until it can be done.
     @State private var toOpen: [OpenedFile] = []
-    /// A secure notebook to open as soon as the password is given.
-    @State private var opensUnlocked: URL?
+    /// A secure notebook to open once it is unlocked, and where.
+    @State private var toUnlock: NotebookSummary?
+    @State private var foundLocked: FoundText?
     /// A notebook that is somewhere else, to be added or not.
     @State private var outside: OutsideNotebook?
     /// What is beside the sidebar: any place but a folder, and the folders shown over it.
@@ -112,8 +113,9 @@ struct RootView: View {
             NotebookView(session: s) {
                 s.close()
                 session = nil
-                // Locked again as soon as the note is closed.
-                if s.isSecure { store.lock() } else { store.refresh() }
+                // Locked again as soon as the note is closed, but not among the others in
+                // their list: the password would be asked for each.
+                if s.isSecure, root != .secure { store.lock() } else { store.refresh() }
             }
         }
         .onChange(of: session?.url, initial: true) { store.openSession = session }
@@ -217,6 +219,18 @@ struct RootView: View {
                 Task { await testSecure(password, list) }
                 return
             }
+            if UserDefaults.standard.integer(forKey: "protectFirst") > 0 {
+                autoOpened = true
+                // Without the password: with the one there is.
+                Task { await store.protect(Array(list.prefix(UserDefaults.standard.integer(forKey: "protectFirst")))) }
+                return
+            }
+            if UserDefaults.standard.bool(forKey: "openSecure") {
+                autoOpened = true
+                // The published lists are set after this call.
+                Task { if let first = store.locked.first { open(first.url) } }
+                return
+            }
             guard UserDefaults.standard.bool(forKey: "openFirst") else { return }
             autoOpened = true
             if let first = list.first {
@@ -310,11 +324,7 @@ struct RootView: View {
             still.disablesAnimations = true
             withTransaction(still) { session = nil }
         }
-        .onChange(of: store.secureState) { _, state in
-            guard state == .unlocked, let url = opensUnlocked else { return }
-            opensUnlocked = nil
-            open(url)
-        }
+        .unlocking($toUnlock) { open($0.url, at: foundLocked) }
         .onChange(of: path) { _, path in
             if case .folder(let shown) = path.last { store.noteUsed(folder: shown) }
         }
@@ -473,9 +483,9 @@ struct RootView: View {
     private func open(_ url: URL) { open(url, at: nil) }
 
     private func open(_ url: URL, at found: FoundText?) {
-        if store.locked.contains(where: { $0.url == url }) {
-            opensUnlocked = url
-            show(.secure)
+        // Asked for over the folder it is in.
+        if let closed = store.locked.first(where: { $0.url == url }), !store.isOpen(closed) {
+            (foundLocked, toUnlock) = (found, closed)
             return
         }
         do {
@@ -485,6 +495,7 @@ struct RootView: View {
             if !opened.isSecure { store.noteOpened(url) }
         } catch {
             openError = error.localizedDescription
+            store.lockIfNotShown()
         }
     }
 }

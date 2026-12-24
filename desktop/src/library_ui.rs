@@ -67,7 +67,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         egui::Modal::new(egui::Id::unique("encrypting")).frame(settings::sheet_frame(ui.ctx())).show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(tr("Encrypting…"));
+                ui.label(tr("Working…"));
             });
         });
     }
@@ -226,16 +226,16 @@ fn keep_width(ui: &Ui, width: f32) {
 fn items(app: &mut App, ui: &mut Ui, wide: bool, place: Place) {
     let sort = app.config.settings.list.sort;
     let (folders, notebooks): (Vec<Folder>, Vec<Entry>) = match &place {
-        Place::Main => (app.recent_folders(), sorted(app.library.notebooks.iter().filter(|e| e.info.folder.is_empty()).cloned().collect(), sort)),
+        Place::Main => (app.recent_folders(), sorted(app.library.listed().filter(|e| e.info.folder.is_empty()).cloned().collect(), sort)),
         Place::Recents => (Vec::new(), app.recents()),
-        Place::Favorites => (Vec::new(), sorted(app.library.notebooks.iter().filter(|e| e.info.favorite).cloned().collect(), sort)),
+        Place::Favorites => (Vec::new(), sorted(app.library.listed().filter(|e| e.info.favorite).cloned().collect(), sort)),
         Place::Folder(path) => {
             if app.folders().get(path).is_none() && !app.loading {
                 app.go(Place::Main);
                 return;
             }
             let inside = app.folders().inside(path).into_iter().cloned().collect();
-            (inside, sorted(app.library.notebooks.iter().filter(|e| &e.info.folder == path).cloned().collect(), sort))
+            (inside, sorted(app.library.listed().filter(|e| &e.info.folder == path).cloned().collect(), sort))
         }
         Place::Secure | Place::Deleted => return,
     };
@@ -403,7 +403,7 @@ fn deleted(app: &mut App, ui: &mut Ui, wide: bool) {
                 return;
             }
             if ui.button(RichText::new(tr("Delete All Now…")).color(red())).clicked() {
-                app.dialog = Some(Dialog::Remove { dirs: all.clone(), secure: false });
+                app.dialog = Some(Dialog::Remove(all.clone()));
             }
             if ui.button(tr("Recover All")).clicked() {
                 app.recover(&all);
@@ -455,7 +455,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
                 ui.label(RichText::new(tr("No Secure Notes")).size(20.0).family(crate::fonts::bold()));
                 ui.add_space(4.0);
                 ui.set_max_width(420.0_f32.min(ui.available_width()));
-                ui.label(RichText::new(tr("Notebooks you keep here are encrypted with a password of your choice. They open with it, and no search finds them.")).weak());
+                ui.label(RichText::new(tr("Notebooks you make secure are encrypted with a password of your choice, and stay in their folders with a padlock. They open with it.")).weak());
                 ui.add_space(14.0);
                 if ui.add(egui::Button::new(RichText::new(tr("Choose a Password…")).color(on_accent())).fill(accent())).clicked() {
                     app.form = Default::default();
@@ -560,7 +560,7 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
         let (detail, family) = match item {
             Item::Folder(f) => {
                 folder_icon(ui, cover, &f.color, &f.symbol);
-                let count = app.folders().count(&f.path, &app.library.notebooks);
+                let count = app.folders().count(&f.path, app.library.listed());
                 let inside = app.folders().inside(&f.path).len();
                 let detail = match (count, inside) {
                     (0, 0) => tr("Empty Folder"),
@@ -576,8 +576,14 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
                     ui.painter().circle_filled(star.center(), 14.0, Color32::from_black_alpha(90));
                     icons::symbol(ui.painter(), star.shrink(5.0), "star", Color32::from_rgb(0xFF, 0xCC, 0x00));
                 }
+                if e.vault.is_some() {
+                    let lock = Rect::from_center_size(cover.left_bottom() + vec2(20.0, -20.0), Vec2::splat(18.0));
+                    ui.painter().circle_filled(lock.center(), 15.0, Color32::from_black_alpha(140));
+                    icons::draw(ui.painter(), lock, if e.locked { Icon::Lock } else { Icon::LockOpen }, Color32::WHITE);
+                }
                 let detail = match (kind, e.info.pages.len()) {
                     (Kind::Deleted, _) => App::days_left(e),
+                    _ if e.locked => tr("Secure Notebook"),
                     (_, 1) => tr("1 page"),
                     (_, n) => tr_count("%lld pages", n),
                 };
@@ -632,7 +638,7 @@ fn notebook_menu(app: &mut App, ui: &mut Ui, e: &Entry) {
     if item(ui, &tr("Rename…")) {
         app.dialog = Some(Dialog::Rename { dir: e.dir.clone(), text: e.info.title.clone() });
     }
-    if item(ui, &tr("Cover…")) {
+    if !e.locked && item(ui, &tr("Cover…")) {
         app.dialog = Some(Dialog::Cover { entry: e.clone(), draft: e.info.cover.clone(), tab: "" });
     }
     let favorite = if e.info.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") };
@@ -641,7 +647,11 @@ fn notebook_menu(app: &mut App, ui: &mut Ui, e: &Entry) {
     }
     let keys = vec![e.dir.to_string_lossy().into_owned()];
     move_menu(app, ui, &keys, &e.info.folder);
-    if item(ui, &tr("Make Secure…")) {
+    if e.vault.is_some() {
+        if item(ui, &tr("Remove Protection…")) {
+            app.dialog = Some(Dialog::Unprotect(e.dir.clone()));
+        }
+    } else if item(ui, &tr("Make Secure")) {
         app.dialog = Some(Dialog::Protect(vec![e.dir.clone()]));
     }
     ui.separator();
@@ -662,8 +672,8 @@ fn secure_menu(app: &mut App, ui: &mut Ui, e: &Entry) {
         app.dialog = Some(Dialog::Unprotect(e.dir.clone()));
     }
     ui.separator();
-    if destructive(ui, &tr("Delete…")) {
-        app.dialog = Some(Dialog::Remove { dirs: vec![e.dir.clone()], secure: true });
+    if destructive(ui, &tr("Delete")) {
+        app.delete(std::slice::from_ref(&e.dir));
     }
 }
 
@@ -679,7 +689,7 @@ fn deleted_menu(app: &mut App, ui: &mut Ui, e: &Entry) {
     }
     ui.separator();
     if destructive(ui, &tr("Delete Now…")) {
-        app.dialog = Some(Dialog::Remove { dirs: vec![e.dir.clone()], secure: false });
+        app.dialog = Some(Dialog::Remove(vec![e.dir.clone()]));
     }
 }
 
@@ -774,7 +784,7 @@ fn selection_bar(app: &mut App, ui: &mut Ui) {
         ui.add_enabled_ui(!keys.is_empty(), |ui| {
             if app.place == Place::Deleted {
                 if destructive(ui, &tr("Delete Now…")) {
-                    app.dialog = Some(Dialog::Remove { dirs: dirs.clone(), secure: false });
+                    app.dialog = Some(Dialog::Remove(dirs.clone()));
                     app.selection = None;
                 }
                 if item(ui, &tr("Recover")) {
@@ -792,10 +802,11 @@ fn selection_bar(app: &mut App, ui: &mut Ui) {
                 }
             }
             if paths.is_empty() {
-                if item(ui, &tr("Make Secure…")) {
+                let some_clear = app.library.notebooks.iter().any(|e| dirs.contains(&e.dir));
+                if some_clear && item(ui, &tr("Make Secure")) {
                     app.dialog = Some(Dialog::Protect(dirs.clone()));
                 }
-                let all_favorite = app.library.notebooks.iter().filter(|e| dirs.contains(&e.dir)).all(|e| e.info.favorite);
+                let all_favorite = app.library.listed().filter(|e| dirs.contains(&e.dir)).all(|e| e.info.favorite);
                 let name = if all_favorite { tr("Remove from Favorites") } else { tr("Favorite") };
                 if item(ui, &name) {
                     app.set_favorite(&dirs, !all_favorite);
@@ -875,9 +886,9 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
     });
     let mut go = None;
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        let favorites = app.library.notebooks.iter().filter(|e| e.info.favorite).count();
+        let favorites = app.library.listed().filter(|e| e.info.favorite).count();
         for (place, name, icon, count) in [
-            (Place::Main, "Notebooks", Icon::Books, app.library.notebooks.len()),
+            (Place::Main, "Notebooks", Icon::Books, app.library.listed().count()),
             (Place::Recents, "Recents", Icon::Clock, 0),
             (Place::Favorites, "Favorites", Icon::Star, favorites),
         ] {
@@ -905,7 +916,7 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
             }
             let has_inside = all.iter().any(|o| folders::parent(&o.path) == f.path);
             let chevron = has_inside.then(|| !closed.contains(&f.path));
-            let count = app.folders().count(&f.path, &app.library.notebooks);
+            let count = app.folders().count(&f.path, app.library.listed());
             let selected = app.place == Place::Folder(f.path.clone());
             let (response, toggled) = row(ui, f.name(), f.depth(), count, selected, Ok(f), chevron);
             if toggled {
@@ -923,7 +934,7 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(8.0);
         let unlocked = app.secure_state() == State::Unlocked;
-        let secure_count = if unlocked { app.library.secure.len() } else { 0 };
+        let secure_count = app.library.secure.len() + app.library.locked.len();
         let lock = if unlocked { Icon::LockOpen } else { Icon::Lock };
         if row(ui, &tr("Secure Notes"), 0, secure_count, app.place == Place::Secure, Err(lock), None).0.clicked() {
             go = Some(Place::Secure);

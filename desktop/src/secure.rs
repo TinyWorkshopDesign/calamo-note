@@ -6,7 +6,7 @@ use crate::lang::tr;
 use crate::library::{Copied, Library};
 use notation_core::vault;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
 /// The shortest password that can be chosen.
@@ -23,7 +23,7 @@ pub enum State {
 pub fn state(library: &Library, known: Option<&KnownVault>) -> State {
     if !vault::unlocked_vaults().is_empty() {
         State::Unlocked
-    } else if library.locked.is_empty() && library.secure.is_empty() && known.is_none() {
+    } else if !library.has_secure() && known.is_none() {
         State::None
     } else {
         State::Locked
@@ -68,18 +68,31 @@ pub fn known(vault_id: &str) -> Option<KnownVault> {
     vault::lock_of(vault_id).ok().map(|lock| KnownVault { id: vault_id.to_owned(), lock })
 }
 
+/// Notebooks can be made secure without asking for the password: it is needed only to
+/// open them. Not before this computer has been given it once.
+pub fn can_protect(known: Option<&KnownVault>) -> bool {
+    !vault::unlocked_vaults().is_empty() || known.is_some_and(|k| vault::can_protect(&k.lock))
+}
+
 /// Tries the password on one notebook of every vault that is locked, and on the vault
-/// kept in the settings: they can have the same password.
-pub fn unlock(library: &Library, known: Option<&KnownVault>, password: &str) -> impl FnOnce() -> Done + Send + 'static {
-    let mut doors: HashMap<String, PathBuf> = HashMap::new();
-    for (dir, v) in &library.locked {
-        doors.entry(v.clone()).or_insert_with(|| dir.clone());
+/// kept in the settings: they can have the same password. Or only on the notebook `one`.
+pub fn unlock(library: &Library, known: Option<&KnownVault>, one: Option<&Path>, password: &str) -> impl FnOnce() -> Done + Send + 'static {
+    // Of a vault, the one with its latest password.
+    let mut doors: HashMap<String, (u64, PathBuf)> = HashMap::new();
+    let only = one.map(|dir| library.closed().find(|e| e.dir == dir).and_then(|e| e.vault.clone()));
+    for e in library.closed().filter(|e| only.as_ref().is_none_or(|v| &e.vault == v)) {
+        let Some(v) = &e.vault else { continue };
+        let revision = vault::lock_revision(&e.dir).unwrap_or(0);
+        let door = doors.entry(v.clone()).or_insert_with(|| (revision, e.dir.clone()));
+        if revision > door.0 {
+            *door = (revision, e.dir.clone());
+        }
     }
     // That of a notebook counts more: the password can have been changed elsewhere.
-    let lock = known.filter(|k| !doors.contains_key(&k.id)).map(|k| k.lock.clone());
+    let lock = known.filter(|k| one.is_none() && !doors.contains_key(&k.id)).map(|k| k.lock.clone());
     let password = normal(password);
     move || {
-        let opened = doors.values().filter(|dir| vault::unlock(dir, &password).is_ok()).count();
+        let opened = doors.values().filter(|(_, dir)| vault::unlock(dir, &password).is_ok()).count();
         let by_lock = lock.is_some_and(|l| vault::unlock_with(&l, &password).is_ok());
         Done::Unlocked(opened > 0 || by_lock)
     }

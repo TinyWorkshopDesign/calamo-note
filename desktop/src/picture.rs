@@ -167,7 +167,7 @@ impl Stage {
                 return Some(());
             }
             "open" => {
-                let dir = self.app.library.notebooks.iter().find(|e| e.info.title == rest)?.dir.clone();
+                let dir = self.app.library.listed().find(|e| e.info.title == rest)?.dir.clone();
                 self.app.open(&dir);
                 return Some(());
             }

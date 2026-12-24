@@ -104,6 +104,8 @@ pub struct Notebook {
     manifest: Manifest,
     /// Of a secure notebook.
     key: Option<vault::Key>,
+    /// It is secure and there is no key: only what the list shows is known, and can be changed.
+    is_locked: bool,
     /// Every known op, sorted by (lamport, device).
     ops: Vec<Op>,
     doc: Document,
@@ -197,12 +199,74 @@ impl Notebook {
         Ok(nb)
     }
 
+    /// For the list: a secure notebook that is locked is opened too, with its title,
+    /// folder, cover, and whether it is a favorite or deleted. These can be changed.
+    pub fn open_listed(dir: &Path, device: &str) -> io::Result<Notebook> {
+        let why = match Notebook::open(dir, device) {
+            Ok(nb) => return Ok(nb),
+            Err(e) => e,
+        };
+        let manifest = store::read_manifest(dir)?;
+        if !manifest.secure || !store::is_valid_device_id(device) {
+            return Err(why);
+        }
+        let mut nb = Notebook::empty(dir, device, manifest);
+        nb.is_locked = true;
+        nb.reload()?;
+        Ok(nb)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.is_locked
+    }
+
+    /// The changes that make the list show what the notebook is now.
+    fn listing(doc: &Document) -> Vec<Change> {
+        vec![
+            Change::SetTitle { title: doc.title.value.clone() },
+            Change::SetFolder { folder: doc.folder.value.clone() },
+            Change::SetDeleted { deleted: doc.deleted.value },
+            Change::SetFavorite { favorite: doc.favorite.value },
+            Change::SetCover { cover: doc.cover.value.clone() },
+        ]
+    }
+
+    /// Whether the list shows something else while this secure notebook is locked: older
+    /// versions wrote its title and the rest only encrypted.
+    pub fn is_listing_old(&self) -> bool {
+        self.listed_now().is_some_and(|(listed, _)| listed != Notebook::listing(&self.doc))
+    }
+
+    /// What is listed of it while locked, and the highest number in its logs.
+    fn listed_now(&self) -> Option<(Vec<Change>, u64)> {
+        self.key.as_ref()?;
+        let (logs, last) = store::read_listed(&self.dir).ok()?;
+        let mut ops: Vec<Op> = logs.into_iter().flat_map(|(_, ops)| ops).collect();
+        ops.sort_by(|a, b| a.cmp_order(b));
+        Some((Notebook::listing(&Document::from_sorted_ops(&ops, 0)), last))
+    }
+
+    /// Writes in clear what the list shows, where it is not. True if there was something
+    /// to write; it does not count as a change to the notebook.
+    pub fn update_listing(&mut self) -> bool {
+        let Some((listed, last)) = self.listed_now() else { return false };
+        let now = Notebook::listing(&self.doc);
+        if listed == now || self.has_pending() {
+            return false;
+        }
+        let modified = self.info().modified;
+        self.clock = self.clock.max(last);
+        self.commit_at(now, modified);
+        true
+    }
+
     fn empty(dir: &Path, device: &str, manifest: Manifest) -> Notebook {
         Notebook {
             dir: dir.to_path_buf(),
             device: device.into(),
             manifest,
             key: None,
+            is_locked: false,
             ops: Vec::new(),
             doc: Document::default(),
             clock: 0,
@@ -233,7 +297,13 @@ impl Notebook {
     /// them: joining two copies can add some in the middle, and to this device's log too.
     /// Returns true if anything changed.
     pub fn reload(&mut self) -> io::Result<bool> {
-        let logs = store::read_logs_with(&self.dir, self.key.as_ref())?;
+        let logs = if self.is_locked {
+            let (logs, last) = store::read_listed(&self.dir)?;
+            self.clock = self.clock.max(last);
+            logs
+        } else {
+            store::read_logs_with(&self.dir, self.key.as_ref())?
+        };
         let known: HashSet<(u64, &str)> = self.ops.iter().map(|op| (op.lamport, op.device.as_str())).collect();
         let new: Vec<Op> = logs.into_iter().flat_map(|(_, ops)| ops).filter(|op| !known.contains(&(op.lamport, op.device.as_str()))).collect();
         let added = !new.is_empty();
@@ -258,7 +328,11 @@ impl Notebook {
         if !self.dir.is_dir() {
             return Err(io::Error::new(io::ErrorKind::NotFound, "this notebook is not in its folder any more"));
         }
-        store::append_ops_with(&self.dir, &self.device, &self.pending, self.key.as_ref())?;
+        if self.is_locked {
+            store::append_listed(&self.dir, &self.device, &self.pending)?;
+        } else {
+            store::append_ops_with(&self.dir, &self.device, &self.pending, self.key.as_ref())?;
+        }
         self.pending.clear();
         Ok(())
     }
@@ -272,8 +346,12 @@ impl Notebook {
     }
 
     fn commit(&mut self, changes: Vec<Change>) {
+        self.commit_at(changes, now_ms());
+    }
+
+    fn commit_at(&mut self, changes: Vec<Change>, time: u64) {
         self.clock += 1;
-        let op = Op { lamport: self.clock, device: self.device.clone(), time: now_ms(), changes };
+        let op = Op { lamport: self.clock, device: self.device.clone(), time, changes };
         self.doc.apply(&op);
         self.ops.push(op.clone());
         self.pending.push(op);
@@ -759,6 +837,8 @@ impl Notebook {
             .filter(|o| !o.changes.iter().all(listing))
             .map(|o| o.time)
             .max()
+            // While locked, the dates of the files are all that is known.
+            .max(if self.is_locked { store::last_written(&self.dir) } else { None })
             .unwrap_or(self.manifest.created);
         let deleted = self.doc.deleted.value;
         NotebookInfo {

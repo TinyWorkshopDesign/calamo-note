@@ -143,7 +143,7 @@ struct FolderCard: View {
     }
 
     private var contents: String {
-        let count = store.notebooks.reduce(0) { $0 + (folder.contains($1.info.folder) ? 1 : 0) }
+        let count = store.listed.reduce(0) { $0 + (folder.contains($1.info.folder) ? 1 : 0) }
         let inside = store.subfolders(of: folder.path).count
         let notebooks = count == 1 ? loc("1 notebook") : loc("\(count) notebooks")
         if showsParent, !folder.parent.isEmpty { return "\(folder.parent) · \(notebooks)" }

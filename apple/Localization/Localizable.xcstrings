@@ -1591,16 +1591,6 @@
         }
       }
     },
-    "Delete…" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Elimina…"
-          }
-        }
-      }
-    },
     "Deselect All" : {
       "localizations" : {
         "it" : {
@@ -1767,36 +1757,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cartella vuota"
-          }
-        }
-      }
-    },
-    "Encrypted, only you can open it in Secure Notes, and searches no longer find it." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Viene cifrato: solo tu puoi aprirlo, in Note sicure, e le ricerche non lo trovano più."
-          }
-        }
-      }
-    },
-    "Encrypted, only you can open them in Secure Notes, and searches no longer find them." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vengono cifrati: solo tu puoi aprirli, in Note sicure, e le ricerche non li trovano più."
-          }
-        }
-      }
-    },
-    "Encrypting…" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cifratura…"
           }
         }
       }
@@ -2127,6 +2087,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ottieni il testo di un quaderno"
+          }
+        }
+      }
+    },
+    "Give the password of your secure notes this once. From then on, this device makes notebooks secure without asking for it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserisci la password delle note sicure solo per questa volta. D'ora in poi questo dispositivo renderà sicuri i quaderni senza chiederla."
           }
         }
       }
@@ -2520,12 +2490,12 @@
         }
       }
     },
-    "It goes back among the other notebooks, not encrypted: whoever can open the folder of your notebooks can read it." : {
+    "It is asked for only to open them: notebooks are made secure with it at once." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Torna tra gli altri quaderni, non cifrato: chi può aprire la cartella dei tuoi quaderni può leggerlo."
+            "value" : "Ti viene chiesta solo per aprirli: per rendere sicuro un quaderno viene usata da sola."
           }
         }
       }
@@ -2546,6 +2516,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "È anche in un altro quaderno."
+          }
+        }
+      }
+    },
+    "It is no longer encrypted: whoever can open the folder of your notebooks can read it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non sarà più cifrato: potrà leggerlo chiunque possa aprire la cartella dei tuoi quaderni."
           }
         }
       }
@@ -2853,42 +2833,12 @@
         }
       }
     },
-    "Make \"%@\" secure?" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rendere sicuro \"%@\"?"
-          }
-        }
-      }
-    },
-    "Make %lld notebooks secure?" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rendere sicuri %lld quaderni?"
-          }
-        }
-      }
-    },
     "Make Secure" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rendi sicuro"
-          }
-        }
-      }
-    },
-    "Make Secure…" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rendi sicuro…"
           }
         }
       }
@@ -3457,12 +3407,23 @@
         }
       }
     },
-    "Notebooks you keep here are encrypted with a password of your choice. They open with it, or with %@, and no search finds them." : {
+    "Notebooks you make secure are encrypted with a password of your choice, and stay in their folders with a padlock. They open with it, or with %@." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "I quaderni che tieni qui sono cifrati con una password scelta da te. Si aprono con quella o con %@, e nessuna ricerca li trova."
+            "value" : "I quaderni che rendi sicuri vengono cifrati con una password scelta da te e restano nelle loro cartelle, con un lucchetto. Si aprono con la password o con %@."
+          }
+        }
+      }
+    },
+    "Notebooks you make secure are encrypted with a password of your choice, and stay in their folders with a padlock. They open with it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I quaderni che rendi sicuri vengono cifrati con una password scelta da te e restano nelle loro cartelle, con un lucchetto. Si aprono con la password."
           }
         }
       }
@@ -4502,26 +4463,6 @@
         }
       }
     },
-    "Secure notebooks do not go to Recently Deleted. This can not be undone, and applies to all your devices." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "I quaderni sicuri non vanno in Eliminati di recente. L'operazione non si può annullare e vale per tutti i tuoi dispositivi."
-          }
-        }
-      }
-    },
-    "Secure notebooks do not go to Recently Deleted. This can not be undone." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "I quaderni sicuri non vanno in Eliminati di recente. L'operazione non si può annullare."
-          }
-        }
-      }
-    },
     "Secure notebooks that can not be opened here yet: %lld" : {
       "comment" : "Only used by desktop/.",
       "extractionState" : "manual",
@@ -4534,22 +4475,22 @@
         }
       }
     },
-    "Secure notes always lock when you close one or leave their list." : {
+    "Secure notes stay unlocked while you are in their list, and lock when you leave it. One opened from another place locks when you close it." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le note sicure si bloccano sempre quando ne chiudi una o esci dal loro elenco."
+            "value" : "Le note sicure restano sbloccate finché sei nel loro elenco e si bloccano quando esci. Una aperta da un altro punto si blocca quando la chiudi."
           }
         }
       }
     },
-    "Secure notes always lock when you close one or leave their list. With one open, the time counts from when you use another app." : {
+    "Secure notes stay unlocked while you are in their list, and lock when you leave it. One opened from another place locks when you close it. With one open, the time counts from when you use another app." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le note sicure si bloccano sempre quando ne chiudi una o esci dal loro elenco. Se ne hai una aperta, il tempo parte da quando passi a un'altra app."
+            "value" : "Le note sicure restano sbloccate finché sei nel loro elenco e si bloccano quando esci. Una aperta da un altro punto si blocca quando la chiudi. Se ne hai una aperta, il tempo parte da quando passi a un'altra app."
           }
         }
       }
@@ -5296,12 +5237,12 @@
         }
       }
     },
-    "The service that syncs your notebooks can keep the old version, not encrypted, among the files it lets you recover: usually for 30 days." : {
+    "The service that syncs your notebooks can keep the version from before a notebook was made secure, not encrypted, among the files it lets you recover: usually for 30 days." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il servizio che sincronizza i tuoi quaderni può conservare la vecchia versione, non cifrata, tra i file che permette di recuperare: di solito per 30 giorni."
+            "value" : "Il servizio che sincronizza i tuoi quaderni può conservare, tra i file che permette di recuperare, la versione non cifrata di prima che un quaderno fosse reso sicuro: di solito per 30 giorni."
           }
         }
       }
@@ -5533,6 +5474,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Titolo"
+          }
+        }
+      }
+    },
+    "Title, folder and cover of a secure notebook can be read also while it is locked. What is inside is encrypted, and searches do not find it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Titolo, cartella e copertina di un quaderno sicuro si leggono anche quando è bloccato. Il contenuto è cifrato e le ricerche non lo trovano."
           }
         }
       }

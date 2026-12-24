@@ -36,6 +36,12 @@ fn contains(all: &[u8], what: &str) -> bool {
     all.windows(what.len()).any(|w| w == what.as_bytes())
 }
 
+fn write(nb: &mut Notebook, text: &str) {
+    let page = nb.page_ids()[0].clone();
+    let content = serde_json::json!({ "page": page, "x": 5000, "y": 5000, "width": 20000, "height": 2000, "text": text, "size": 1700, "color": "#1c1c1eff" });
+    nb.add_text(serde_json::from_value(content).unwrap()).unwrap();
+}
+
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for e in fs::read_dir(from).unwrap() {
@@ -50,8 +56,12 @@ fn only_the_password_opens_it() {
     let (_guard, dir) = start("password");
     let package = dir.join("a.notation");
     let id = vault::create("correct horse").unwrap();
-    secure(&id, &package, "nb1", "Diary of secrets").flush().unwrap();
-    assert!(!contains(&all_bytes(&package), "secrets"));
+    let mut nb = secure(&id, &package, "nb1", "Diary of secrets");
+    write(&mut nb, "Dear diary");
+    nb.flush().unwrap();
+    // The list shows the title; nothing of what is inside can be read.
+    let all = all_bytes(&package);
+    assert!(contains(&all, "Diary of secrets") && !contains(&all, "Dear diary") && !contains(&all, "addPage"));
     assert_eq!(vault::vault_of(&package).unwrap(), Some(id.clone()));
     assert_eq!(Notebook::open(&package, "deviceB").unwrap().info().title, "Diary of secrets");
 
@@ -178,6 +188,7 @@ fn protecting_and_unprotecting() {
     let (from, sealed, back) = (dir.join("a.notation"), dir.join("b.notation"), dir.join("c.notation"));
     let mut nb = Notebook::create(&from, "deviceA", "nb1", "Plain words", PageTemplate::Lined).unwrap();
     nb.add_page(PageTemplate::Grid);
+    write(&mut nb, "Written inside");
     nb.flush().unwrap();
     // An empty document, one of exactly a part, one of more.
     let sizes = [0usize, 1 << 20, (1 << 20) + 5, 3 << 20];
@@ -188,7 +199,7 @@ fn protecting_and_unprotecting() {
     }
     let id = vault::create("pw").unwrap();
     vault::protect(&from, &sealed, "nb2", &id).unwrap();
-    assert!(!contains(&all_bytes(&sealed), "Plain words"));
+    assert!(contains(&all_bytes(&from), "Written inside") && !contains(&all_bytes(&sealed), "Written inside"));
     let copy = Notebook::open(&sealed, "deviceA").unwrap();
     assert_eq!((copy.info().title, copy.page_ids()), (nb.info().title, nb.page_ids()));
     for n in sizes {
@@ -209,7 +220,7 @@ fn protecting_and_unprotecting() {
     assert!(!back.exists() && !dir.join(".c.notation.partial").exists());
     fs::remove_file(sealed.join("assets/moved.pdf")).unwrap();
     vault::unprotect(&sealed, &back, "nb3").unwrap();
-    assert!(contains(&all_bytes(&back), "Plain words"));
+    assert!(contains(&all_bytes(&back), "Written inside"));
     assert_eq!(vault::vault_of(&back).unwrap(), None);
     assert_eq!(Notebook::open(&back, "deviceA").unwrap().page_ids(), nb.page_ids());
     for bad in ["../x", "assets/../lock.json", "/etc/hosts", "lock.json", "assets"] {
@@ -228,4 +239,159 @@ fn secure_is_never_written_in_clear() {
     assert!(text.contains("\"version\": 2"), "{text}");
     fs::write(&path, text.replace("\"secure\": true", "\"secure\": false")).unwrap();
     assert!(Notebook::open(&a, "deviceA").is_err());
+}
+
+#[test]
+fn a_locked_notebook_is_listed_and_filed() {
+    let (_guard, dir) = start("listed");
+    let a = dir.join("a.notation");
+    let id = vault::create("pw").unwrap();
+    let mut nb = secure(&id, &a, "nb1", "Pin");
+    write(&mut nb, "1234");
+    nb.set_folder("Bank");
+    nb.flush().unwrap();
+    assert!(!nb.is_locked() && !nb.is_listing_old());
+    vault::lock_all();
+
+    assert!(Notebook::open(&a, "deviceB").is_err());
+    let mut listed = Notebook::open_listed(&a, "deviceB").unwrap();
+    let info = listed.info();
+    assert!(listed.is_locked() && info.pages.is_empty() && info.modified >= info.created);
+    assert_eq!((info.title.as_str(), info.folder.as_str()), ("Pin", "Bank"));
+    // Moved, renamed and deleted without the password, on another device.
+    listed.set_folder("Bank/Cards");
+    listed.set_title("Pins");
+    listed.set_deleted(5);
+    listed.flush().unwrap();
+    // Anything else can not be written without the key.
+    listed.add_page(PageTemplate::Grid);
+    assert!(listed.flush().is_err());
+    assert_eq!(Notebook::open_listed(&a, "deviceC").unwrap().info().folder, "Bank/Cards");
+
+    vault::unlock(&a, "pw").unwrap();
+    let mut nb = Notebook::open_listed(&a, "deviceA").unwrap();
+    let info = nb.info();
+    assert!(!nb.is_locked() && !nb.is_listing_old());
+    assert_eq!((info.title.as_str(), info.folder.as_str(), info.deleted, info.pages.len()), ("Pins", "Bank/Cards", 5, 1));
+    // And back, by one that has the key.
+    nb.set_deleted(0);
+    nb.flush().unwrap();
+    vault::lock_all();
+    assert_eq!(Notebook::open_listed(&a, "deviceB").unwrap().info().deleted, 0);
+
+    // A notebook that is not secure is opened as always, and what is not one is not.
+    let plain = dir.join("p.notation");
+    Notebook::create(&plain, "deviceA", "nb2", "Plain", PageTemplate::Lined).unwrap();
+    assert!(!Notebook::open_listed(&plain, "deviceB").unwrap().is_locked());
+    assert!(Notebook::open_listed(&dir.join("none.notation"), "deviceB").is_err());
+
+    // What was changed while locked stays when the protection is taken away.
+    vault::unlock(&a, "pw").unwrap();
+    let back = dir.join("back.notation");
+    vault::unprotect(&a, &back, "nb3").unwrap();
+    let info = Notebook::open(&back, "deviceA").unwrap().info();
+    assert_eq!((info.title.as_str(), info.folder.as_str()), ("Pins", "Bank/Cards"));
+}
+
+#[test]
+fn only_what_is_listed_is_taken_in_clear() {
+    let (_guard, dir) = start("planted");
+    let a = dir.join("a.notation");
+    let id = vault::create("pw").unwrap();
+    secure(&id, &a, "nb1", "Mine").flush().unwrap();
+    let page = r#"{"type":"addPage","page":"x","template":"lined"}"#;
+    let line = format!("{{\"lamport\":9,\"time\":1,\"listed\":[{page},{{\"type\":\"setFolder\",\"folder\":\"There\"}}]}}\n");
+    fs::write(a.join("ops/deviceZ.jsonl"), line).unwrap();
+    let nb = Notebook::open(&a, "deviceB").unwrap();
+    assert_eq!((nb.page_ids().len(), nb.info().folder.as_str()), (1, "There"));
+}
+
+#[test]
+fn notebooks_of_older_versions_are_listed_once_unlocked() {
+    let (_guard, dir) = start("older");
+    let a = dir.join("a.notation");
+    let id = vault::create("pw").unwrap();
+    let mut nb = secure(&id, &a, "nb1", "Old");
+    nb.set_folder("Bank");
+    nb.flush().unwrap();
+    // As they were written: everything encrypted.
+    let log = a.join("ops/deviceA.jsonl");
+    let lines: Vec<String> = fs::read_to_string(&log).unwrap().lines().map(|l| {
+        let mut l: serde_json::Value = serde_json::from_str(l).unwrap();
+        l.as_object_mut().unwrap().remove("listed").unwrap();
+        l.to_string() + "\n"
+    }).collect();
+    fs::write(&log, lines.concat()).unwrap();
+    vault::lock_all();
+    let mut locked = Notebook::open_listed(&a, "deviceB").unwrap();
+    assert!(locked.is_locked() && locked.info().title.is_empty() && !locked.update_listing());
+
+    vault::unlock(&a, "pw").unwrap();
+    let mut nb = Notebook::open(&a, "deviceB").unwrap();
+    let before = nb.info().modified;
+    assert!(nb.is_listing_old() && nb.update_listing());
+    nb.flush().unwrap();
+    assert!(!nb.is_listing_old() && !nb.update_listing());
+    assert_eq!(nb.info().modified, before);
+    vault::lock_all();
+    let info = Notebook::open_listed(&a, "deviceC").unwrap().info();
+    assert_eq!((info.title.as_str(), info.folder.as_str()), ("Old", "Bank"));
+}
+
+#[test]
+fn protecting_asks_for_no_password() {
+    let (_guard, dir) = start("left");
+    let (from, sealed) = (dir.join("a.notation"), dir.join("b.notation"));
+    let mut nb = Notebook::create(&from, "deviceA", "nb1", "Pin", PageTemplate::Lined).unwrap();
+    write(&mut nb, "1234 5678");
+    nb.set_folder("Bank");
+    nb.flush().unwrap();
+    fs::write(dir.join("source"), b"a document").unwrap();
+    vault::add_asset(&from, "assets/a.pdf", &dir.join("source")).unwrap();
+    let id = vault::create("pw").unwrap();
+    let lock = vault::lock_of(&id).unwrap();
+    let secret = vault::secret(&id).unwrap();
+    vault::lock_all();
+
+    assert!(vault::can_protect(&lock));
+    vault::protect_locked(&from, &sealed, "nb2", &lock).unwrap();
+    // Closed, also for who closed it.
+    assert!(vault::unlocked_vaults().is_empty() && Notebook::open(&sealed, "deviceA").is_err());
+    let all = all_bytes(&sealed);
+    assert!(!contains(&all, "1234 5678") && !contains(&all, "a document"));
+    // Older versions leave it alone, instead of taking its lock for a damaged one.
+    assert_eq!(store::read_manifest(&sealed).unwrap().version, 3);
+    let info = Notebook::open_listed(&sealed, "deviceA").unwrap().info();
+    assert_eq!((info.title.as_str(), info.folder.as_str()), ("Pin", "Bank"));
+
+    assert!(vault::unlock(&sealed, "wrong").is_err());
+    assert_eq!(vault::unlock(&sealed, "pw").unwrap(), id);
+    let pages = |nb: &Notebook| serde_json::to_string(&nb.info().pages).unwrap();
+    assert_eq!(pages(&Notebook::open(&sealed, "deviceA").unwrap()), pages(&Notebook::open(&from, "deviceA").unwrap()));
+    assert_eq!(vault::read_asset(&sealed, "assets/a.pdf").unwrap(), b"a document");
+    vault::lock_all();
+    vault::restore(&secret).unwrap();
+    assert!(Notebook::open(&sealed, "deviceA").is_ok());
+    // It takes another password as the others do.
+    vault::change_password(&id, "second").unwrap();
+    let old = vault::lock_revision(&sealed).unwrap();
+    assert!(vault::update_lock(&sealed).unwrap() && vault::lock_revision(&sealed).unwrap() > old);
+    vault::lock_all();
+    assert!(vault::unlock(&sealed, "pw").is_err());
+    vault::unlock(&sealed, "second").unwrap();
+    assert!(Notebook::open(&sealed, "deviceA").is_ok());
+
+    // The key of another notebook, or of another vault, does not open it.
+    vault::protect(&from, &dir.join("c.notation"), "nb3", &id).unwrap();
+    fs::copy(dir.join("c.notation/lock.json"), sealed.join("lock.json")).unwrap();
+    assert!(Notebook::open(&sealed, "deviceA").is_err());
+
+    // A lock kept by an older version has no public key: the password is needed once.
+    let mut old: serde_json::Value = serde_json::from_str(&lock).unwrap();
+    old.as_object_mut().unwrap().remove("publicKey").unwrap();
+    assert!(!vault::can_protect(&old.to_string()));
+    assert!(vault::protect_locked(&from, &dir.join("d.notation"), "nb4", &old.to_string()).is_err());
+    assert!(!dir.join("d.notation").exists() && !dir.join(".d.notation.partial").exists());
+    vault::lock_all();
+    assert_eq!(vault::unlock_with(&old.to_string(), "pw").unwrap(), id);
 }

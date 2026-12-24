@@ -70,6 +70,8 @@ final class NotebookSession: NSObject, ObservableObject {
         inkBefore = Dictionary(info.pages.map { ($0.id, $0.ink) }, uniquingKeysWith: { a, _ in a })
         super.init()
         NSFileCoordinator.addFilePresenter(self)
+        // The list reads it in clear while it is locked.
+        if isSecure, core.updateListing() { scheduleFlush() }
         startDownloadingLogs()
         // In a folder the user chose, not every service tells about its changes.
         if LibraryFolder.saved != nil {

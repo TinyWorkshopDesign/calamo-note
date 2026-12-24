@@ -128,8 +128,8 @@ enum KnownVault {
     static func forget() { UserDefaults.standard.removeObject(forKey: key) }
 }
 
-/// When secure notes lock by themselves, once the app is left. They always do when one
-/// is closed, or their list is left.
+/// When secure notes lock by themselves, once the app is left. They always do when their
+/// list is left, or when one opened from another place is closed.
 enum AutoLock: Int, CaseIterable, Identifiable {
     case now = 0, minute = 60, fiveMinutes = 300, quarter = 900, hour = 3600
 

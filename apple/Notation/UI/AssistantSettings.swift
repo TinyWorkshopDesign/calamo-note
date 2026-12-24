@@ -78,7 +78,7 @@ private struct ServerSection: View {
             }
         } footer: {
             Text("""
-                Programs that speak the Model Context Protocol (MCP) can search and read your notebooks and add to them, while Notation is open or its service is on. \
+                Programs that speak the Model Context Protocol (MCP) can search and read your notebooks and add to them, while Calamo Note is open or its service is on. \
                 Only those on this Mac to which you give the key, that is in the configuration. An AI that runs on the internet receives what it reads; one that runs on this Mac does not send it anywhere. \
                 A new key shuts out those that have the old one.
                 """)

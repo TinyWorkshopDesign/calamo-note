@@ -15,6 +15,8 @@ pub const FORMAT_NAME: &str = "notation-notebook";
 pub const FORMAT_VERSION: u32 = 1;
 /// Of secure notebooks, which older readers must not take for empty ones.
 pub const SECURE_VERSION: u32 = 2;
+/// Of those made secure while their vault was locked: the key in `lock.json` is another way.
+pub const LEFT_VERSION: u32 = 3;
 pub const MANIFEST_FILE: &str = "manifest.json";
 pub const OPS_DIR: &str = "ops";
 /// Imported documents (written once, never modified; unique file names).
@@ -66,7 +68,7 @@ pub fn read_manifest(dir: &Path) -> io::Result<Manifest> {
     if m.format != FORMAT_NAME {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "not a notation notebook"));
     }
-    if m.version > SECURE_VERSION {
+    if m.version > LEFT_VERSION {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "notebook written by a newer version"));
     }
     Ok(m)
@@ -153,6 +155,37 @@ fn read_logs_from<C: DeserializeOwned>(ops_dir: &Path, key: Option<&Key>) -> io:
     Ok(out)
 }
 
+/// What can be read of a secure notebook without its key: the changes the list shows,
+/// and the highest number of any operation.
+pub(crate) fn read_listed(dir: &Path) -> io::Result<(Vec<(String, Vec<Op>)>, u64)> {
+    let mut last = 0;
+    let mut out = Vec::new();
+    for (device, files) in log_files(&dir.join(OPS_DIR))? {
+        let mut ops: Vec<Op> = Vec::new();
+        for path in files {
+            let Some(text) = read_log(&path)? else { continue };
+            let (listed, highest) = vault::listed_log(&device, &text);
+            last = last.max(highest);
+            let known: HashSet<u64> = ops.iter().map(|op| op.lamport).collect();
+            ops.extend(parse_log(&listed).into_iter().filter(|op: &Op| !known.contains(&op.lamport)));
+        }
+        out.push((device, ops));
+    }
+    Ok((out, last))
+}
+
+/// When a log of the notebook was last written, in milliseconds since 1970.
+pub(crate) fn last_written(dir: &Path) -> Option<u64> {
+    let logs = log_files(&dir.join(OPS_DIR)).ok()?;
+    let dates = logs.values().flatten().filter_map(|p| fs::metadata(p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok());
+    dates.map(|d| d.as_millis() as u64).max()
+}
+
+/// Appends to this device's log what was changed in a secure notebook that is locked.
+pub(crate) fn append_listed(dir: &Path, device: &str, ops: &[Op]) -> io::Result<()> {
+    append_lines(&dir.join(OPS_DIR), device, ops, |op| vault::listed_line(op.to_line().trim_end()))
+}
+
 /// Appends ops to this device's log. If the file does not end with a newline
 /// (torn write), a newline is written first so the next line parses.
 pub fn append_ops(dir: &Path, device: &str, ops: &[Op]) -> io::Result<()> {
@@ -170,6 +203,17 @@ pub fn append_ops_in<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>]) 
 }
 
 fn append_ops_to<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>], key: Option<&Key>) -> io::Result<()> {
+    append_lines(ops_dir, device, ops, |op| {
+        let mut line = op.to_line();
+        line.pop();
+        match key {
+            Some(key) => vault::seal_line(key, device, op.lamport, &Zeroizing::new(line)),
+            None => Ok(line),
+        }
+    })
+}
+
+fn append_lines<C>(ops_dir: &Path, device: &str, ops: &[Op<C>], line: impl Fn(&Op<C>) -> io::Result<String>) -> io::Result<()> {
     if ops.is_empty() {
         return Ok(());
     }
@@ -187,14 +231,8 @@ fn append_ops_to<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>], key:
         }
     }
     for op in ops {
-        match key {
-            Some(key) => {
-                let line = Zeroizing::new(op.to_line());
-                buf.push_str(&vault::seal_line(key, device, op.lamport, line.trim_end())?);
-                buf.push('\n');
-            }
-            None => buf.push_str(&op.to_line()),
-        }
+        buf.push_str(&line(op)?);
+        buf.push('\n');
     }
     f.write_all(buf.as_bytes())?;
     f.sync_data()

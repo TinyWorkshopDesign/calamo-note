@@ -211,6 +211,10 @@ impl Canvas {
             go_to: None,
         };
         c.secure = notation_core::store::read_manifest(c.notebook.dir()).is_ok_and(|m| m.secure);
+        // The list reads it in clear while it is locked.
+        if c.secure {
+            c.notebook.update_listing();
+        }
         c.refresh();
         c
     }

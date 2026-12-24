@@ -36,7 +36,7 @@ Physics.notation/                 any folder name; the app uses <uuid>.notation
 | Field | Meaning |
 | --- | --- |
 | `format` | always `notation-notebook` |
-| `version` | format version, 1, or 2 for secure notebooks; readers refuse a version newer than they know |
+| `version` | format version: 1; 2 for secure notebooks, 3 for those [made secure without the password](#without-the-password); readers refuse a version newer than they know |
 | `id` | notebook id chosen by the creating app (a UUID) |
 | `created` | creation time, milliseconds since 1970 (informational) |
 | `secure` | `true` for [secure notebooks](#secure-notebooks), else absent |
@@ -341,9 +341,12 @@ nothing is lost but empty folders, colors and symbols.
 
 ## Secure notebooks
 
-A secure notebook is a package with `version` 2 and `secure` true in its manifest.
-Everything but its id, its creation date and the sizes and number of its
-operations and documents is encrypted. It works without any service: the
+A secure notebook is a package with `version` 2 or 3 and `secure` true in its
+manifest. Its pages, texts, documents and photos are encrypted. What a list of
+notebooks shows is also written in clear, for a locked notebook to stay in its place
+with a padlock: the title, folder and cover, and whether it is a favorite or deleted.
+Its id, its dates and the sizes and number of its operations and documents can be
+seen too. It works without any service: the
 password alone opens it, on any system. The implementation is
 `core/notation-core/src/vault.rs`.
 
@@ -386,12 +389,37 @@ and with the same `notebookKey`, the one with the higher `revision` is kept.
 Whoever has an old copy of a notebook can still open that copy with the old
 password.
 
+### Without the password
+
+A notebook can be made secure while its vault is locked: the password is needed only
+to open it. For this a vault has a pair of X25519 keys. The secret one is
+BLAKE2b-256 of `notation-vault-pair:` followed by the key of the vault. A device keeps
+the public one in its own settings, once the vault was unlocked there; it is never
+taken from a file, that others could have written.
+
+Such a notebook has `version` 3, and its `lock.json` one more field, `sender`: a public
+key made for this notebook alone, whose secret half is forgotten. `notebookKey` is then
+sealed, with the same additional data, not with the key of the vault but with
+BLAKE2b-256 of `notation-sender:`, the X25519 secret the two pairs share, `sender` and
+the public key of the vault (32 bytes each). A shared secret of all zeros is refused.
+
 ### Contents
 
-A line of a log is `{"lamport":12,"sealed":"…"}`, where the sealed text is the
-line it would be in a notebook that is not secure, with additional data
-`notation-op:<device>:<lamport>`. Copies can be joined without the key. Lines that
-are not sealed, or do not open, are ignored.
+A line of a log is `{"lamport":12,"sealed":"…","listed":[…]}`, where the sealed text is
+the line it would be in a notebook that is not secure, with additional data
+`notation-op:<device>:<lamport>`. Copies can be joined without the key. `listed`, absent
+if empty, repeats in clear those of its changes that are of type `setTitle`,
+`setFolder`, `setCover`, `setFavorite` or `setDeleted`. With the key, only the sealed
+text counts.
+
+These can be changed while the notebook is locked: the line is then
+`{"lamport":13,"time":1798040173409,"listed":[…]}`, not sealed. Changes of any other type
+in `listed` are ignored, as are lines with neither field and sealed ones that do not
+open. So whoever can write in the folder can rename, move or delete a secure notebook,
+like any other file, but not change what is inside.
+
+Older versions wrote no `listed`. When such a notebook is unlocked, an operation with
+all five is added; its time is that of the last change, so its date stays the same.
 
 A file in `assets/` is `NTSEAL1\n`, 16 random bytes, then the document in parts of
 1 MiB (the last can be shorter), each followed by its tag of 16 bytes. The nonce

@@ -108,6 +108,13 @@ const char *nt_package_extension(void);
 // Lifecycle. `device` is a stable id of this installation ([A-Za-z0-9_-], <= 64 chars).
 NtNotebook *nt_notebook_create(const char *path, const char *device, const char *id, const char *title, uint32_t tmpl);
 NtNotebook *nt_notebook_open(const char *path, const char *device);
+// For the list: also a secure notebook that is locked. Of that only title, folder, cover,
+// favorite and deletion are known, and can be changed.
+NtNotebook *nt_notebook_open_listed(const char *path, const char *device);
+bool nt_notebook_is_locked(const NtNotebook *nb);
+// What the list shows of a secure notebook while locked is not up to date; corrects it (then flush).
+bool nt_notebook_is_listing_old(const NtNotebook *nb);
+bool nt_notebook_update_listing(NtNotebook *nb);
 void nt_notebook_free(NtNotebook *nb);
 char *nt_notebook_summary_json(const char *path);
 
@@ -119,17 +126,20 @@ char *nt_vault_unlock(const char *package, const char *password);   // its id
 char *nt_vault_secret(const char *vault);                           // for the system's keychain only
 char *nt_vault_restore(const char *secret);                         // its id
 // The lock of a vault, to keep while it has no notebooks: useless without the password.
+// Notebooks can be made secure with it while the vault is locked.
 char *nt_vault_lock_json(const char *vault);
+bool nt_vault_can_protect(const char *lock);
 char *nt_vault_unlock_json(const char *lock, const char *password); // its id
 char *nt_vaults_unlocked_json(void);                                // ["…"]
 void nt_vaults_lock(void);                                          // open notebooks keep their key
 int32_t nt_vault_is_password(const char *vault, const char *password);  // 1 yes, 0 no, -1 error
 bool nt_vault_change_password(const char *vault, const char *password); // then update the lock of each notebook
-char *nt_package_json(const char *package);                         // {"id":…,"vault":… or null}, also while locked
+char *nt_package_json(const char *package);                         // {"id":…,"vault":… or null,"revision":…}, also while locked
 bool nt_package_is_lock_old(const char *package);
 bool nt_package_update_lock(const char *package);
 // Copy with another id, secure or (vault NULL) not secure. The original is not changed.
 bool nt_package_convert(const char *from, const char *into, const char *id, const char *vault);
+bool nt_package_protect_locked(const char *from, const char *into, const char *id, const char *lock);
 NtNotebook *nt_notebook_create_secure(const char *vault, const char *path, const char *device, const char *id, const char *title, uint32_t tmpl);
 
 // Documents in a package ("assets/…"), in clear; encrypted on disk if it is secure.

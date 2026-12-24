@@ -18,6 +18,10 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 pub struct Entry {
     pub dir: PathBuf,
     pub info: NotebookInfo,
+    /// Of a secure notebook.
+    pub vault: Option<String>,
+    /// Only what the list shows of it is known: it has no pages.
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,17 +48,54 @@ impl Folder {
 
 #[derive(Clone, Debug, Default)]
 pub struct Library {
-    /// Last changed first.
+    /// Those that are not secure, last changed first.
     pub notebooks: Vec<Entry>,
-    /// Deleted ones that can be recovered, the last deleted first.
+    /// Deleted ones that can be recovered, the last deleted first; secure ones too.
     pub deleted: Vec<Entry>,
     /// By path.
     pub folders: Vec<Folder>,
     /// Secure notebooks that are unlocked, last changed first.
     pub secure: Vec<Entry>,
-    /// Those that are not: their folders and vaults.
-    pub locked: Vec<(PathBuf, String)>,
+    /// Those that are locked.
+    pub locked: Vec<Entry>,
+    /// Secure ones the list would not show as they are, once locked.
+    pub unlisted: Vec<PathBuf>,
     pub error: Option<String>,
+}
+
+impl Library {
+    /// All that are in their folders, the secure ones with a padlock.
+    pub fn listed(&self) -> impl Iterator<Item = &Entry> {
+        self.notebooks.iter().chain(&self.secure).chain(&self.locked)
+    }
+
+    /// Every locked notebook, also those in Recently Deleted.
+    pub fn closed(&self) -> impl Iterator<Item = &Entry> {
+        self.locked.iter().chain(self.deleted.iter().filter(|e| e.locked))
+    }
+
+    pub fn has_secure(&self) -> bool {
+        !self.secure.is_empty() || !self.locked.is_empty() || self.deleted.iter().any(|e| e.vault.is_some())
+    }
+
+    /// Forgets what is inside the secure ones.
+    pub fn lock(&mut self) {
+        self.locked.append(&mut self.secure);
+        for e in self.locked.iter_mut().chain(&mut self.deleted).filter(|e| e.vault.is_some()) {
+            e.locked = true;
+            e.info.pages.clear();
+        }
+        self.unlisted.clear();
+    }
+}
+
+/// How `convert` leaves a notebook.
+pub enum Protection {
+    None,
+    /// In a vault that is unlocked.
+    Vault(String),
+    /// With the lock kept of a vault that is locked: no password is needed.
+    Lock(String),
 }
 
 pub enum Job {
@@ -155,8 +196,15 @@ fn look(dir: &Path) -> Look {
 struct Reader {
     root: PathBuf,
     folders: Look,
-    /// None for a package that can not be read, or is locked; and the vault of a secure one.
-    packages: HashMap<PathBuf, (Look, Option<NotebookInfo>, Option<String>)>,
+    /// None for a package that can not be read; the vault of a secure one, and how it is.
+    packages: HashMap<PathBuf, (Look, Option<NotebookInfo>, Option<String>, Closed)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Closed {
+    locked: bool,
+    /// See `Library::unlisted`.
+    unlisted: bool,
 }
 
 fn work(device: &str, todo: &Receiver<Job>, tell: impl Fn(News)) {
@@ -214,9 +262,10 @@ impl Reader {
                 continue;
             }
             let vault = vault::vault_of(dir).ok().flatten();
-            // A secure one opens while its vault is unlocked.
-            let info = Notebook::open(dir, device).ok().map(|nb| nb.info());
-            self.packages.insert(dir.clone(), (now, info, vault));
+            // A secure one opens while its vault is unlocked; else only what is listed.
+            let nb = Notebook::open_listed(dir, device).ok();
+            let closed = nb.as_ref().map(|nb| Closed { locked: nb.is_locked(), unlisted: nb.is_listing_old() }).unwrap_or_default();
+            self.packages.insert(dir.clone(), (now, nb.map(|nb| nb.info()), vault, closed));
             changed.push(dir.clone());
         }
         let before = self.packages.len();
@@ -230,24 +279,23 @@ impl Reader {
     }
 
     fn library(&self) -> Library {
-        let entries = |secure: bool, deleted: bool| {
+        let entries = |which: &dyn Fn(&Entry) -> bool| {
             let mut list: Vec<Entry> = self
                 .packages
                 .iter()
-                .filter(|(_, p)| p.2.is_some() == secure)
-                .filter_map(|(dir, (_, info, _))| Some(Entry { dir: dir.clone(), info: info.clone()? }))
-                .filter(|e| (e.info.deleted != 0) == deleted)
+                .filter_map(|(dir, (_, info, vault, c))| Some(Entry { dir: dir.clone(), info: info.clone()?, vault: vault.clone(), locked: c.locked }))
+                .filter(which)
                 .collect();
             list.sort_by(|a, b| (b.info.modified, &b.info.id).cmp(&(a.info.modified, &a.info.id)));
             list
         };
-        let (notebooks, secure) = (entries(false, false), entries(true, false));
-        let mut deleted = entries(false, true);
+        let notebooks = entries(&|e| e.info.deleted == 0 && e.vault.is_none());
+        let secure = entries(&|e| e.info.deleted == 0 && e.vault.is_some() && !e.locked);
+        let locked = entries(&|e| e.info.deleted == 0 && e.locked);
+        let mut deleted = entries(&|e| e.info.deleted != 0);
         deleted.sort_by(|a, b| (b.info.deleted, &b.info.id).cmp(&(a.info.deleted, &a.info.id)));
-        let mut locked: Vec<(PathBuf, String)> =
-            self.packages.iter().filter(|(_, p)| p.1.is_none()).filter_map(|(dir, p)| Some((dir.clone(), p.2.clone()?))).collect();
-        locked.sort();
-        let mut out = Library { notebooks, deleted, folders: Vec::new(), secure, locked, error: None };
+        let unlisted = self.packages.iter().filter(|(_, p)| p.3.unlisted).map(|(dir, _)| dir.clone()).collect();
+        let mut out = Library { notebooks, deleted, folders: Vec::new(), secure, locked, unlisted, error: None };
         out.folders = folders_of(&self.root, &out);
         out
     }
@@ -289,7 +337,7 @@ pub fn folders_of(root: &Path, of: &Library) -> Vec<Folder> {
     let listed = library::folders(root).unwrap_or_default();
     let mut folders: BTreeMap<String, Folder> = BTreeMap::new();
     let used = listed.iter().filter(|f| f.listed).map(|f| f.path.as_str());
-    for path in used.chain(of.notebooks.iter().map(|n| n.info.folder.as_str())).filter(|p| library::is_valid_folder(p)) {
+    for path in used.chain(of.listed().map(|n| n.info.folder.as_str())).filter(|p| library::is_valid_folder(p)) {
         for end in path.match_indices('/').map(|(i, _)| i).chain([path.len()]) {
             let path = path[..end].to_owned();
             let known = listed.iter().find(|f| f.path == path);
@@ -302,9 +350,10 @@ pub fn folders_of(root: &Path, of: &Library) -> Vec<Folder> {
     folders
 }
 
-/// Changes a notebook that is not open, and writes the change.
+/// Changes a notebook that is not open, and writes the change; of one that is locked,
+/// what the list shows.
 pub fn edit(dir: &Path, device: &str, change: impl FnOnce(&mut Notebook)) -> io::Result<()> {
-    let mut nb = Notebook::open(dir, device)?;
+    let mut nb = Notebook::open_listed(dir, device)?;
     change(&mut nb);
     nb.flush()
 }
@@ -314,16 +363,16 @@ pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Makes a copy of a notebook with another id, secure in a vault or (None) not secure,
-/// read again and compared, and removes the old one: other devices see it the same way.
-pub fn convert(dir: &Path, vault: Option<&str>) -> io::Result<PathBuf> {
+/// Makes a copy of a notebook with another id, secure or not, read again and compared, and removes the old one: other devices see it the same way.
+pub fn convert(dir: &Path, how: &Protection) -> io::Result<PathBuf> {
     let root = dir.parent().ok_or_else(|| io::Error::other("no library"))?;
     let id = crate::config::uuid();
     let dest = root.join(format!("{id}.{}", store::PACKAGE_EXTENSION));
     let logs = look(&dir.join(store::OPS_DIR));
-    match vault {
-        Some(v) => vault::protect(dir, &dest, &id, v)?,
-        None => vault::unprotect(dir, &dest, &id)?,
+    match how {
+        Protection::Vault(v) => vault::protect(dir, &dest, &id, v)?,
+        Protection::Lock(lock) => vault::protect_locked(dir, &dest, &id, lock)?,
+        Protection::None => vault::unprotect(dir, &dest, &id)?,
     }
     // Something came in meanwhile, and it is not in the copy.
     if look(&dir.join(store::OPS_DIR)) != logs {
@@ -487,10 +536,27 @@ mod tests {
         r.packages.retain(|_, p| p.2.is_none());
         let library = r.read("here", true).0.unwrap();
         assert_eq!((library.secure.len(), library.locked.len()), (0, 1));
-        assert_eq!(library.locked[0].1, vault);
+        assert_eq!(library.locked[0].vault.as_deref(), Some(vault.as_str()));
+        assert!(library.locked[0].info.title == "Secret" && library.locked[0].info.pages.is_empty());
+        // Another one made secure without the password stays in its folder.
+        let plain = create(&root, "here", "Pin", "Bank", None).unwrap().dir().to_path_buf();
+        assert!(crate::secure::can_protect(Some(&known)) && !crate::secure::can_protect(None));
+        let left = convert(&plain, &Protection::Lock(known.lock.clone())).unwrap();
+        let closed = r.read("here", true).0.unwrap();
+        assert!(!plain.exists() && closed.locked.iter().any(|e| e.dir == left && e.info.title == "Pin" && e.info.folder == "Bank"));
+        assert!(closed.folders.iter().any(|f| f.path == "Bank"));
+        // Filed and deleted while it is locked.
+        edit(&left, "here", |nb| nb.set_deleted(5)).unwrap();
+        let deleted = r.read("here", false).0.unwrap();
+        assert!(deleted.deleted.len() == 1 && deleted.deleted[0].locked && deleted.closed().count() == 2);
+        let crate::secure::Done::Unlocked(false) = crate::secure::unlock(&deleted, None, Some(&left), "wrong words")() else { panic!("opened") };
+        let crate::secure::Done::Unlocked(true) = crate::secure::unlock(&deleted, None, Some(&left), "a few words")() else { panic!("not opened") };
+        assert!(Notebook::open(&left, "here").is_ok());
+        vault::lock_all();
+        fs::remove_dir_all(&left).unwrap();
         assert_eq!(crate::secure::state(&library, Some(&known)), crate::secure::State::Locked);
-        let crate::secure::Done::Unlocked(false) = crate::secure::unlock(&library, Some(&known), "wrong words")() else { panic!("opened") };
-        let crate::secure::Done::Unlocked(true) = crate::secure::unlock(&library, Some(&known), "a few words")() else { panic!("not opened") };
+        let crate::secure::Done::Unlocked(false) = crate::secure::unlock(&library, Some(&known), None, "wrong words")() else { panic!("opened") };
+        let crate::secure::Done::Unlocked(true) = crate::secure::unlock(&library, Some(&known), None, "a few words")() else { panic!("not opened") };
         r.packages.retain(|_, p| p.2.is_none());
         assert_eq!(r.read("here", true).0.unwrap().secure.len(), 1);
         let crate::secure::Done::PasswordChanged(Err(_)) = crate::secure::change("wrong", "other words", vec![])() else { panic!("changed") };
@@ -498,7 +564,7 @@ mod tests {
         let crate::secure::Done::PasswordChanged(Ok(())) = crate::secure::change("a few words", "other words", dirs)() else { panic!("not changed") };
         vault::lock_all();
         let library = r.read("here", false).0.unwrap_or(library);
-        let crate::secure::Done::Unlocked(true) = crate::secure::unlock(&library, None, "other words")() else { panic!("new password") };
+        let crate::secure::Done::Unlocked(true) = crate::secure::unlock(&library, None, None, "other words")() else { panic!("new password") };
         vault::lock_all();
         fs::remove_dir_all(root).unwrap();
     }
