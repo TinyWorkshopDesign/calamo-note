@@ -19,6 +19,7 @@ pub struct Settings {
     pub tools: Tools,
     pub drawing: Drawing,
     pub fonts: Fonts,
+    pub look: Look,
     pub secure: Secure,
     pub list: List,
 }
@@ -80,6 +81,14 @@ impl Default for Drawing {
 pub struct Fonts {
     pub interface: String,
     pub folders: String,
+}
+
+/// Colors of the interface, and the icon among those of the other apps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Look {
+    pub appearance: crate::theme::Appearance,
+    pub icon: crate::app_icon::AppIcon,
 }
 
 pub const SAME_AS_INTERFACE: &str = "interface";

@@ -84,7 +84,7 @@ impl Covers {
         let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         match &item.picture {
             Picture::Asked | Picture::Missing => {
-                painter.rect_filled(rect, 4.0, Color32::from_gray(if painter.ctx().theme() == egui::Theme::Dark { 60 } else { 225 }));
+                painter.rect_filled(rect, 4.0, crate::theme::now().button);
             }
             Picture::Cover { texture, area } => {
                 painter.image(texture.id(), rect, all, Color32::WHITE);

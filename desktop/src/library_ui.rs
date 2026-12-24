@@ -12,7 +12,8 @@ use crate::lang::{tr, tr_args, tr_count};
 use crate::library::{Entry, Folder};
 use crate::secure::State;
 use crate::settings::{self, Screen};
-use crate::ui::{ACCENT, icon_button, line, title};
+use crate::theme::{self, accent, on_accent};
+use crate::ui::{icon_button, line, title};
 use egui::{Align, Align2, Color32, FontId, Frame, Layout, Margin, Rect, Response, RichText, Sense, StrokeKind, Ui, Vec2, pos2, vec2};
 use std::path::PathBuf;
 
@@ -313,7 +314,7 @@ fn breadcrumb(app: &mut App, ui: &mut Ui, path: &str) {
         if last {
             ui.label(text);
         } else {
-            if ui.add(egui::Button::new(text.color(ACCENT)).frame(false)).clicked() {
+            if ui.add(egui::Button::new(text.color(accent())).frame(false)).clicked() {
                 go = Some(step.clone());
             }
             ui.label(RichText::new("›").heading().weak());
@@ -404,7 +405,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
                 ui.set_max_width(420.0);
                 ui.label(RichText::new(tr("Notebooks you keep here are encrypted with a password of your choice. They open with it, and no search finds them.")).weak());
                 ui.add_space(14.0);
-                if ui.add(egui::Button::new(RichText::new(tr("Choose a Password…")).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                if ui.add(egui::Button::new(RichText::new(tr("Choose a Password…")).color(on_accent())).fill(accent())).clicked() {
                     app.form = Default::default();
                     app.password_sheet = Some(false);
                 }
@@ -420,7 +421,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
         State::Unlocked => {
             let others = app.library.locked.len();
             if others > 0 {
-                Frame::new().fill(ui.visuals().faint_bg_color.gamma_multiply(2.0)).corner_radius(12).inner_margin(12).show(ui, |ui| {
+                Frame::new().fill(theme::now().card).corner_radius(12).inner_margin(12).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(if others == 1 { tr("A notebook has another password.") } else { tr_count("%lld notebooks have another password.", others) });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -445,7 +446,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
                     ui.set_max_width(420.0);
                     ui.label(RichText::new(tr("Create a notebook here, or choose Make Secure in the menu of one you have.")).weak());
                     ui.add_space(14.0);
-                    if ui.add(egui::Button::new(RichText::new(tr("New Secure Notebook")).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                    if ui.add(egui::Button::new(RichText::new(tr("New Secure Notebook")).color(on_accent())).fill(accent())).clicked() {
                         app.create_secure();
                     }
                 });
@@ -531,14 +532,14 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
             }
         };
         if chosen == Some(true) || response.hovered() || response.context_menu_opened() {
-            ui.painter().rect_stroke(cover.expand(3.0), 6.0, (2.0, ACCENT), StrokeKind::Outside);
+            ui.painter().rect_stroke(cover.expand(3.0), 6.0, (2.0, accent()), StrokeKind::Outside);
         }
         if let Some(on) = chosen {
             let c = cover.left_top() + vec2(16.0, 16.0);
-            ui.painter().circle_filled(c, 11.0, if on { ACCENT } else { Color32::from_white_alpha(200) });
+            ui.painter().circle_filled(c, 11.0, if on { accent() } else { Color32::from_white_alpha(200) });
             ui.painter().circle_stroke(c, 11.0, (1.5, Color32::WHITE));
             if on {
-                icons::draw(ui.painter(), Rect::from_center_size(c, Vec2::splat(16.0)), Icon::Check, Color32::WHITE);
+                icons::draw(ui.painter(), Rect::from_center_size(c, Vec2::splat(16.0)), Icon::Check, on_accent());
             }
         }
         line(ui, pos2(rect.left(), cover.bottom() + 8.0), CARD, &name, FontId::new(14.0, family), text);
@@ -788,7 +789,7 @@ fn row(ui: &mut Ui, name: &str, depth: usize, count: usize, selected: bool, look
             crate::fonts::folders()
         }
         Err(drawing) => {
-            icons::draw(ui.painter(), icon, drawing, ACCENT);
+            icons::draw(ui.painter(), icon, drawing, accent());
             egui::FontFamily::Proportional
         }
     };
@@ -825,7 +826,7 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
             ui.label(RichText::new(tr("Folders")).small().weak());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (rect, add) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-                let color = if add.hovered() { ACCENT } else { ui.visuals().weak_text_color() };
+                let color = if add.hovered() { accent() } else { ui.visuals().weak_text_color() };
                 icons::draw(ui.painter(), rect, Icon::Plus, color);
                 if add.on_hover_text(tr("New Folder…")).clicked() {
                     app.dialog = Some(Dialog::new_folder("", Vec::new(), false));

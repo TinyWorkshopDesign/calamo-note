@@ -9,7 +9,7 @@ use crate::lang::{tr, tr_args, tr_count};
 use crate::library::Entry;
 use crate::secure::State;
 use crate::settings::sheet_frame;
-use crate::ui::ACCENT;
+use crate::theme::{accent, on_accent};
 use egui::{Align, Color32, Layout, Margin, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 use notation_core::cover::{self, Cover};
 use notation_core::{PageTemplate, notebook::NotebookInfo};
@@ -64,7 +64,7 @@ fn header(ui: &mut Ui, title: &str, action: &str, enabled: bool, cancel: &mut bo
             *cancel = true;
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let button = egui::Button::new(RichText::new(action).color(Color32::WHITE)).fill(ACCENT);
+            let button = egui::Button::new(RichText::new(action).color(on_accent())).fill(accent());
             done = ui.add_enabled(enabled, button).clicked();
             ui.centered_and_justified(|ui| ui.label(RichText::new(title).family(fonts::bold())));
         });
@@ -212,7 +212,7 @@ fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'stat
                 let (rect, response) = ui.allocate_exact_size(vec2(width + 8.0, width * crate::covers::TALL + 30.0), Sense::click());
                 let art = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(width, width * crate::covers::TALL));
                 if selected {
-                    ui.painter().rect_stroke(art.expand(3.0), 6.0, (3.0, ACCENT), egui::StrokeKind::Outside);
+                    ui.painter().rect_stroke(art.expand(3.0), 6.0, (3.0, accent()), egui::StrokeKind::Outside);
                 }
                 crate::ui::line(ui, pos2(rect.left() + 2.0, art.bottom() + 8.0), width + 4.0, name, egui::FontId::proportional(11.0), ui.visuals().text_color());
                 (art, response)
@@ -249,7 +249,7 @@ fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'stat
                 let c = Color32::from_rgb((v.color >> 16) as u8, (v.color >> 8) as u8, v.color as u8);
                 ui.painter().circle(rect.center(), 13.0, c, (1.0, Color32::from_black_alpha(40)));
                 if i == current {
-                    ui.painter().circle_stroke(rect.center(), 16.5, (2.5, ACCENT));
+                    ui.painter().circle_stroke(rect.center(), 16.5, (2.5, accent()));
                 }
                 if response.on_hover_text(tr(v.name)).clicked() {
                     draft.color = format!("#{:06x}", v.color);
@@ -362,7 +362,7 @@ fn new_notebook(app: &mut App, ctx: &egui::Context, title: &mut String, template
                     ui.painter().rect_filled(page, 3.0, Color32::WHITE);
                     template_drawing(ui, page, t);
                     let selected = *template == t;
-                    ui.painter().rect_stroke(page, 4.0, if selected { (3.0, ACCENT) } else { (1.0, Color32::from_gray(190)) }, egui::StrokeKind::Outside);
+                    ui.painter().rect_stroke(page, 4.0, if selected { (3.0, accent()) } else { (1.0, Color32::from_gray(190)) }, egui::StrokeKind::Outside);
                     ui.painter().text(pos2(rect.center().x, page.bottom() + 14.0), egui::Align2::CENTER_CENTER, tr(name), egui::FontId::proportional(11.0), ui.visuals().text_color());
                     if response.clicked() {
                         *template = t;
@@ -455,7 +455,7 @@ fn folder_sheet(
             for (id, n) in [("", "No symbol")].into_iter().chain(SYMBOLS) {
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
                 let selected = *symbol == id;
-                let fill = if selected { crate::ui::color_of(color) } else { ui.visuals().faint_bg_color.gamma_multiply(2.5) };
+                let fill = if selected { crate::ui::color_of(color) } else { crate::theme::now().button };
                 ui.painter().rect_filled(rect.shrink(2.0), 10.0, fill);
                 let ink = if selected { Color32::WHITE } else { ui.visuals().text_color() };
                 let r = Rect::from_center_size(rect.center(), Vec2::splat(22.0));
