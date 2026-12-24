@@ -665,6 +665,17 @@
         }
       }
     },
+    "Appearance" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aspetto"
+          }
+        }
+      }
+    },
     "Apple Pencil" : {
       "localizations" : {
         "it" : {
@@ -712,6 +723,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Arte"
+          }
+        }
+      }
+    },
+    "As the Desktop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come il desktop"
+          }
+        }
+      }
+    },
+    "As the desktop, light or dark." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come il desktop, chiaro o scuro."
+          }
+        }
+      }
+    },
+    "As the desktop, with the colors of the Omarchy theme in use." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come il desktop, con i colori del tema di Omarchy in uso."
           }
         }
       }
@@ -1073,6 +1117,17 @@
         }
       }
     },
+    "Choose the same folder on your other devices, in a place that is kept in sync, to have the same notebooks on all of them." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per avere gli stessi quaderni su tutti i tuoi dispositivi, scegli su ognuno la stessa cartella, in un posto sincronizzato."
+          }
+        }
+      }
+    },
     "Choose the same folder on your other devices, in iCloud Drive or in another place that is kept in sync, to have the same notebooks on all of them." : {
       "localizations" : {
         "it" : {
@@ -1374,6 +1429,17 @@
         }
       }
     },
+    "Dark" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scuro"
+          }
+        }
+      }
+    },
     "Dashed" : {
       "localizations" : {
         "it" : {
@@ -1390,6 +1456,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Data di creazione"
+          }
+        }
+      }
+    },
+    "Decorative" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decorativi"
           }
         }
       }
@@ -2105,6 +2182,17 @@
         }
       }
     },
+    "Handwriting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A mano"
+          }
+        }
+      }
+    },
     "Health" : {
       "localizations" : {
         "it" : {
@@ -2673,6 +2761,17 @@
         }
       }
     },
+    "Light" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiaro"
+          }
+        }
+      }
+    },
     "Line" : {
       "localizations" : {
         "it" : {
@@ -2851,6 +2950,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Soldi"
+          }
+        }
+      }
+    },
+    "Monospaced" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A larghezza fissa"
           }
         }
       }
@@ -3332,6 +3442,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "I quaderni che elimini restano qui per 30 giorni."
+          }
+        }
+      }
+    },
+    "Notebooks you keep here are encrypted with a password of your choice. They open with it, and no search finds them." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I quaderni che tieni qui sono cifrati con una password scelta da te. Si aprono solo con quella, e nessuna ricerca li trova."
           }
         }
       }
@@ -4240,6 +4361,17 @@
         }
       }
     },
+    "Sans Serif" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senza grazie"
+          }
+        }
+      }
+    },
     "Scan" : {
       "localizations" : {
         "it" : {
@@ -4448,6 +4580,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Seleziona elementi"
+          }
+        }
+      }
+    },
+    "Serif" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con grazie"
           }
         }
       }
@@ -5193,6 +5336,17 @@
         }
       }
     },
+    "Theme Colors" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colori del tema"
+          }
+        }
+      }
+    },
     "There are no notebooks in it." : {
       "localizations" : {
         "it" : {
@@ -5399,6 +5553,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Titoli e contenuti"
+          }
+        }
+      }
+    },
+    "Titles on covers have their own." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I titoli sulle copertine hanno il loro."
           }
         }
       }

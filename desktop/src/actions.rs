@@ -1,0 +1,348 @@
+//! What can be done to the notebooks and folders of the library, from the list: each
+//! change is written at once, and the folder looked at again.
+
+use crate::app::{App, Place};
+use crate::config::Sort;
+use crate::folders::{self, Folders, Plan};
+use crate::lang::{tr, tr_args};
+use crate::library::{self, Entry, Job};
+use crate::secure::{self, Done};
+use notation_core::Cover;
+use notation_core::notebook::DELETED_KEPT_MS;
+use std::path::{Path, PathBuf};
+
+/// How many are listed among the recents.
+const RECENTS: usize = 20;
+const RECENT_FOLDERS: usize = 6;
+/// A day passes from when a deleted notebook is first seen expired until it is removed:
+/// it could have been recovered on a computer that was off.
+const EXPIRED_WAIT: f64 = 24.0 * 60.0 * 60.0;
+
+/// Of the selection: a folder is `folder:` and its path, a notebook its package.
+pub fn folder_item(path: &str) -> String {
+    format!("folder:{path}")
+}
+
+fn seconds() -> f64 {
+    library::now_ms() as f64 / 1000.0
+}
+
+fn key(dir: &Path) -> String {
+    dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+pub fn sorted(mut list: Vec<Entry>, sort: Sort) -> Vec<Entry> {
+    match sort {
+        Sort::Modified => list.sort_by(|a, b| b.info.modified.cmp(&a.info.modified)),
+        Sort::Created => list.sort_by(|a, b| b.info.created.cmp(&a.info.created)),
+        Sort::Title => list.sort_by_cached_key(|e| crate::ui::title(e).to_lowercase()),
+    }
+    list
+}
+
+impl App {
+    fn root(&self) -> Option<PathBuf> {
+        self.config.settings.library.clone()
+    }
+
+    fn device(&self) -> String {
+        self.config.settings.device.clone()
+    }
+
+    /// Changes notebooks that are not open; the first error is told.
+    fn edit_all(&mut self, dirs: &[PathBuf], change: impl Fn(&mut notation_core::Notebook)) {
+        let device = self.device();
+        for dir in dirs {
+            if let Err(e) = library::edit(dir, &device, &change) {
+                self.error = Some(e.to_string());
+                break;
+            }
+        }
+        let _ = self.jobs.send(Job::Look);
+    }
+
+    fn change_library(&mut self, changes: Vec<notation_core::library::LibraryChange>) {
+        let (Some(root), false) = (self.root(), changes.is_empty()) else { return };
+        if let Err(e) = notation_core::library::change(&root, &self.device(), changes) {
+            self.error = Some(e.to_string());
+        }
+    }
+
+    fn apply(&mut self, plan: Plan) {
+        self.change_library(plan.library);
+        let device = self.device();
+        let now = library::now_ms();
+        for (dir, folder) in &plan.refile {
+            if let Err(e) = library::edit(dir, &device, |nb| nb.set_folder(folder)) {
+                self.error = Some(e.to_string());
+            }
+        }
+        for dir in &plan.delete {
+            if let Err(e) = library::edit(dir, &device, |nb| nb.set_deleted(now)) {
+                self.error = Some(e.to_string());
+            }
+        }
+        let _ = self.jobs.send(Job::Look);
+    }
+
+    pub fn folders(&self) -> Folders<'_> {
+        Folders { all: &self.library.folders }
+    }
+
+    // MARK: - Notebooks
+
+    pub fn rename(&mut self, dir: &Path, title: &str) {
+        let title = title.trim().to_owned();
+        self.edit_all(&[dir.to_owned()], |nb| nb.set_title(&title));
+    }
+
+    pub fn set_cover(&mut self, dir: &Path, cover: Cover) {
+        self.edit_all(&[dir.to_owned()], |nb| nb.set_cover(cover.clone()));
+    }
+
+    pub fn set_favorite(&mut self, dirs: &[PathBuf], favorite: bool) {
+        self.edit_all(dirs, |nb| nb.set_favorite(favorite));
+    }
+
+    /// Files notebooks in a folder ("" = none).
+    pub fn move_to(&mut self, dirs: &[PathBuf], folder: &str) {
+        let entries: Vec<&Entry> = self.library.notebooks.iter().filter(|e| dirs.contains(&e.dir)).collect();
+        let plan = self.folders().file(&entries, folder);
+        self.apply(plan);
+        self.note_used(folder);
+    }
+
+    /// Among the deleted ones, where they can be recovered for 30 days.
+    pub fn delete(&mut self, dirs: &[PathBuf]) {
+        let folders: Vec<String> = self.library.notebooks.iter().filter(|e| dirs.contains(&e.dir)).map(|e| e.info.folder.clone()).collect();
+        let listing = folders.iter().filter(|f| !f.is_empty()).flat_map(|f| self.folders().listing(f)).collect();
+        self.change_library(listing);
+        let now = library::now_ms();
+        self.edit_all(dirs, |nb| nb.set_deleted(now));
+    }
+
+    /// Takes them back, each in its folder, even if that was deleted.
+    pub fn recover(&mut self, dirs: &[PathBuf]) {
+        let folders: Vec<String> = self.library.deleted.iter().filter(|e| dirs.contains(&e.dir)).map(|e| e.info.folder.clone()).collect();
+        let listing = folders.iter().filter(|f| !f.is_empty()).flat_map(|f| self.folders().listing(f)).collect();
+        self.change_library(listing);
+        self.edit_all(dirs, |nb| nb.set_deleted(0));
+    }
+
+    /// Removes the packages, for good.
+    pub fn remove(&mut self, dirs: &[PathBuf]) {
+        for dir in dirs {
+            if let Err(e) = std::fs::remove_dir_all(dir) {
+                self.error = Some(e.to_string());
+            }
+        }
+        self.library.deleted.retain(|e| !dirs.contains(&e.dir));
+        self.library.secure.retain(|e| !dirs.contains(&e.dir));
+        let _ = self.jobs.send(Job::Look);
+    }
+
+    /// Removes notebooks deleted long ago, a day after this computer first saw them expired.
+    pub fn remove_expired(&mut self) {
+        let now = seconds();
+        let old = std::mem::take(&mut self.config.settings.list.expired);
+        let mut gone = Vec::new();
+        for e in self.library.deleted.iter().filter(|e| e.info.expires != 0 && e.info.expires <= library::now_ms()) {
+            // A date to come is from when the clock was wrong.
+            let first = old.get(&e.info.id).copied().unwrap_or(now).min(now);
+            self.config.settings.list.expired.insert(e.info.id.clone(), first);
+            if now - first >= EXPIRED_WAIT {
+                gone.push(e.dir.clone());
+            }
+        }
+        if !gone.is_empty() {
+            self.remove(&gone);
+        }
+    }
+
+    /// Makes a notebook as chosen in its sheet, and opens it.
+    pub fn make_notebook(&mut self, title: &str, template: notation_core::PageTemplate, cover: Cover) {
+        let Some(root) = self.root() else { return };
+        let vault = if self.place == Place::Secure { secure::vault_in_use(&self.library) } else { None };
+        let folder = self.place.folder().to_owned();
+        match library::make(&root, &self.device(), &crate::config::uuid(), title.trim(), &folder, vault.as_deref(), template, cover) {
+            Ok(nb) => {
+                if !folder.is_empty() {
+                    self.note_used(&folder);
+                }
+                self.open(&nb.dir().to_owned());
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+        self.config.settings.list.next_cover += 1;
+    }
+
+    /// Cover proposed for a new notebook: plain, a different color each time.
+    pub fn next_cover(&self) -> Cover {
+        let catalog = notation_core::cover::catalog();
+        let Some(plain) = catalog.first().filter(|d| !d.variants.is_empty()) else { return Cover::default() };
+        let v = &plain.variants[self.config.settings.list.next_cover % plain.variants.len()];
+        Cover { design: plain.id.into(), color: format!("#{:06x}", v.color), ..Default::default() }
+    }
+
+    // MARK: - Secure notebooks
+
+    /// Encrypts notebooks in the vault in use, or (`vault` None) takes the protection away.
+    /// Each becomes a new one, checked before the old is removed.
+    pub fn protect(&mut self, dirs: Vec<PathBuf>, secure: bool) {
+        let vault = if secure { secure::vault_in_use(&self.library) } else { None };
+        if secure && vault.is_none() || self.busy {
+            return;
+        }
+        let titles: Vec<String> =
+            dirs.iter().map(|d| self.library.notebooks.iter().chain(&self.library.secure).find(|e| &e.dir == d).map(crate::ui::title).unwrap_or_default()).collect();
+        self.run(move || {
+            for (dir, title) in dirs.iter().zip(titles) {
+                if let Err(e) = library::convert(dir, vault.as_deref()) {
+                    let why = if e.to_string() == "changed meanwhile" {
+                        tr_args("“%@” was being changed by another device. Try again in a moment.", &[&title])
+                    } else {
+                        e.to_string()
+                    };
+                    return Done::Converted(Err(why));
+                }
+            }
+            Done::Converted(Ok(()))
+        });
+    }
+
+    // MARK: - Folders
+
+    /// A new folder, into which `items` (of the selection) go.
+    pub fn add_folder(&mut self, name: &str, parent: &str, color: &str, symbol: &str, items: &[String]) {
+        let Some((path, changes)) = self.folders().add(name, parent, color, symbol) else { return };
+        self.change_library(changes);
+        self.note_used(&path);
+        if !items.is_empty() {
+            // Read again: it is in the library now.
+            if let Some(root) = self.root() {
+                self.library.folders = library::folders_of(&root, &self.library);
+            }
+            self.drop_into(items, &path);
+        }
+        let _ = self.jobs.send(Job::Look);
+    }
+
+    pub fn change_folder(&mut self, path: &str, name: &str, into: &str, color: &str, symbol: &str) {
+        let Some(f) = self.folders().get(path).cloned() else { return };
+        let all: Vec<Entry> = self.library.notebooks.iter().chain(&self.library.deleted).cloned().collect();
+        let plan = self.folders().change(&f, name, into, color, symbol, &all);
+        // What is shown moves with it.
+        let new = folders::join(into, &folders::clean(name));
+        if let Place::Folder(shown) = &self.place {
+            if folders::contains(path, shown) {
+                let rest = shown[path.len()..].to_owned();
+                self.place = Place::Folder(self.folders().named(&new, Some(path)).map_or(new.clone(), |s| s.path.clone()) + &rest);
+            }
+        }
+        self.apply(plan);
+    }
+
+    pub fn delete_folders(&mut self, paths: &[String]) {
+        let list: Vec<crate::library::Folder> = paths.iter().filter_map(|p| self.folders().get(p).cloned()).collect();
+        let refs: Vec<&crate::library::Folder> = list.iter().collect();
+        let plan = self.folders().delete(&refs, &self.library.notebooks);
+        if let Place::Folder(shown) = &self.place {
+            if paths.iter().any(|p| folders::contains(p, shown)) {
+                self.place = Place::Main;
+            }
+        }
+        self.apply(plan);
+    }
+
+    /// Notebooks and folders of the selection put in a folder ("" = none).
+    pub fn drop_into(&mut self, items: &[String], path: &str) {
+        let folders: Vec<crate::library::Folder> = items
+            .iter()
+            .filter_map(|i| i.strip_prefix("folder:"))
+            // One inside another of them goes with it.
+            .filter(|p| !items.iter().filter_map(|i| i.strip_prefix("folder:")).any(|o| o != *p && folders::contains(o, p)))
+            .filter_map(|p| self.folders().get(p).cloned())
+            .collect();
+        for f in folders {
+            if self.folders().can_move(&f, path) {
+                self.change_folder(&f.path, folders::name(&f.path), path, &f.color, &f.symbol);
+                if let Some(root) = self.root() {
+                    self.library.folders = library::folders_of(&root, &self.library);
+                }
+            }
+        }
+        let dirs: Vec<PathBuf> = items.iter().filter(|i| !i.starts_with("folder:")).map(PathBuf::from).collect();
+        if !dirs.is_empty() {
+            self.move_to(&dirs, path);
+        }
+    }
+
+    // MARK: - Recents
+
+    pub fn note_opened(&mut self, dir: &Path) {
+        let opened = &mut self.config.settings.list.opened;
+        opened.insert(key(dir), seconds());
+        while opened.len() > 2 * RECENTS {
+            let oldest = opened.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone()).unwrap_or_default();
+            opened.remove(&oldest);
+        }
+    }
+
+    /// A folder was shown, made or given something.
+    pub fn note_used(&mut self, path: &str) {
+        if path.is_empty() {
+            return;
+        }
+        let used = &mut self.config.settings.list.opened_folders;
+        used.insert(path.to_owned(), seconds());
+        while used.len() > 4 * RECENT_FOLDERS {
+            let oldest = used.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone()).unwrap_or_default();
+            used.remove(&oldest);
+        }
+    }
+
+    fn last_use(&self, e: &Entry) -> f64 {
+        self.config.settings.list.opened.get(&key(&e.dir)).copied().unwrap_or(0.0).max(e.info.modified as f64 / 1000.0)
+    }
+
+    /// The last opened here or changed anywhere, the latest first.
+    pub fn recents(&self) -> Vec<Entry> {
+        let mut list: Vec<(f64, &Entry)> = self.library.notebooks.iter().map(|e| (self.last_use(e), e)).collect();
+        list.sort_by(|a, b| b.0.total_cmp(&a.0));
+        list.into_iter().take(RECENTS).map(|(_, e)| e.clone()).collect()
+    }
+
+    /// The folders last used, at any level: shown here, or a notebook right inside opened or changed.
+    pub fn recent_folders(&self) -> Vec<crate::library::Folder> {
+        let mut used = self.config.settings.list.opened_folders.clone();
+        for e in self.library.notebooks.iter().filter(|e| !e.info.folder.is_empty()) {
+            let u = used.entry(e.info.folder.clone()).or_default();
+            *u = u.max(self.last_use(e));
+        }
+        let mut list: Vec<(f64, usize, &crate::library::Folder)> =
+            self.library.folders.iter().enumerate().map(|(i, f)| (used.get(&f.path).copied().unwrap_or(0.0), i, f)).collect();
+        list.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        list.into_iter().take(RECENT_FOLDERS).map(|(_, _, f)| f.clone()).collect()
+    }
+
+    /// Shows a place of the library.
+    pub fn go(&mut self, place: Place) {
+        if let Place::Folder(f) = &place {
+            self.note_used(&f.clone());
+        }
+        self.place = place;
+        self.selection = None;
+    }
+
+    /// How many days a deleted notebook has left, as said under it.
+    pub fn days_left(e: &Entry) -> String {
+        let expires = if e.info.expires != 0 { e.info.expires } else { e.info.deleted + DELETED_KEPT_MS };
+        let days = (expires.saturating_sub(library::now_ms()) as f64 / 86_400_000.0).ceil() as usize;
+        let left = match days {
+            0 => tr("Removed soon"),
+            1 => tr("1 day left"),
+            n => crate::lang::tr_count("%lld days left", n),
+        };
+        if e.info.folder.is_empty() { left } else { format!("{left} · {}", e.info.folder) }
+    }
+}

@@ -68,3 +68,26 @@ fn mesh_fragment(in: VertexOut) -> @location(0) vec4f {
     let a = mix(grain, coverage, saturate((texels - 1.6) / 2.0)) * (1.0 - smoothstep(0.15, 1.0, e));
     return vec4f(c.rgb, a * 0.92);
 }
+
+// Pictures of imported pages: the texture coordinates come in `edge` and
+// `texture_scale`.
+struct ImageOut {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+
+@vertex
+fn image_vertex(in: VertexIn) -> ImageOut {
+    let t = u.transform;
+    let p = in.position;
+    let px = vec2f(p.x * t.x - p.y * t.y, p.x * t.y + p.y * t.x) + t.zw;
+    var o: ImageOut;
+    o.position = vec4f(px.x / u.viewport.x * 2.0 - 1.0, 1.0 - px.y / u.viewport.y * 2.0, 0.5, 1.0);
+    o.uv = vec2f(in.edge, in.texture_scale);
+    return o;
+}
+
+@fragment
+fn image_fragment(in: ImageOut) -> @location(0) vec4f {
+    return textureSample(paper, paper_sampler, in.uv);
+}
