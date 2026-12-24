@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The secure notebooks: a password is set, then asked for, then they are listed.
+/// The secure notebooks of all folders: a password is set, then asked for, then they are listed.
 struct SecureNotesView: View {
     @EnvironmentObject private var store: NotebookStore
     var open: (URL) -> Void
@@ -23,7 +23,6 @@ struct SecureNotesView: View {
     @State private var renameText = ""
     @State private var coverTarget: NotebookSummary?
     @State private var unprotecting: NotebookSummary?
-    @State private var removing: NotebookSummary?
 
     private var isUnlocked: Bool { store.secureState == .unlocked }
 
@@ -95,25 +94,12 @@ struct SecureNotesView: View {
                 if let t = renameTarget { store.rename(t, to: renameText.trimmingCharacters(in: .whitespaces)) }
             }
         }
-        .alert("Remove the protection of \"\(unprotecting?.title ?? "")\"?", isPresented: Binding(get: { unprotecting != nil }, set: { if !$0 { unprotecting = nil } }),
-               presenting: unprotecting) { nb in
-            Button("Remove Protection") { Task { await store.protect([nb], false) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("It goes back among the other notebooks, not encrypted: whoever can open the folder of your notebooks can read it.")
-        }
-        .alert("Delete \"\(removing?.title ?? "")\" for good?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { nb in
-            Button("Delete", role: .destructive) { store.remove([nb]) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text(store.location?.isShared == true ? "Secure notebooks do not go to Recently Deleted. This can not be undone, and applies to all your devices."
-                 : "Secure notebooks do not go to Recently Deleted. This can not be undone.")
-        }
+        .unprotecting($unprotecting)
     }
 
     private func closeSheets() {
         (creating, importing, scanning, choosingPassword, unlockingOthers, showingSettings) = (false, false, false, false, false, false)
-        (renameTarget, coverTarget, unprotecting, removing) = (nil, nil, nil, nil)
+        (renameTarget, coverTarget, unprotecting) = (nil, nil, nil)
     }
 
     /// A PDF, encrypted as it comes in.
@@ -126,7 +112,7 @@ struct SecureNotesView: View {
         ContentUnavailableView {
             Label("No Secure Notes", systemImage: "lock")
         } description: {
-            Text("Notebooks you keep here are encrypted with a password of your choice. They open with it, or with \(BiometricKey.name ?? loc("Face ID or Touch ID")), and no search finds them.")
+            Text("Notebooks you make secure are encrypted with a password of your choice, and stay in their folders with a padlock. They open with it, or with \(BiometricKey.name ?? loc("Face ID or Touch ID")).")
         } actions: {
             Button("Choose a Password…") { choosingPassword = true }.buttonStyle(.borderedProminent)
         }
@@ -202,13 +188,18 @@ struct SecureNotesView: View {
         }
         Button { coverTarget = nb } label: { Label("Cover…", systemImage: "book.closed") }
         Button { unprotecting = nb } label: { Label("Remove Protection…", systemImage: "lock.open") }
-        Button(role: .destructive) { removing = nb } label: { Label("Delete…", systemImage: "trash") }
+        // Without asking: it can be recovered.
+        Button(role: .destructive) { store.delete([nb]) } label: { Label("Delete", systemImage: "trash") }
     }
 }
 
 /// Asks for the password, or for the face or the finger.
 struct UnlockForm: View {
     @EnvironmentObject private var store: NotebookStore
+    /// The one to open; nil: all of them.
+    var notebook: NotebookSummary?
+    /// Why it asks.
+    var reason: String?
     var asksAtOnce = true
     var done: () -> Void = {}
 
@@ -220,7 +211,14 @@ struct UnlockForm: View {
     var body: some View {
         VStack(spacing: 18) {
             Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.secondary)
-            Text(store.locked.isEmpty ? "No secure notebooks yet" : store.locked.count == 1 ? "1 secure notebook" : "\(store.locked.count) secure notebooks").appFont(.headline)
+            if let notebook {
+                Text(notebook.title).appFont(.headline)
+            } else {
+                Text(store.locked.isEmpty ? "No secure notebooks yet" : store.locked.count == 1 ? "1 secure notebook" : "\(store.locked.count) secure notebooks").appFont(.headline)
+            }
+            if let reason {
+                Text(reason).appFont(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 380)
+            }
             HStack(spacing: 10) {
                 SecureField("Password", text: $password)
                     .textContentType(.password)
@@ -234,26 +232,27 @@ struct UnlockForm: View {
             if let problem {
                 Text(problem).appFont(.subheadline).foregroundStyle(.red).multilineTextAlignment(.center)
             }
-            if store.hasBiometricKey, let name = BiometricKey.name {
+            if hasKey, let name = BiometricKey.name {
                 Button { Task { await ask() } } label: { Label("Use \(name)", systemImage: BiometricKey.symbol) }
             }
-            if store.locked.isEmpty { Button("Choose Another Password") { store.forgetUnusedVault() }.appFont(.subheadline) }
+            if notebook == nil, store.locked.isEmpty { Button("Choose Another Password") { store.forgetUnusedVault() }.appFont(.subheadline) }
         }
         .disabled(isTrying)
         .overlay { if isTrying { ProgressView() } }
         .padding(28)
         .frame(maxWidth: .infinity)
         .task {
-            guard asksAtOnce else { return }
-            if store.hasBiometricKey { await ask() } else { isTyping = true }
+            if asksAtOnce, hasKey { await ask() } else if asksAtOnce || notebook != nil { isTyping = true }
         }
     }
+
+    private var hasKey: Bool { notebook.map(store.hasBiometricKey) ?? store.hasBiometricKey }
 
     private func unlock() {
         guard !password.isEmpty, !isTrying else { return }
         Task {
             isTrying = true
-            let isRight = (try? await store.unlock(password: password)) == true
+            let isRight = (try? await store.unlock(notebook, password: password)) == true
             isTrying = false
             password = ""
             problem = isRight ? nil : loc("This is not the password.")
@@ -272,13 +271,16 @@ struct UnlockForm: View {
 }
 
 struct UnlockSheet: View {
+    var notebook: NotebookSummary?
+    var reason: String?
+    var asksAtOnce = true
     var done: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            ScrollView { UnlockForm(done: done).padding(.top, 20) }
-                .navigationTitle("Unlock Secure Notes")
+            ScrollView { UnlockForm(notebook: notebook, reason: reason, asksAtOnce: asksAtOnce, done: done).padding(.top, 20) }
+                .navigationTitle(notebook == nil ? "Unlock Secure Notes" : "Unlock")
                 .barTitleFont()
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
@@ -320,6 +322,7 @@ struct NewPasswordSheet: View {
                             Text("The two are not the same.").foregroundStyle(.red)
                         }
                         Text("If you forget it, nobody can open your secure notes again: it is not kept anywhere, and there is no way around it.")
+                        if !isChange { Text("It is asked for only to open them: notebooks are made secure with it at once.") }
                     }
                     .appFont(.footnote)
                 }
@@ -363,12 +366,12 @@ struct NewPasswordSheet: View {
     }
 }
 
-/// Makes notebooks secure: chooses the password or unlocks first, if needed.
+/// Makes notebooks secure with the password there is, without asking. The first time one is
+/// chosen; on a device that was never given it, it is asked for once.
 private struct Protecting: ViewModifier {
     @Binding var items: [NotebookSummary]
     @EnvironmentObject private var store: NotebookStore
     @State private var asking: SecureQuestion?
-    @State private var confirming = false
 
     private enum SecureQuestion: Identifiable {
         case password, unlock
@@ -379,36 +382,80 @@ private struct Protecting: ViewModifier {
         content
             .onChange(of: items.map(\.url)) { _, urls in
                 guard !urls.isEmpty else { return }
-                switch store.secureState {
-                case .none: asking = .password
-                case .locked: asking = .unlock
-                case .unlocked: confirming = true
+                if store.canProtect { protect() } else { asking = store.secureState == .none ? .password : .unlock }
+            }
+            .sheet(item: $asking, onDismiss: protect) { question in
+                if question == .password {
+                    NewPasswordSheet()
+                } else {
+                    UnlockSheet(reason: loc("Give the password of your secure notes this once. From then on, this device makes notebooks secure without asking for it.")) { asking = nil }
                 }
             }
-            .sheet(item: $asking, onDismiss: { if store.secureState == .unlocked { confirming = true } else { items = [] } }) { question in
-                if question == .password { NewPasswordSheet() } else { UnlockSheet { asking = nil } }
+    }
+
+    private func protect() {
+        let chosen = items
+        items = []
+        // The question was cancelled.
+        guard !chosen.isEmpty, store.canProtect else { return }
+        Task { await store.protect(chosen) }
+    }
+}
+
+/// Unlocks a notebook, if it is locked, and goes on: with the face or the finger, or else
+/// with the password.
+private struct Unlocking: ViewModifier {
+    @Binding var target: NotebookSummary?
+    var then: (NotebookSummary) -> Void
+    @EnvironmentObject private var store: NotebookStore
+    @State private var asking: NotebookSummary?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: target?.url) {
+                guard let nb = target else { return }
+                if store.isOpen(nb) { return finish() }
+                guard store.hasBiometricKey(for: nb) else { return asking = nb }
+                Task { if (try? await store.unlockWithBiometrics()) == true { finish() } else { asking = target } }
             }
-            .alert(items.count == 1 ? "Make \"\(items[0].title)\" secure?" : "Make \(items.count) notebooks secure?", isPresented: $confirming) {
-                Button("Make Secure") {
-                    let chosen = items
-                    items = []
-                    Task { await store.protect(chosen) }
-                }
-                Button("Cancel", role: .cancel) {
-                    items = []
-                    store.lockIfNotShown()
-                }
-            } message: {
-                Text((items.count == 1 ? loc("Encrypted, only you can open it in Secure Notes, and searches no longer find it.")
-                      : loc("Encrypted, only you can open them in Secure Notes, and searches no longer find them."))
-                     + (store.location?.isShared == true ? " " + loc("The service that syncs your notebooks can keep the old version, not encrypted, among the files it lets you recover: usually for 30 days.") : ""))
+            .sheet(item: $asking, onDismiss: finish) { nb in UnlockSheet(notebook: nb, asksAtOnce: false) { asking = nil } }
+    }
+
+    private func finish() {
+        guard let nb = target else { return }
+        target = nil
+        if store.isOpen(nb) { then(nb) }
+    }
+}
+
+/// Takes the protection of a notebook away, after asking.
+private struct Unprotecting: ViewModifier {
+    @Binding var notebook: NotebookSummary?
+    @EnvironmentObject private var store: NotebookStore
+    @State private var unlocking: NotebookSummary?
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Remove the protection of \"\(notebook?.title ?? "")\"?", isPresented: Binding(get: { notebook != nil }, set: { if !$0 { notebook = nil } }),
+                   presenting: notebook) { nb in
+                Button("Remove Protection") { unlocking = nb }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("It is no longer encrypted: whoever can open the folder of your notebooks can read it.")
             }
+            .unlocking($unlocking) { nb in Task { await store.protect([nb], false) } }
     }
 }
 
 extension View {
-    /// Makes secure the notebooks put in `items`, after asking.
+    /// Makes secure the notebooks put in `items`.
     func protecting(_ items: Binding<[NotebookSummary]>) -> some View { modifier(Protecting(items: items)) }
+
+    /// Unlocks the notebook put in `target`, then does something with it.
+    func unlocking(_ target: Binding<NotebookSummary?>, then: @escaping (NotebookSummary) -> Void) -> some View { modifier(Unlocking(target: target, then: then)) }
+
+    /// Takes away the protection of the notebook put there.
+    func unprotecting(_ notebook: Binding<NotebookSummary?>) -> some View { modifier(Unprotecting(notebook: notebook)) }
 }
 
 /// Settings of the secure notes.
@@ -445,11 +492,20 @@ struct SecureSettingsView: View {
             if BiometricKey.isUnderLid {
                 Section {} footer: { Text("Touch ID can be used while the lid of the Mac is open, or with a keyboard that has it.").appFont(.footnote) }
             }
+            Section {} footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Title, folder and cover of a secure notebook can be read also while it is locked. What is inside is encrypted, and searches do not find it.")
+                    if store.location?.isShared == true {
+                        Text("The service that syncs your notebooks can keep the version from before a notebook was made secure, not encrypted, among the files it lets you recover: usually for 30 days.")
+                    }
+                }
+                .appFont(.footnote)
+            }
             Section {
                 Picker("Lock When Leaving the App", selection: $autoLock) { ForEach(AutoLock.allCases) { Text($0.name).tag($0) } }
             } footer: {
-                Text(isMac ? "Secure notes always lock when you close one or leave their list. With one open, the time counts from when you use another app."
-                     : "Secure notes always lock when you close one or leave their list.").appFont(.footnote)
+                Text(isMac ? "Secure notes stay unlocked while you are in their list, and lock when you leave it. One opened from another place locks when you close it. With one open, the time counts from when you use another app."
+                     : "Secure notes stay unlocked while you are in their list, and lock when you leave it. One opened from another place locks when you close it.").appFont(.footnote)
             }
         }
         .navigationTitle("Secure Notes")

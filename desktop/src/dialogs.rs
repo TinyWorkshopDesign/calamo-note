@@ -42,8 +42,8 @@ pub enum Dialog {
     /// Notebooks about to be made secure, once there is a password and it is unlocked.
     Protect(Vec<PathBuf>),
     Unprotect(PathBuf),
-    /// Deleted for good: secure ones, or those in Recently Deleted.
-    Remove { dirs: Vec<PathBuf>, secure: bool },
+    /// Deleted for good, from Recently Deleted.
+    Remove(Vec<PathBuf>),
 }
 
 impl Dialog {
@@ -109,7 +109,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         Dialog::DeleteFolders { paths, notebooks } => delete_folders(app, ctx, paths, notebooks),
         Dialog::Protect(dirs) => protect(app, ctx, dirs),
         Dialog::Unprotect(dir) => unprotect(app, ctx, dir),
-        Dialog::Remove { dirs, secure } => remove(app, ctx, dirs, *secure),
+        Dialog::Remove(dirs) => remove(app, ctx, dirs),
     };
     // One of them can have asked for another.
     if keep && app.dialog.is_none() {
@@ -119,7 +119,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 
 fn title_of(app: &App, dir: &PathBuf) -> String {
     let l = &app.library;
-    l.notebooks.iter().chain(&l.secure).chain(&l.deleted).find(|e| &e.dir == dir).map(crate::ui::title).unwrap_or_default()
+    l.listed().chain(&l.deleted).find(|e| &e.dir == dir).map(crate::ui::title).unwrap_or_default()
 }
 
 // MARK: - Notebooks
@@ -188,7 +188,7 @@ fn sample(title: &str) -> Entry {
         can_redo: false,
         revision: 0,
     };
-    Entry { dir: PathBuf::new(), info }
+    Entry { dir: PathBuf::new(), info, vault: None, locked: false }
 }
 
 /// Design, color and title of a cover.
@@ -484,7 +484,7 @@ fn folder_sheet(
 fn delete_folders(app: &mut App, ctx: &egui::Context, paths: &[String], notebooks: &[PathBuf]) -> bool {
     let f = app.folders();
     let one = paths.len() == 1 && notebooks.is_empty();
-    let count = notebooks.len() + paths.iter().map(|p| f.count(p, &app.library.notebooks)).sum::<usize>();
+    let count = notebooks.len() + paths.iter().map(|p| f.count(p, app.library.listed())).sum::<usize>();
     let inside = if paths.iter().all(|p| f.inside(p).is_empty()) { String::new() } else { tr("The folders inside are deleted too.") + " " };
     let title = if one {
         tr_args("Delete the folder \"%@\"?", &[folders::name(&paths[0])])
@@ -519,47 +519,35 @@ fn delete_folders(app: &mut App, ctx: &egui::Context, paths: &[String], notebook
 
 // MARK: - Secure notebooks
 
+/// Makes them secure at once, with the password there is. The first time one is chosen; on
+/// a computer that was never given it, it is asked for once.
 fn protect(app: &mut App, ctx: &egui::Context, dirs: &[PathBuf]) -> bool {
-    // A password first, or the notes unlocked; asked once, a cancel ends it.
     let asked = egui::Id::unique("secure asked");
-    if app.secure_state() == State::Unlocked {
+    if app.can_protect() {
         ctx.memory_mut(|m| m.data.remove::<bool>(asked));
-    } else {
-        if app.password_sheet.is_some() || app.unlock_sheet || app.busy {
-            return true;
-        }
-        if ctx.memory_mut(|m| m.data.remove_temp::<bool>(asked)).is_some() {
-            return false;
-        }
-        ctx.memory_mut(|m| m.data.insert_temp(asked, true));
-        app.form = Default::default();
-        if app.secure_state() == State::None { app.password_sheet = Some(false) } else { app.unlock_sheet = true }
+        app.protect(dirs.to_vec(), true);
+        app.selection = None;
+        return false;
+    }
+    if app.password_sheet.is_some() || app.unlock_sheet || app.busy {
         return true;
     }
-    let title = if dirs.len() == 1 { tr_args("Make \"%@\" secure?", &[&title_of(app, &dirs[0])]) } else { tr_count("Make %lld notebooks secure?", dirs.len()) };
-    let message = tr(if dirs.len() == 1 {
-        "Encrypted, only you can open it in Secure Notes, and searches no longer find it."
-    } else {
-        "Encrypted, only you can open them in Secure Notes, and searches no longer find them."
-    }) + " "
-        + &tr("The service that syncs your notebooks can keep the old version, not encrypted, among the files it lets you recover: usually for 30 days.");
-    match ask(ctx, &title, &message, &[(&tr("Make Secure"), false)]) {
-        Some(Some(_)) => {
-            app.protect(dirs.to_vec(), true);
-            app.selection = None;
-            false
-        }
-        Some(None) => false,
-        None => true,
+    // A cancel ends it.
+    if ctx.memory_mut(|m| m.data.remove_temp::<bool>(asked)).is_some() {
+        return false;
     }
+    ctx.memory_mut(|m| m.data.insert_temp(asked, true));
+    app.form = Default::default();
+    if app.secure_state() == State::None { app.password_sheet = Some(false) } else { app.unlock_sheet = true }
+    true
 }
 
 fn unprotect(app: &mut App, ctx: &egui::Context, dir: &PathBuf) -> bool {
     let title = tr_args("Remove the protection of \"%@\"?", &[&title_of(app, dir)]);
-    let message = tr("It goes back among the other notebooks, not encrypted: whoever can open the folder of your notebooks can read it.");
+    let message = tr("It is no longer encrypted: whoever can open the folder of your notebooks can read it.");
     match ask(ctx, &title, &message, &[(&tr("Remove Protection"), false)]) {
         Some(Some(_)) => {
-            app.protect(vec![dir.clone()], false);
+            app.unprotect(dir);
             false
         }
         Some(None) => false,
@@ -567,9 +555,9 @@ fn unprotect(app: &mut App, ctx: &egui::Context, dir: &PathBuf) -> bool {
     }
 }
 
-fn remove(app: &mut App, ctx: &egui::Context, dirs: &[PathBuf], secure: bool) -> bool {
+fn remove(app: &mut App, ctx: &egui::Context, dirs: &[PathBuf]) -> bool {
     let title = if dirs.len() == 1 { tr_args("Delete \"%@\" for good?", &[&title_of(app, &dirs[0])]) } else { tr_count("Delete %lld notebooks for good?", dirs.len()) };
-    let message = tr(if secure { "Secure notebooks do not go to Recently Deleted. This can not be undone." } else { "This can not be undone." });
+    let message = tr("This can not be undone.");
     match ask(ctx, &title, &message, &[(&tr("Delete"), true)]) {
         Some(Some(_)) => {
             app.remove(dirs);

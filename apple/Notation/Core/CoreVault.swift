@@ -9,6 +9,8 @@ extension Core {
         var id: String
         /// nil: it is not a secure notebook.
         var vault: String?
+        /// Of several of a vault, the greatest has the latest password.
+        var revision: UInt64
     }
 
     static func identify(_ package: URL) -> PackageID? {
@@ -37,9 +39,13 @@ extension Core {
     static func secret(ofVault id: String) throws -> String { try string(nt_vault_secret(id)) }
     static func unlock(secret: String) throws -> String { try string(nt_vault_restore(secret)) }
 
-    /// The lock of a vault, that opens with the password only.
+    /// The lock of a vault, that opens with the password only. With it notebooks are made
+    /// secure while the vault is locked.
     static func lock(ofVault id: String) throws -> String { try string(nt_vault_lock_json(id)) }
     static func unlock(lock: String, password: String) throws -> String { try string(nt_vault_unlock_json(lock, normal(password))) }
+
+    /// Not with one kept by an older version, until the vault is unlocked again.
+    static func canProtect(lock: String) -> Bool { nt_vault_can_protect(lock) }
 
     static var unlockedVaults: Set<String> {
         (takeString(nt_vaults_unlocked_json())?.data(using: .utf8)).flatMap { try? JSONDecoder().decode(Set<String>.self, from: $0) } ?? []
@@ -55,6 +61,11 @@ extension Core {
     /// Makes a copy with another id, secure in a vault or (nil) not secure, and compares it.
     static func convert(_ package: URL, into: URL, id: String, vault: String?) throws {
         try check(nt_package_convert(package.path, into.path, id, vault))
+    }
+
+    /// Makes a secure copy with the lock of a vault, that can be locked.
+    static func protect(_ package: URL, into: URL, id: String, lock: String) throws {
+        try check(nt_package_protect_locked(package.path, into.path, id, lock))
     }
 
     /// A document of a package, in clear; nil if it can not be read.

@@ -115,21 +115,27 @@ To enable it:
 
 ## Secure notes
 
-Notebooks in Secure Notes are encrypted by the core (`core/notation-core/src/vault.rs`,
+Secure notebooks are encrypted by the core (`core/notation-core/src/vault.rs`,
 format in `docs/file-format.md`) with a password that works on every system. The
 Apple side is only the keychain and the screens:
 
+- They stay in their folders, with a padlock. Title, folder and cover can be read, and
+  changed, while they are locked; what is inside can not.
 - `NotebookStore.secure` holds those that are unlocked and `locked` the others.
-  They are never in `notebooks`, which is what search, folders, recents, Siri and AI
-  apps go through.
+  They are never in `notebooks`, which is what the search of contents, Siri, Spotlight and
+  AI apps go through. `listed` has them all, for the screens.
+- The password is asked for to open a notebook or to take its protection away, not to
+  make it secure: `KnownVault` keeps the lock of the vault with its public key. A device
+  that has never been given the password, or not since a version without this, asks once.
 - `BiometricKey` keeps the key of the vault in the keychain of the device, behind
   Face ID or Touch ID; it is gone if faces or fingers change. On the Mac this needs a
   build signed by a developer (see below): with an ad-hoc signature only the password is
   offered. Under a closed lid there is no Touch ID.
-- They lock when one is closed, when their list is left, and after a notebook was made
-  secure from elsewhere. Face ID starts by itself only when the place is chosen.
-- `KnownVault` keeps the lock of the vault (nothing without the password), for a
-  password chosen before there are notebooks.
+- They stay unlocked while the list of Secure Notes is shown, also after closing one, to
+  look at several. They lock when that list is left, and when one opened from another
+  place is closed. Face ID starts by itself only when the place is chosen.
+- `KnownVault` also serves a password chosen before there are notebooks. Nothing opens
+  with it alone.
 - `LeavingWatch` locks when the app is left (on the Mac 5 minutes after another app is
   used; both can be changed), and covers what is shown before the system pictures the
   app for its switcher. Screens can not be closed in the background: they are when
@@ -138,7 +144,7 @@ Apple side is only the keychain and the screens:
   stay in memory and are dropped at the lock. Documents are decrypted in memory.
 - Making a notebook secure makes a new package, compares it, and removes the old one.
   A sync service can keep the old version, in clear, for as long as it lets people
-  recover files. Deleting a secure notebook is for good.
+  recover files. Deleted ones go to Recently Deleted, like the others.
 
 ## Assistants
 
@@ -307,11 +313,11 @@ for Calamo Note alone in the system settings.
 | `-fileFirst <name>` | move the most recent notebook outside folders into that folder |
 | `-showPlace <place>` | open `recents`, `favorites`, `secure` or `deleted` |
 | `-securePassword <password>` | choose it for the secure notes, or unlock them with it; then, in this order: |
-| `-protectFirst <n>` | make the first notebooks of the list secure |
+| `-protectFirst <n>` | make the first notebooks of the list secure; also alone, without the password |
 | `-newPassword <password>` | change the password |
 | `-testKey YES` | keep the key for Face ID or Touch ID, and say whether it could |
 | `-unprotectFirst YES` | take the protection of the first one away |
-| `-openSecure YES` | open the first one |
+| `-openSecure YES` | open the first one; alone, ask for its password |
 | `-closeAfter <n>`, `-leaveAfter <n>` | close the open notebook, show the main list |
 | `-lockAfter <n>` | lock after n seconds |
 | `-testPort <n>` | port for the AI apps, also of `NotationSearch` |

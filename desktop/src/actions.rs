@@ -5,7 +5,7 @@ use crate::app::{App, Place};
 use crate::config::Sort;
 use crate::folders::{self, Folders, Plan};
 use crate::lang::{tr, tr_args};
-use crate::library::{self, Entry, Job};
+use crate::library::{self, Entry, Job, Protection};
 use crate::secure::{self, Done};
 use notation_core::Cover;
 use notation_core::notebook::DELETED_KEPT_MS;
@@ -106,7 +106,7 @@ impl App {
 
     /// Files notebooks in a folder ("" = none).
     pub fn move_to(&mut self, dirs: &[PathBuf], folder: &str) {
-        let entries: Vec<&Entry> = self.library.notebooks.iter().filter(|e| dirs.contains(&e.dir)).collect();
+        let entries: Vec<&Entry> = self.library.listed().filter(|e| dirs.contains(&e.dir)).collect();
         let plan = self.folders().file(&entries, folder);
         self.apply(plan);
         self.note_used(folder);
@@ -114,7 +114,7 @@ impl App {
 
     /// Among the deleted ones, where they can be recovered for 30 days.
     pub fn delete(&mut self, dirs: &[PathBuf]) {
-        let folders: Vec<String> = self.library.notebooks.iter().filter(|e| dirs.contains(&e.dir)).map(|e| e.info.folder.clone()).collect();
+        let folders: Vec<String> = self.library.listed().filter(|e| dirs.contains(&e.dir)).map(|e| e.info.folder.clone()).collect();
         let listing = folders.iter().filter(|f| !f.is_empty()).flat_map(|f| self.folders().listing(f)).collect();
         self.change_library(listing);
         let now = library::now_ms();
@@ -138,6 +138,7 @@ impl App {
         }
         self.library.deleted.retain(|e| !dirs.contains(&e.dir));
         self.library.secure.retain(|e| !dirs.contains(&e.dir));
+        self.library.locked.retain(|e| !dirs.contains(&e.dir));
         let _ = self.jobs.send(Job::Look);
     }
 
@@ -186,18 +187,27 @@ impl App {
 
     // MARK: - Secure notebooks
 
-    /// Encrypts notebooks in the vault in use, or (`vault` None) takes the protection away.
-    /// Each becomes a new one, checked before the old is removed.
+    /// Encrypts notebooks with the password there is, without asking for it, or takes the
+    /// protection away once they are unlocked. They stay in their folders. Each becomes a
+    /// new one, checked before the old is removed.
     pub fn protect(&mut self, dirs: Vec<PathBuf>, secure: bool) {
-        let vault = if secure { secure::vault_in_use(&self.library) } else { None };
-        if secure && vault.is_none() || self.busy {
+        let known = self.config.settings.secure.vault.as_ref().filter(|k| notation_core::vault::can_protect(&k.lock));
+        let how = match (secure, secure::vault_in_use(&self.library), known) {
+            (false, ..) => Protection::None,
+            (true, Some(vault), _) => Protection::Vault(vault),
+            (true, None, Some(known)) => Protection::Lock(known.lock.clone()),
+            (true, None, None) => return,
+        };
+        // Those that are so already are left alone.
+        let dirs: Vec<PathBuf> = dirs.into_iter().filter(|d| self.library.listed().any(|e| &e.dir == d && e.vault.is_some() != secure)).collect();
+        if dirs.is_empty() || self.busy {
             return;
         }
         let titles: Vec<String> =
-            dirs.iter().map(|d| self.library.notebooks.iter().chain(&self.library.secure).find(|e| &e.dir == d).map(crate::ui::title).unwrap_or_default()).collect();
+            dirs.iter().map(|d| self.library.listed().find(|e| &e.dir == d).map(crate::ui::title).unwrap_or_default()).collect();
         self.run(move || {
             for (dir, title) in dirs.iter().zip(titles) {
-                if let Err(e) = library::convert(dir, vault.as_deref()) {
+                if let Err(e) = library::convert(dir, &how) {
                     let why = if e.to_string() == "changed meanwhile" {
                         tr_args("“%@” was being changed by another device. Try again in a moment.", &[&title])
                     } else {
@@ -229,7 +239,7 @@ impl App {
 
     pub fn change_folder(&mut self, path: &str, name: &str, into: &str, color: &str, symbol: &str) {
         let Some(f) = self.folders().get(path).cloned() else { return };
-        let all: Vec<Entry> = self.library.notebooks.iter().chain(&self.library.deleted).cloned().collect();
+        let all: Vec<Entry> = self.library.listed().chain(&self.library.deleted).cloned().collect();
         let plan = self.folders().change(&f, name, into, color, symbol, &all);
         // What is shown moves with it.
         let new = folders::join(into, &folders::clean(name));
@@ -245,7 +255,7 @@ impl App {
     pub fn delete_folders(&mut self, paths: &[String]) {
         let list: Vec<crate::library::Folder> = paths.iter().filter_map(|p| self.folders().get(p).cloned()).collect();
         let refs: Vec<&crate::library::Folder> = list.iter().collect();
-        let plan = self.folders().delete(&refs, &self.library.notebooks);
+        let plan = self.folders().delete(&refs, &self.library.listed().cloned().collect::<Vec<_>>());
         if let Place::Folder(shown) = &self.place {
             if paths.iter().any(|p| folders::contains(p, shown)) {
                 self.place = Place::Main;
@@ -307,7 +317,7 @@ impl App {
 
     /// The last opened here or changed anywhere, the latest first.
     pub fn recents(&self) -> Vec<Entry> {
-        let mut list: Vec<(f64, &Entry)> = self.library.notebooks.iter().map(|e| (self.last_use(e), e)).collect();
+        let mut list: Vec<(f64, &Entry)> = self.library.listed().map(|e| (self.last_use(e), e)).collect();
         list.sort_by(|a, b| b.0.total_cmp(&a.0));
         list.into_iter().take(RECENTS).map(|(_, e)| e.clone()).collect()
     }
@@ -315,7 +325,7 @@ impl App {
     /// The folders last used, at any level: shown here, or a notebook right inside opened or changed.
     pub fn recent_folders(&self) -> Vec<crate::library::Folder> {
         let mut used = self.config.settings.list.opened_folders.clone();
-        for e in self.library.notebooks.iter().filter(|e| !e.info.folder.is_empty()) {
+        for e in self.library.listed().filter(|e| !e.info.folder.is_empty()) {
             let u = used.entry(e.info.folder.clone()).or_default();
             *u = u.max(self.last_use(e));
         }

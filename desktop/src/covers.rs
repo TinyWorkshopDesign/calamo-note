@@ -70,6 +70,8 @@ impl Covers {
                 let job = Job::Cover { key, cover, notebook: e.info.id.clone(), width, title: title.as_ref().map(Title::units) };
                 let _ = jobs.send(job);
                 Item { title, picture: Picture::Asked, fonts }
+            } else if e.locked {
+                Item { title: None, picture: Picture::Missing, fonts }
             } else {
                 let _ = jobs.send(Job::FirstPage { key, dir: e.dir.clone(), width });
                 Item { title: None, picture: Picture::Asked, fonts }
@@ -84,6 +86,11 @@ impl Covers {
         }
         let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         match &item.picture {
+            // Nothing of a page can be shown: a blank one.
+            Picture::Missing if e.locked => {
+                painter.rect_filled(rect, 0.0, Color32::WHITE);
+                painter.rect_stroke(rect, 0.0, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Outside);
+            }
             Picture::Asked | Picture::Missing => {
                 painter.rect_filled(rect, 4.0, crate::theme::now().button);
             }
@@ -149,7 +156,7 @@ impl Covers {
 
     /// Forgets those of notebooks that changed or are no longer there.
     pub fn keep(&mut self, library: &Library, title: impl Fn(&Entry) -> String, renderer: &mut egui_wgpu::Renderer) {
-        let keys: Vec<String> = library.notebooks.iter().chain(&library.secure).map(|e| key(e, &title(e), 0)).collect();
+        let keys: Vec<String> = library.listed().map(|e| key(e, &title(e), 0)).collect();
         // Whatever their width.
         let plain = |k: &str| -> String { k.split(' ').filter(|p| p.parse::<usize>().is_err()).collect::<Vec<_>>().join(" ") };
         let keys: std::collections::HashSet<String> = keys.iter().map(|k| plain(k)).collect();

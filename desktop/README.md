@@ -45,7 +45,8 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
   boxes stay text, or the page in sight as a PNG.
 - Search (Ctrl+F, the magnifier): in a notebook, its text boxes and documents, with
   the results marked on the pages and listed; in the list, titles and contents of all
-  notebooks, each result opening its page. Case and accents do not count.
+  notebooks (only titles of secure ones), each result opening its page. Case and accents
+  do not count.
 - Settings (the gear, or Ctrl+,): the folder of the notebooks, which can be copied to
   another one; the password of secure notes, the time after which they lock once the
   window is left; the appearance and the icon of the app; the fonts of the interface and
@@ -58,9 +59,10 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
   listed if they can write the languages of the app, one of each design; some that have
   character come with the app (`fonts/`, Apache License 2.0). In a notebook, text in a
   font another device does not have is shown there in the font of its system.
-- Secure Notes: notebooks encrypted with that password, listed while unlocked. They lock
-  when one is closed or their list is left. A notebook is made secure, or not, from its
-  menu.
+- Secure notebooks: encrypted with that password, made so from their menu. They stay in
+  their folders with a padlock, and the password is asked for only to open them or to
+  take the protection away. Secure Notes lists them all: they stay unlocked while it is
+  shown, and lock when it is left, or when one opened from another place is closed.
 - The menu of a notebook (⋯): shape recognition, the tip under the pointer, writing with
   one finger (two then scroll and zoom, and a second one soon after the first takes back
   what that one did), back to the last pen after erasing.

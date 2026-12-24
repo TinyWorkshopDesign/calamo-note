@@ -21,9 +21,9 @@ struct LibrarySidebar: View {
         let folders = store.folders, closed = closed
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                row(.main, loc("Notebooks"), icon: "books.vertical", count: store.notebooks.count, dropFiles: { store.take($0, into: "") }) { store.drop($0, into: "") }
+                row(.main, loc("Notebooks"), icon: "books.vertical", count: store.listed.count, dropFiles: { store.take($0, into: "") }) { store.drop($0, into: "") }
                 row(.recents, loc("Recents"), icon: "clock")
-                row(.favorites, loc("Favorites"), icon: "star", count: store.notebooks.filter(\.info.favorite).count) { items in
+                row(.favorites, loc("Favorites"), icon: "star", count: store.listed.filter(\.info.favorite).count) { items in
                     let dropped = store.notebooks(in: items)
                     store.setFavorite(dropped, true)
                     return !dropped.isEmpty
@@ -45,8 +45,8 @@ struct LibrarySidebar: View {
                 ForEach(folders.filter { f in !closed.contains { f.path.hasPrefix($0 + "/") } }) { f in
                     folderRow(f, hasInside: folders.contains { $0.parent == f.path }, isClosed: closed.contains(f.path))
                 }
-                row(.secure, loc("Secure Notes"), icon: store.secureState == .unlocked ? "lock.open" : "lock", count: store.secure.count) { items in
-                    toProtect = store.notebooks(in: items)
+                row(.secure, loc("Secure Notes"), icon: store.secureState == .unlocked ? "lock.open" : "lock", count: store.secure.count + store.locked.count) { items in
+                    toProtect = store.notebooks(in: items).filter { !$0.isSecure }
                     return !toProtect.isEmpty
                 }
                 .padding(.top, 18)

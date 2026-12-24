@@ -61,6 +61,7 @@ struct NotebookListView: View {
     @State private var coverTarget: NotebookSummary?
     /// About to be made secure.
     @State private var toProtect: [NotebookSummary] = []
+    @State private var unprotecting: NotebookSummary?
     @State private var choosingLibrary = false
     @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
 
@@ -86,8 +87,8 @@ struct NotebookListView: View {
     private var notebooks: [NotebookSummary] {
         switch place {
         case .recents: return store.recents
-        case .favorites: return sort.sorted(store.notebooks.filter(\.info.favorite))
-        default: return sort.sorted(store.notebooks.filter { $0.info.folder == folder ?? "" })
+        case .favorites: return sort.sorted(store.listed.filter(\.info.favorite))
+        default: return sort.sorted(store.listed.filter { $0.info.folder == folder ?? "" })
         }
     }
 
@@ -138,7 +139,7 @@ struct NotebookListView: View {
             case .settings: showingSettings = true
             case .closeSheets:
                 (creating, importing, scanning, showingSettings, choosingLibrary) = (false, false, false, false, false)
-                (renameTarget, coverTarget, folderEdit, deletedFolders, toProtect) = (nil, nil, nil, nil, [])
+                (renameTarget, coverTarget, folderEdit, deletedFolders, toProtect, unprotecting) = (nil, nil, nil, nil, [], nil)
             }
         }
         .onChange(of: selectable) { _, items in
@@ -219,7 +220,7 @@ struct NotebookListView: View {
                 RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 3).padding(4).allowsHitTesting(false)
             }
             if busy || store.isAdding || store.securing {
-                ProgressView(store.securing ? "Encrypting…" : "Importing…")
+                ProgressView(store.securing ? "Working…" : "Importing…")
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
@@ -236,6 +237,7 @@ struct NotebookListView: View {
         }
         .folderEditing($folderEdit, deleting: $deletedFolders)
         .protecting($toProtect)
+        .unprotecting($unprotecting)
         .alert("Rename Notebook", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
             TextField("Title", text: $renameText)
             Button("Cancel", role: .cancel) {}
@@ -335,7 +337,7 @@ struct NotebookListView: View {
     /// Everything found for the text in the search field, in any place.
     private var results: some View {
         let folders = store.folders.filter { search.matches($0.name) }
-        let titles = store.notebooks.filter { search.matches($0.title) }
+        let titles = store.listed.filter { search.matches($0.title) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !folders.isEmpty {
@@ -442,11 +444,12 @@ struct NotebookListView: View {
             }
             .notForFolders(folders)
             Button {
-                actOnSelected { toProtect = $0 }
+                actOnSelected { toProtect = $0.filter { !$0.isSecure } }
             } label: {
                 barItem(loc("Secure"), icon: "lock")
             }
             .notForFolders(folders)
+            .disabled(items.allSatisfy(\.isSecure))
             Button(role: .destructive, action: deleteSelected) {
                 barItem(loc("Delete"), icon: "trash").foregroundStyle(.red)
             }
@@ -586,10 +589,13 @@ struct NotebookListView: View {
         } label: {
             Label("Rename", systemImage: "pencil")
         }
-        Button {
-            coverTarget = nb
-        } label: {
-            Label("Cover…", systemImage: "book.closed")
+        // Its pictures can not be read or written while it is locked.
+        if !nb.isLocked {
+            Button {
+                coverTarget = nb
+            } label: {
+                Label("Cover…", systemImage: "book.closed")
+            }
         }
         Button {
             store.setFavorite([nb], !nb.info.favorite)
@@ -613,10 +619,18 @@ struct NotebookListView: View {
         } label: {
             Label("Move to Folder", systemImage: "folder")
         }
-        Button {
-            toProtect = [nb]
-        } label: {
-            Label("Make Secure…", systemImage: "lock")
+        if nb.isSecure {
+            Button {
+                unprotecting = nb
+            } label: {
+                Label("Remove Protection…", systemImage: "lock.open")
+            }
+        } else {
+            Button {
+                toProtect = [nb]
+            } label: {
+                Label("Make Secure", systemImage: "lock")
+            }
         }
         Button(role: .destructive) {
             // Without asking: it can be recovered.
@@ -650,6 +664,17 @@ struct NotebookCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             picture
+                .overlay(alignment: .bottomLeading) {
+                    if notebook.isSecure {
+                        Image(systemName: notebook.isLocked ? "lock.fill" : "lock.open.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(.black.opacity(0.55), in: Circle())
+                            .padding(10)
+                            .accessibilityLabel("Secure Notebook")
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if let isSelected {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -672,7 +697,7 @@ struct NotebookCard: View {
                         .accessibilityLabel("Favorite")
                 }
             }
-            Text(detail ?? "\(pages) · \(date.formatted(date: .abbreviated, time: .shortened))")
+            Text(detail ?? (notebook.isLocked ? "" : "\(pages) · ") + date.formatted(date: .abbreviated, time: .shortened))
                 .appFont(.caption1)
                 .foregroundStyle(.secondary)
         }

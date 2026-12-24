@@ -206,8 +206,8 @@ impl Folders<'_> {
     }
 
     /// The notebooks in a folder and in those inside it.
-    pub fn count(&self, folder: &str, notebooks: &[Entry]) -> usize {
-        notebooks.iter().filter(|e| contains(folder, &e.info.folder)).count()
+    pub fn count<'a>(&self, folder: &str, notebooks: impl Iterator<Item = &'a Entry>) -> usize {
+        notebooks.filter(|e| contains(folder, &e.info.folder)).count()
     }
 }
 
@@ -236,7 +236,7 @@ mod tests {
             can_redo: false,
             revision: 0,
         };
-        Entry { dir: dir.into(), info }
+        Entry { dir: dir.into(), info, vault: None, locked: false }
     }
 
     #[test]

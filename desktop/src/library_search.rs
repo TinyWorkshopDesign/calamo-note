@@ -15,8 +15,16 @@ pub const LIMIT: usize = 100;
 pub struct Job {
     pub generation: u64,
     pub query: String,
-    /// Folder, title and when it was last changed, of each notebook to search.
-    pub notebooks: Vec<(PathBuf, String, u64)>,
+    pub notebooks: Vec<Searched>,
+}
+
+/// A notebook to search.
+pub struct Searched {
+    pub dir: PathBuf,
+    pub title: String,
+    pub modified: u64,
+    /// Of a secure one, only the title is searched.
+    pub secure: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -64,7 +72,7 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
             let job = inbox.try_iter().last().unwrap_or(job);
             let total = job.notebooks.len();
             let mut shown = 0;
-            for (n, (dir, title, modified)) in job.notebooks.iter().enumerate() {
+            for (n, Searched { dir, title, modified, secure }) in job.notebooks.iter().enumerate() {
                 if let Ok(newer) = inbox.try_recv() {
                     next = Some(newer);
                     break;
@@ -77,7 +85,9 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
                     continue;
                 }
                 let fresh = known.get(dir).is_some_and(|k| k.0 == *modified);
-                if !fresh {
+                if *secure {
+                    known.insert(dir.clone(), (*modified, Contents::new()));
+                } else if !fresh {
                     let Some(contents) = read(dir, &device, &mut documents) else { continue };
                     known.insert(dir.clone(), (*modified, contents));
                 }

@@ -62,8 +62,22 @@ struct NotebookSummary: Identifiable, Equatable {
     var thumbnail: UIImage?
     /// `thumbnail` is a cover.
     var showsCover = false
+    /// Of a secure notebook.
+    var vault: String?
+    /// Only what the list shows of it is known: it has no pages.
+    var isLocked = false
     var id: URL { url }
-    var title: String { info.title.isEmpty ? loc("Untitled") : info.title }
+    var isSecure: Bool { vault != nil }
+    var title: String { info.title.isEmpty ? isLocked ? loc("Secure Notebook") : loc("Untitled") : info.title }
+
+    /// The same once it is locked, with nothing of what is inside.
+    var closed: NotebookSummary {
+        var out = self
+        out.isLocked = true
+        out.info.pages = []
+        if !showsCover || info.cover.isPhoto { (out.thumbnail, out.showsCover) = (nil, false) }
+        return out
+    }
 }
 
 /// Finds the notebooks folder (the one chosen by the user, else the iCloud Drive
@@ -75,14 +89,17 @@ final class NotebookStore: ObservableObject {
     static let shared = NotebookStore()
     static let iCloudContainer = "iCloud.design.tinyworkshop.notation"
 
+    /// Those that are not secure. What reads the contents of notebooks (search, assistants)
+    /// goes through these, and never meets the others.
     @Published private(set) var notebooks: [NotebookSummary] = []
-    /// Those that can still be recovered, the last deleted first.
+    /// Those that can still be recovered, the last deleted first; secure ones too.
     @Published private(set) var deleted: [NotebookSummary] = []
-    /// Encrypted ones, while they are unlocked. They are in no other list: what goes
-    /// through `notebooks` (search, folders, recents, assistants) never meets them.
+    /// Encrypted ones, while they are unlocked.
     @Published private(set) var secure: [NotebookSummary] = []
-    /// Those that are locked, and the vaults they are in.
-    @Published private(set) var locked: [(url: URL, vault: String)] = []
+    /// Those that are locked.
+    @Published private(set) var locked: [NotebookSummary] = []
+    /// All that are in their folders, the secure ones with a padlock.
+    var listed: [NotebookSummary] { notebooks + secure + locked }
     @Published private(set) var location: StorageLocation?
     @Published var lastError: String?
 
@@ -338,7 +355,9 @@ final class NotebookStore: ObservableObject {
         let number = lastRefresh
         Task.detached(priority: .userInitiated) {
             var found: [NotebookSummary] = []
-            var secure: [NotebookSummary] = [], locked: [(url: URL, vault: String)] = []
+            var secure: [NotebookSummary] = [], locked: [NotebookSummary] = []
+            /// Secure ones the list would not show as they are, once locked.
+            var unlisted: [NotebookSummary] = []
             var rendered: [URL: (key: String, image: UIImage, isCover: Bool)] = [:]
             var entries: [String: FolderLibrary.Entry]?
             var error: NSError?
@@ -351,12 +370,14 @@ final class NotebookStore: ObservableObject {
                     let packageURL = root.appendingPathComponent(item.lastPathComponent, isDirectory: true)
                     let vault = Core.identify(item)?.vault
                     // Read-only: this notebook instance never flushes.
-                    guard let nb = try? CoreNotebook.open(at: item, device: Thumbnails.readerDevice) else {
-                        if let vault { locked.append((packageURL, vault)) }
-                        continue
+                    guard let nb = try? CoreNotebook.openListed(at: item, device: Thumbnails.readerDevice) else { continue }
+                    let info = nb.info, isLocked = nb.isLocked
+                    func add(_ summary: NotebookSummary) {
+                        var summary = summary
+                        (summary.vault, summary.isLocked) = (vault, isLocked)
+                        if vault == nil || info.isDeleted { found.append(summary) } else if isLocked { locked.append(summary) } else { secure.append(summary) }
+                        if vault != nil, !isLocked, nb.isListingOld { unlisted.append(summary) }
                     }
-                    let info = nb.info
-                    func add(_ nb: NotebookSummary) { if vault == nil { found.append(nb) } else { secure.append(nb) } }
                     let key = Thumbnails.key(info)
                     if isService {
                         // Nobody looks at it.
@@ -373,19 +394,19 @@ final class NotebookStore: ObservableObject {
             }
             // The app keeps the library in order, not its service.
             if !isService {
-                for nb in found + secure {
+                for nb in found + secure + locked {
                     PackageConflicts.resolve(nb.url)
-                    if isLocal { Self.date(nb) }
+                    // The date of a locked one is only that of its files.
+                    if isLocal, !nb.isLocked { Self.date(nb) }
                 }
-                for nb in locked { PackageConflicts.resolve(nb.url) }
-                for nb in secure { Self.updateLock(nb.url) }
+                for nb in found + secure where nb.isSecure && !nb.isLocked { Self.updateLock(nb.url) }
             }
             found.sort { $0.info.modified > $1.info.modified }
             let result = found.filter { !$0.info.isDeleted }
             let deleted = found.filter(\.info.isDeleted).sorted { $0.info.deleted > $1.info.deleted }
             let images = rendered
             let folders = entries
-            let (unlocked, closed) = (secure, locked)
+            let (unlocked, closed, old) = (secure, locked, unlisted)
             await MainActor.run {
                 guard number > self.appliedRefresh else { return }
                 self.appliedRefresh = number
@@ -403,6 +424,8 @@ final class NotebookStore: ObservableObject {
                 // Only from a complete reading of the folder.
                 if error == nil { self.removeExpired() }
                 if folders != nil { self.adoptOldFolders() }
+                // An open one does it by itself.
+                for nb in old where nb.url != self.openSession?.url { self.edit(nb) { $0.updateListing() } }
             }
         }
     }
@@ -431,7 +454,7 @@ final class NotebookStore: ObservableObject {
 
     /// Every folder, each followed by those inside it.
     var folders: [NotebookFolder] {
-        let used = library.values.filter(\.listed).map(\.path) + notebooks.map(\.info.folder)
+        let used = library.values.filter(\.listed).map(\.path) + listed.map(\.info.folder)
         return Set(used.flatMap(NotebookFolder.chain)).map { path in
             let entry = library[path]
             return NotebookFolder(path: path, color: entry?.color ?? "", symbol: entry?.symbol ?? "")
@@ -513,7 +536,7 @@ final class NotebookStore: ObservableObject {
         // Deleted notebooks can be in folders that went with them.
         foldersMoved.send(moved)
         setOpenedFolders(Dictionary(openedFolders.map { (moved[$0.key] ?? $0.key, $0.value) }, uniquingKeysWith: max))
-        for (from, items) in Dictionary(grouping: notebooks + deleted, by: \.info.folder) where folder.contains(from) {
+        for (from, items) in Dictionary(grouping: listed + deleted, by: \.info.folder) where folder.contains(from) {
             file(items, in: moved[from] ?? (moved[folder.path] ?? target) + from.dropFirst(folder.path.count))
         }
         refresh()
@@ -556,7 +579,7 @@ final class NotebookStore: ObservableObject {
     }
 
     /// The notebooks in a folder and in those inside it.
-    func contents(of folder: NotebookFolder) -> [NotebookSummary] { notebooks.filter { folder.contains($0.info.folder) } }
+    func contents(of folder: NotebookFolder) -> [NotebookSummary] { listed.filter { folder.contains($0.info.folder) } }
 
     /// Removes folders and those inside them; their notebooks go among the deleted
     /// ones and keep their folder, which comes back with them.
@@ -662,7 +685,7 @@ final class NotebookStore: ObservableObject {
         for file in files {
             guard let root = rootURL else { break }
             if file.pathExtension.lowercased() == Core.packageExtension {
-                let known = Dictionary((notebooks + deleted + secure).map { ($0.info.id, $0.url) }, uniquingKeysWith: { a, _ in a })
+                let known = Dictionary((listed + deleted).map { ($0.info.id, $0.url) }, uniquingKeysWith: { a, _ in a })
                 let device = DeviceIdentity.id
                 do {
                     added.append(try await Task.detached(priority: .userInitiated) {
@@ -688,9 +711,7 @@ final class NotebookStore: ObservableObject {
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], writingItemAt: dest, options: .forMerging, error: &error) { source, dest in
             result = Result {
                 if let why = Core.mergePackage(source, into: dest) { throw CoreError(message: why) }
-                // A secure one stays as it is, and can be locked.
-                if Core.isSecure(dest) { return }
-                let nb = try CoreNotebook.open(at: dest, device: device)
+                let nb = try CoreNotebook.openListed(at: dest, device: device)
                 if let place = folder ?? (isNew ? "" : nil), nb.info.folder != place { nb.setFolder(place) }
                 if nb.info.isDeleted { nb.setDeleted(nil) }
                 try nb.flush()
@@ -719,7 +740,8 @@ final class NotebookStore: ObservableObject {
     /// Title of a notebook somewhere else, and whether it is also here.
     func outside(_ file: URL) async -> (title: String, isKnown: Bool)? {
         if let id = await Task.detached(operation: { Core.identify(file) }).value, id.vault != nil {
-            return (loc("Secure Notebook"), locked.contains { $0.url.lastPathComponent == file.lastPathComponent } || secure.contains { $0.info.id == id.id })
+            let title = await Task.detached { (try? CoreNotebook.openListed(at: file, device: Thumbnails.readerDevice))?.info.title }.value ?? ""
+            return (title.isEmpty ? loc("Secure Notebook") : title, (listed + deleted).contains { $0.info.id == id.id })
         }
         guard let info = await Task.detached(operation: { Self.info(of: file) }).value else { return nil }
         return (info.title.isEmpty ? loc("Untitled") : info.title, (notebooks + deleted).contains { $0.info.id == info.id })
@@ -822,14 +844,15 @@ final class NotebookStore: ObservableObject {
         }
     }
 
-    /// Changes a notebook that is not open. Done at once: opening it before the
-    /// change is in the log would write two operations with the same clock.
+    /// Changes a notebook that is not open; of one that is locked, what the list shows.
+    /// Done at once: opening it before the change is in the log would write two operations
+    /// with the same clock.
     private func edit(_ notebook: NotebookSummary, _ change: (CoreNotebook) -> Void) {
         let logURL = notebook.url.appendingPathComponent("ops/\(DeviceIdentity.id).jsonl")
         var error: NSError?
         NSFileCoordinator().coordinate(writingItemAt: logURL, options: .forMerging, error: &error) { _ in
             do {
-                let nb = try CoreNotebook.open(at: notebook.url, device: DeviceIdentity.id)
+                let nb = try CoreNotebook.openListed(at: notebook.url, device: DeviceIdentity.id)
                 change(nb)
                 try nb.flush()
             } catch {
@@ -875,14 +898,14 @@ final class NotebookStore: ObservableObject {
 
     /// The last opened on this device or changed on any, the latest first.
     var recents: [NotebookSummary] {
-        notebooks.map { ($0, lastUse($0)) }.sorted { $0.1 > $1.1 }.prefix(Self.recentCount).map(\.0)
+        listed.map { ($0, lastUse($0)) }.sorted { $0.1 > $1.1 }.prefix(Self.recentCount).map(\.0)
     }
 
     /// The folders last used, at any level, the latest first: by when they were
     /// shown or a notebook right inside was opened or changed. Then the others by name.
     var recentFolders: [NotebookFolder] {
         var used = openedFolders
-        for nb in notebooks where !nb.info.folder.isEmpty { used[nb.info.folder] = max(used[nb.info.folder] ?? 0, lastUse(nb)) }
+        for nb in listed where !nb.info.folder.isEmpty { used[nb.info.folder] = max(used[nb.info.folder] ?? 0, lastUse(nb)) }
         // The order of equal ones is kept, but only the index guarantees it.
         return folders.enumerated().map { ($0.element, used[$0.element.path] ?? 0, $0.offset) }
             .sorted { ($1.1, $0.2) < ($0.1, $1.2) }.prefix(Self.recentFolderCount).map(\.0)
@@ -896,7 +919,7 @@ final class NotebookStore: ObservableObject {
     /// The notebooks among dragged items (see `ListDrag`).
     func notebooks(in items: [String]) -> [NotebookSummary] {
         let ids = Set(items.flatMap(ListDrag.notebooks(in:)))
-        return notebooks.filter { ids.contains($0.info.id) }
+        return listed.filter { ids.contains($0.info.id) }
     }
 
     /// The folders among dragged items. One that is inside another of them goes with it.
@@ -945,7 +968,7 @@ final class NotebookStore: ObservableObject {
             // A date to come is from when the clock was wrong.
             seen[nb.info.id] = min(first, now.timeIntervalSince1970)
             guard now.timeIntervalSince1970 - first >= Self.expiredWait, Self.isDownloaded(nb.url),
-                  let current = try? CoreNotebook.open(at: nb.url, device: Thumbnails.readerDevice).info,
+                  let current = try? CoreNotebook.openListed(at: nb.url, device: Thumbnails.readerDevice).info,
                   current.isDeleted, current.expiryDate <= now else { continue }
             removePackage(nb)
         }
@@ -984,6 +1007,7 @@ final class NotebookStore: ObservableObject {
         }
         deleted.removeAll { $0.url == notebook.url }
         secure.removeAll { $0.url == notebook.url }
+        locked.removeAll { $0.url == notebook.url }
     }
 
     // MARK: - Secure notebooks
@@ -1018,8 +1042,11 @@ final class NotebookStore: ObservableObject {
 
     @Published private(set) var secureState = SecureState.none
 
+    /// Every locked notebook, also those in Recently Deleted.
+    private var closed: [NotebookSummary] { locked + deleted.filter(\.isLocked) }
+
     private func updateSecureState() {
-        let state: SecureState = !Core.unlockedVaults.isEmpty ? .unlocked : locked.isEmpty && KnownVault.saved == nil ? .none : .locked
+        let state: SecureState = !Core.unlockedVaults.isEmpty ? .unlocked : closed.isEmpty && KnownVault.saved == nil ? .none : .locked
         if state != secureState { secureState = state }
     }
 
@@ -1029,6 +1056,10 @@ final class NotebookStore: ObservableObject {
         let used = Dictionary(grouping: secure.compactMap { Core.identify($0.url)?.vault }) { $0 }.mapValues(\.count)
         return unlocked.max { (used[$0] ?? 0, $1) < (used[$1] ?? 0, $0) }
     }
+
+    /// Notebooks can be made secure without asking for the password: it is needed only to
+    /// open them. Not before this device has been given it once.
+    var canProtect: Bool { !Core.unlockedVaults.isEmpty || KnownVault.saved.map { Core.canProtect(lock: $0.lock) } ?? false }
 
     /// The first password, for notebooks to come.
     func setUpVault(password: String, biometric: Bool) async throws {
@@ -1043,16 +1074,17 @@ final class NotebookStore: ObservableObject {
         refresh()
     }
 
-    /// False: it is not the password of any of the locked notebooks.
-    func unlock(password: String) async throws -> Bool {
+    /// False: it is not the password of any of the locked notebooks, or of the one given.
+    func unlock(_ notebook: NotebookSummary? = nil, password: String) async throws -> Bool {
         _ = leaving
-        // One notebook of every vault.
-        let doors = Dictionary(locked.map { ($0.vault, $0.url) }, uniquingKeysWith: { a, _ in a })
+        let vaults = Dictionary(grouping: closed.filter { notebook == nil || $0.vault == notebook?.vault }, by: \.vault).mapValues { $0.map(\.url) }
         // That of a notebook counts more: the password can have been changed elsewhere.
-        let known = KnownVault.saved.flatMap { doors[$0.id] == nil ? $0.lock : nil }
+        let known = notebook == nil ? KnownVault.saved.flatMap { vaults[$0.id] == nil ? $0.lock : nil } : nil
         let isOpen = await Task.detached(priority: .userInitiated) {
+            // One notebook of every vault, with its latest password.
+            let doors = vaults.values.compactMap { $0.max { (Core.identify($0)?.revision ?? 0) < (Core.identify($1)?.revision ?? 0) } }
             // Every one is tried: they can have the same password.
-            let opened = doors.values.filter { (try? Core.unlock($0, password: password)) != nil }.count
+            let opened = doors.filter { (try? Core.unlock($0, password: password)) != nil }.count
             return known.flatMap { try? Core.unlock(lock: $0, password: password) } != nil || opened > 0
         }.value
         if isOpen { unlocked() }
@@ -1062,12 +1094,18 @@ final class NotebookStore: ObservableObject {
     /// Face ID or Touch ID can open the notebooks that are locked.
     var hasBiometricKey: Bool {
         guard let vault = BiometricKey.vault else { return false }
-        return (KnownVault.saved?.id == vault || locked.contains { $0.vault == vault }) && BiometricKey.name != nil
+        return (KnownVault.saved?.id == vault || closed.contains { $0.vault == vault }) && BiometricKey.name != nil
     }
+
+    /// The same for one of them.
+    func hasBiometricKey(for notebook: NotebookSummary) -> Bool { notebook.vault == BiometricKey.vault && hasBiometricKey }
+
+    /// Whether a notebook opens without asking.
+    func isOpen(_ notebook: NotebookSummary) -> Bool { notebook.vault.map(Core.unlockedVaults.contains) ?? true }
 
     /// Forgets a password that no notebook has, for another to be chosen.
     func forgetUnusedVault() {
-        guard locked.isEmpty, secure.isEmpty else { return }
+        guard closed.isEmpty, secure.isEmpty, !deleted.contains(where: \.isSecure) else { return }
         KnownVault.forget()
         BiometricKey.forget()
         Core.lockVaults()
@@ -1101,9 +1139,10 @@ final class NotebookStore: ObservableObject {
         Core.lockVaults()
         // What refreshes already running have read is not to be shown.
         appliedRefresh = lastRefresh
-        locked += secure.compactMap { nb in Core.identify(nb.url)?.vault.map { (nb.url, $0) } }
-        for nb in secure { thumbnails[nb.url] = nil }
+        for nb in secure + deleted where nb.isSecure { thumbnails[nb.url] = nil }
+        locked += secure.map(\.closed)
         secure = []
+        deleted = deleted.map { $0.isSecure ? $0.closed : $0 }
         PdfAssets.closeAll()
         Task { await HandwritingReader.shared.forgetMemory() }
         updateSecureState()
@@ -1134,21 +1173,30 @@ final class NotebookStore: ObservableObject {
         }
     }
 
-    /// Encrypts notebooks, or (`secure` false) takes the protection away. Each becomes a
-    /// new one, checked before the old is removed; other devices see it the same way.
+    /// Encrypts notebooks with the password there is, without asking for it, or (`isSecure`
+    /// false, once unlocked) takes the protection away. They stay in their folders. Each
+    /// becomes a new one, checked before the old is removed; other devices see it the same way.
     func protect(_ items: [NotebookSummary], _ isSecure: Bool = true) async {
         guard let root = rootURL, !securing else { return }
-        let vault = isSecure ? vault : nil
-        guard vault != nil || !isSecure else { return }
+        let how: Protection
+        if !isSecure {
+            how = .none
+        } else if let vault {
+            how = .vault(vault)
+        } else if let known = KnownVault.saved, Core.canProtect(lock: known.lock) {
+            how = .lock(known.lock, vault: known.id)
+        } else {
+            return
+        }
         securing = true
         defer {
             securing = false
             lockIfNotShown()
         }
-        for nb in items {
+        for nb in items where nb.isSecure != isSecure {
             do {
                 guard Self.isDownloaded(nb.url) else { throw CoreError(message: loc("“\(nb.title)” is still being downloaded. Try again in a moment.")) }
-                let copy = try await Task.detached(priority: .userInitiated) { try Self.convert(nb, in: root, vault: vault) }.value
+                let copy = try await Task.detached(priority: .userInitiated) { try Self.convert(nb, in: root, how) }.value
                 guard LibraryWatch.logs(in: nb.url.appendingPathComponent("ops", isDirectory: true)) == copy.logs else {
                     // Something came in meanwhile, and it is not in the copy.
                     try? FileManager.default.removeItem(at: copy.url)
@@ -1156,6 +1204,11 @@ final class NotebookStore: ObservableObject {
                 }
                 removePackage(nb)
                 notebooks.removeAll { $0.url == nb.url }
+                // In its place at once, with the padlock or without.
+                var new = isSecure ? nb.closed : nb
+                (new.url, new.vault, new.isLocked) = (copy.url, how.vault, isSecure)
+                new.info.id = copy.url.deletingPathExtension().lastPathComponent
+                if isSecure { locked.append(new) } else { notebooks.append(new) }
             } catch {
                 lastError = error.localizedDescription
                 break
@@ -1164,7 +1217,22 @@ final class NotebookStore: ObservableObject {
         refresh()
     }
 
-    nonisolated private static func convert(_ nb: NotebookSummary, in root: URL, vault: String?) throws -> (url: URL, logs: String) {
+    private enum Protection {
+        case none
+        /// Unlocked.
+        case vault(String)
+        /// The lock kept of a vault that is locked.
+        case lock(String, vault: String)
+
+        var vault: String? {
+            switch self {
+            case .none: return nil
+            case .vault(let id), .lock(_, let id): return id
+            }
+        }
+    }
+
+    nonisolated private static func convert(_ nb: NotebookSummary, in root: URL, _ how: Protection) throws -> (url: URL, logs: String) {
         let fm = FileManager.default
         let id = UUID().uuidString, name = "\(id).\(Core.packageExtension)"
         let work = fm.temporaryDirectory.appendingPathComponent("convert-\(id)", isDirectory: true)
@@ -1177,7 +1245,11 @@ final class NotebookStore: ObservableObject {
         NSFileCoordinator().coordinate(readingItemAt: nb.url, options: [], error: &error) { package in
             result = Result {
                 let logs = LibraryWatch.logs(in: package.appendingPathComponent("ops", isDirectory: true))
-                try Core.convert(package, into: draft, id: id, vault: vault)
+                if case .lock(let lock, _) = how {
+                    try Core.protect(package, into: draft, id: id, lock: lock)
+                } else {
+                    try Core.convert(package, into: draft, id: id, vault: how.vault)
+                }
                 return logs
             }
         }

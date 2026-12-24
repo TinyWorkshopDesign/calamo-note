@@ -71,6 +71,19 @@ pub struct Next {
     pub cursor: egui::CursorIcon,
 }
 
+/// What a locked notebook was to be unlocked for.
+pub enum AfterUnlock {
+    Open(PathBuf),
+    Unprotect(PathBuf),
+}
+
+impl AfterUnlock {
+    pub fn dir(&self) -> &Path {
+        let (AfterUnlock::Open(dir) | AfterUnlock::Unprotect(dir)) = self;
+        dir
+    }
+}
+
 pub struct App {
     pub ctx: egui::Context,
     renderer: egui_wgpu::Renderer,
@@ -114,6 +127,8 @@ pub struct App {
     pub password_sheet: Option<bool>,
     /// Asks for the password of notebooks still locked.
     pub unlock_sheet: bool,
+    /// What it was asked for; None: to see them all.
+    pub after_unlock: Option<AfterUnlock>,
     /// A folder chosen for the notebooks, waiting for an answer: copy them there?
     pub moving_to: Option<PathBuf>,
     /// Notebooks copied so far, of how many.
@@ -229,6 +244,7 @@ impl App {
             form: Default::default(),
             password_sheet: None,
             unlock_sheet: false,
+            after_unlock: None,
             moving_to: None,
             copying: None,
             busy: false,
@@ -328,7 +344,7 @@ impl App {
         if self.busy || self.form.password.is_empty() {
             return;
         }
-        let job = secure::unlock(&self.library, self.config.settings.secure.vault.as_ref(), &self.form.password);
+        let job = secure::unlock(&self.library, self.config.settings.secure.vault.as_ref(), self.after_unlock.as_ref().map(AfterUnlock::dir), &self.form.password);
         self.run(job);
     }
 
@@ -364,8 +380,8 @@ impl App {
         }
         secure::lock();
         self.form = Default::default();
-        (self.unlock_sheet, self.left_at) = (false, None);
-        self.library.secure.clear();
+        (self.unlock_sheet, self.after_unlock, self.left_at) = (false, None, None);
+        self.library.lock();
         let _ = self.jobs.send(Job::Secure);
     }
 
@@ -380,10 +396,31 @@ impl App {
 
     /// Forgets a password that no notebook has, for another to be chosen.
     pub fn forget_unused_vault(&mut self) {
-        if self.library.locked.is_empty() && self.library.secure.is_empty() {
+        if !self.library.has_secure() {
             self.config.settings.secure.vault = None;
             secure::lock();
         }
+    }
+
+    /// Asks for the password of a notebook, then does something with it.
+    pub fn unlock_for(&mut self, after: AfterUnlock) {
+        self.form = Default::default();
+        (self.unlock_sheet, self.after_unlock) = (true, Some(after));
+    }
+
+    /// Whether a notebook can not be opened before the password is given.
+    fn is_locked(&self, dir: &Path) -> bool {
+        let vault = self.library.closed().find(|e| e.dir == dir).and_then(|e| e.vault.as_ref());
+        vault.is_some_and(|v| !notation_core::vault::unlocked_vaults().contains(v))
+    }
+
+    /// Takes the protection of a notebook away; asks for the password if it is locked.
+    pub fn unprotect(&mut self, dir: &Path) {
+        if self.is_locked(dir) { self.unlock_for(AfterUnlock::Unprotect(dir.to_owned())) } else { self.protect(vec![dir.to_owned()], false) }
+    }
+
+    pub fn can_protect(&self) -> bool {
+        secure::can_protect(self.config.settings.secure.vault.as_ref())
     }
 
     pub fn create_secure(&mut self) {
@@ -405,8 +442,11 @@ impl App {
     /// Searches again when the query changed, and takes what was found.
     fn take_found(&mut self) {
         use crate::library_search::{Job, News};
-        let notebooks: Vec<(PathBuf, String, u64)> =
-            self.library.notebooks.iter().chain(&self.library.secure).map(|e| (e.dir.clone(), e.info.title.clone(), e.info.modified)).collect();
+        let notebooks: Vec<crate::library_search::Searched> = self
+            .library
+            .listed()
+            .map(|e| crate::library_search::Searched { dir: e.dir.clone(), title: e.info.title.clone(), modified: e.info.modified, secure: e.vault.is_some() })
+            .collect();
         let Some(f) = &mut self.finding else {
             while self.finder.1.try_recv().is_ok() {}
             return;
@@ -526,6 +566,11 @@ impl App {
                         self.form.problem = None;
                         self.unlock_sheet = false;
                         self.unlocked();
+                        match self.after_unlock.take() {
+                            Some(AfterUnlock::Open(dir)) => self.open(&dir),
+                            Some(AfterUnlock::Unprotect(dir)) => self.protect(vec![dir], false),
+                            None => {}
+                        }
                     } else {
                         self.form.problem = Some(tr("This is not the password."));
                     }
@@ -596,6 +641,9 @@ impl App {
     }
 
     pub fn open(&mut self, dir: &Path) {
+        if self.is_locked(dir) {
+            return self.unlock_for(AfterUnlock::Open(dir.to_owned()));
+        }
         match Notebook::open(dir, &self.config.settings.device) {
             Ok(nb) => self.show(nb),
             Err(e) => self.error = Some(e.to_string()),
@@ -636,8 +684,9 @@ impl App {
             self.error = c.error.take().or(self.error.take());
             let _ = self.jobs.send(Job::Look);
             let _ = self.documents.0.send(crate::pdf::Job::Close);
-            // Secure notes always lock when one is closed.
-            if c.is_secure() {
+            // Secure notes lock when one is closed, but not among the others in their list:
+            // the password would be asked for each.
+            if c.is_secure() && self.place != Place::Secure {
                 drop(c);
                 self.lock();
             }
@@ -1019,18 +1068,25 @@ impl App {
                 News::Library(mut library) => {
                     // Read before it was locked.
                     if notation_core::vault::unlocked_vaults().is_empty() {
-                        library.secure.clear();
+                        library.lock();
                     }
+                    let unlisted = std::mem::take(&mut library.unlisted);
                     self.covers.keep(&library, ui::title, &mut self.renderer);
                     self.library = library;
                     self.loading = false;
                     self.remove_expired();
+                    // An open one does it by itself.
+                    for dir in unlisted.iter().filter(|d| self.canvas.as_ref().is_none_or(|c| c.notebook.dir() != d.as_path())) {
+                        let _ = crate::library::edit(dir, &self.config.settings.device, |nb| {
+                            nb.update_listing();
+                        });
+                    }
                     // Those that left, deleted or changed elsewhere.
                     let lib = &self.library;
                     if let Some(sel) = &mut self.selection {
                         sel.retain(|i| match i.strip_prefix("folder:") {
                             Some(p) => lib.folders.iter().any(|f| f.path == p),
-                            None => lib.notebooks.iter().chain(&lib.secure).any(|e| e.dir.to_string_lossy() == i.as_str()),
+                            None => lib.listed().any(|e| e.dir.to_string_lossy() == i.as_str()),
                         });
                     }
                 }

@@ -4,20 +4,27 @@
 //! has a key of its own, encrypted with that of its vault, and carries both in
 //! `lock.json`: a package can be opened anywhere with the password alone. Vault keys
 //! are kept in memory while unlocked, for all the notebooks opened meanwhile.
-//! Algorithms: Argon2id and XChaCha20-Poly1305. See docs/file-format.md.
+//! A vault also has a public key, with which a notebook can be made secure while the
+//! vault is locked: only its password opens it afterwards. Title, folder, cover and the
+//! like are also written in clear, for the list to show and change them while locked.
+//! Algorithms: Argon2id, XChaCha20-Poly1305, X25519 and BLAKE2b. See docs/file-format.md.
 
-use crate::ops::Op;
+use crate::ops::{Change, Op};
 use crate::store::{self, Manifest, ASSETS_DIR, OPS_DIR};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::prelude::{Engine, BASE64_STANDARD};
+use blake2::digest::consts::U32;
+use blake2::{Blake2b, Digest};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
 pub const LOCK_FILE: &str = "lock.json";
@@ -102,7 +109,23 @@ struct Kdf {
 struct Lock {
     #[serde(flatten)]
     wrap: Wrap,
+    /// If the notebook was made secure while the vault was locked: with this public key
+    /// and the secret one of the vault, the key `notebook_key` is sealed with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sender: Option<String>,
     notebook_key: String,
+}
+
+/// What a device keeps of a vault in its settings: nothing opens with it alone.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Known {
+    #[serde(flatten)]
+    wrap: Wrap,
+    /// To make notebooks secure while it is locked. It comes from the vault itself when
+    /// it was unlocked, never from a file others can write.
+    #[serde(default)]
+    public_key: Option<String>,
 }
 
 /// What a device keeps in its keychain to unlock without the password.
@@ -138,6 +161,35 @@ fn is_locked() -> io::Error {
 
 fn decode(s: &str) -> io::Result<Vec<u8>> {
     BASE64_STANDARD.decode(s).map_err(|_| invalid("damaged lock"))
+}
+
+// MARK: - Public key
+
+fn digest(parts: &[&[u8]]) -> Zeroizing<[u8; KEY]> {
+    let mut hash = Blake2b::<U32>::new();
+    for p in parts {
+        hash.update(p);
+    }
+    Zeroizing::new(hash.finalize().into())
+}
+
+/// The secret half of the pair of a vault, made of its key.
+fn secret_of(vault: &Key) -> StaticSecret {
+    StaticSecret::from(*digest(&[b"notation-vault-pair:", &vault.0[..]]))
+}
+
+/// Key two halves have in common.
+fn shared(secret: &StaticSecret, other: &PublicKey, sender: &PublicKey, vault: &PublicKey) -> io::Result<Key> {
+    let common = secret.diffie_hellman(other);
+    if !common.was_contributory() {
+        return Err(invalid("damaged lock"));
+    }
+    Ok(Key(Arc::new(digest(&[b"notation-sender:", common.as_bytes(), sender.as_bytes(), vault.as_bytes()]))))
+}
+
+fn public_key(text: &str) -> io::Result<PublicKey> {
+    let bytes: [u8; KEY] = decode(text)?.try_into().map_err(|_| invalid("damaged lock"))?;
+    Ok(PublicKey::from(bytes))
 }
 
 // MARK: - Password
@@ -220,11 +272,19 @@ pub fn unlock(package: &Path, password: &str) -> io::Result<String> {
 }
 
 /// The lock of an unlocked vault, without its key: what `unlock_with` needs with the
-/// password. For a vault that has no notebooks yet, which would be forgotten.
+/// password, and `protect_locked` without it. For a vault that has no notebooks yet,
+/// which would be forgotten, and to make notebooks secure without asking.
 pub fn lock_of(vault: &str) -> io::Result<String> {
     let all = unlocked();
     let u = all.get(vault).ok_or_else(is_locked)?;
-    Ok(serde_json::to_string(&u.wrap).expect("lock serializes"))
+    let public_key = Some(BASE64_STANDARD.encode(PublicKey::from(&secret_of(&u.key)).as_bytes()));
+    Ok(serde_json::to_string(&Known { wrap: u.wrap.clone(), public_key }).expect("lock serializes"))
+}
+
+/// Whether notebooks can be made secure with this lock while its vault is locked. One
+/// kept by an older version can not.
+pub fn can_protect(lock: &str) -> bool {
+    serde_json::from_str::<Known>(lock).is_ok_and(|k| k.public_key.is_some_and(|p| public_key(&p).is_ok()))
 }
 
 pub fn unlock_with(lock: &str, password: &str) -> io::Result<String> {
@@ -310,6 +370,12 @@ fn write_lock(package: &Path, lock: &Lock) -> io::Result<()> {
     store::replace(&package.join(LOCK_FILE), &mut text.as_bytes())
 }
 
+/// When the password of a secure notebook was set: of several of a vault, the latest
+/// has the one in use.
+pub fn lock_revision(package: &Path) -> io::Result<u64> {
+    Ok(read_lock(package)?.wrap.revision)
+}
+
 /// Vault of a secure notebook; None if it is not one.
 pub fn vault_of(package: &Path) -> io::Result<Option<String>> {
     if store::read_manifest(package)?.secure { Ok(Some(read_lock(package)?.wrap.vault)) } else { Ok(None) }
@@ -320,8 +386,15 @@ fn about_notebook(id: &str) -> String {
 }
 
 fn notebook_key_in(lock: &Lock, vault: &Key, id: &str) -> io::Result<Key> {
-    let key = vault.open(&decode(&lock.notebook_key)?, &about_notebook(id)).ok_or_else(|| invalid("damaged lock"))?;
-    Key::from_slice(&key)
+    let common = match &lock.sender {
+        Some(sender) => {
+            let (secret, sender) = (secret_of(vault), public_key(sender)?);
+            Some(shared(&secret, &sender, &sender, &PublicKey::from(&secret))?)
+        }
+        None => None,
+    };
+    let key = common.as_ref().unwrap_or(vault).open(&decode(&lock.notebook_key)?, &about_notebook(id));
+    Key::from_slice(&key.ok_or_else(|| invalid("damaged lock"))?)
 }
 
 /// Key of a notebook; None if it is not a secure one.
@@ -348,7 +421,21 @@ pub fn make_lock(package: &Path, id: &str, vault: &str) -> io::Result<Key> {
     };
     let key = Key::random()?;
     let notebook_key = BASE64_STANDARD.encode(vault.seal(&key.0[..], &about_notebook(id))?);
-    write_lock(package, &Lock { wrap, notebook_key })?;
+    write_lock(package, &Lock { wrap, sender: None, notebook_key })?;
+    Ok(key)
+}
+
+/// The same with the lock kept of a vault (`lock_of`), that can be locked.
+fn make_lock_left(package: &Path, id: &str, known: &str) -> io::Result<Key> {
+    let known: Known = serde_json::from_str(known).map_err(|_| invalid("damaged lock"))?;
+    let vault = public_key(&known.public_key.ok_or_else(is_locked)?)?;
+    let mut secret = Zeroizing::new([0; KEY]);
+    fill(&mut *secret)?;
+    let secret = StaticSecret::from(*secret);
+    let sender = PublicKey::from(&secret);
+    let key = Key::random()?;
+    let notebook_key = BASE64_STANDARD.encode(shared(&secret, &vault, &sender, &vault)?.seal(&key.0[..], &about_notebook(id))?);
+    write_lock(package, &Lock { wrap: known.wrap, sender: Some(BASE64_STANDARD.encode(sender.as_bytes())), notebook_key })?;
     Ok(key)
 }
 
@@ -386,7 +473,32 @@ pub(crate) fn is_newer_lock(a: &Path, b: &Path) -> bool {
 #[derive(Serialize, Deserialize)]
 struct SealedOp {
     lamport: u64,
-    sealed: String,
+    /// Absent: written while the notebook was locked, `listed` is all there is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sealed: Option<String>,
+    /// When it was written, if not sealed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    time: Option<u64>,
+    /// Those of its changes that the list shows, in clear (`Change::LISTED`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    listed: Vec<Value>,
+}
+
+impl SealedOp {
+    /// The line it would be in a log in clear, of what is listed only: anything else
+    /// there was put by someone without the key.
+    fn listed_line(self, device: &str) -> Option<String> {
+        let changes: Vec<Value> = self.listed.into_iter().filter(is_listed).collect();
+        (!changes.is_empty()).then(|| json!({ "lamport": self.lamport, "device": device, "time": self.time.unwrap_or(0), "changes": changes }).to_string())
+    }
+}
+
+fn is_listed(change: &Value) -> bool {
+    change["type"].as_str().is_some_and(|t| Change::LISTED.contains(&t))
+}
+
+fn changes_of(line: &Value) -> Vec<Value> {
+    line["changes"].as_array().cloned().unwrap_or_default()
 }
 
 fn about_op(device: &str, lamport: u64) -> String {
@@ -395,16 +507,56 @@ fn about_op(device: &str, lamport: u64) -> String {
 
 /// A line of a log, encrypted; without the line end, like what it returns.
 pub(crate) fn seal_line(key: &Key, device: &str, lamport: u64, line: &str) -> io::Result<String> {
-    let sealed = BASE64_STANDARD.encode(key.seal(line.as_bytes(), &about_op(device, lamport))?);
-    Ok(serde_json::to_string(&SealedOp { lamport, sealed }).expect("line serializes"))
+    let sealed = Some(BASE64_STANDARD.encode(key.seal(line.as_bytes(), &about_op(device, lamport))?));
+    // Most lines are ink: not read again to find that there is nothing to list.
+    let listed = if Change::LISTED.iter().any(|t| line.contains(t)) {
+        serde_json::from_str::<Value>(line).map(|l| changes_of(&l).into_iter().filter(is_listed).collect()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Ok(serde_json::to_string(&SealedOp { lamport, sealed, time: None, listed }).expect("line serializes"))
 }
 
-/// The log in clear. Lines that can not be opened, or were not encrypted, are left out.
+/// A line written without the key; only of what is listed.
+pub(crate) fn listed_line(line: &str) -> io::Result<String> {
+    let op: Value = serde_json::from_str(line)?;
+    let listed = changes_of(&op);
+    match op["lamport"].as_u64() {
+        Some(lamport) if listed.iter().all(is_listed) => {
+            Ok(serde_json::to_string(&SealedOp { lamport, sealed: None, time: op["time"].as_u64(), listed }).expect("line serializes"))
+        }
+        _ => Err(is_locked()),
+    }
+}
+
+/// What is listed of an encrypted log, as a log in clear, and its highest number.
+pub(crate) fn listed_log(device: &str, log: &str) -> (String, u64) {
+    let (mut out, mut last) = (String::new(), 0);
+    for line in log.split_inclusive('\n').filter(|l| l.ends_with('\n')) {
+        let Ok(op) = serde_json::from_str::<SealedOp>(line) else { continue };
+        last = last.max(op.lamport);
+        if let Some(line) = op.listed_line(device) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    (out, last)
+}
+
+/// The log in clear. Lines that can not be opened are left out, and of those that were
+/// not encrypted all but what is listed.
 pub(crate) fn open_log(key: &Key, device: &str, log: &str) -> Zeroizing<String> {
     let mut out = Zeroizing::new(String::with_capacity(log.len()));
     for line in log.split_inclusive('\n').filter(|l| l.ends_with('\n')) {
         let Ok(op) = serde_json::from_str::<SealedOp>(line) else { continue };
-        let Ok(sealed) = BASE64_STANDARD.decode(&op.sealed) else { continue };
+        let Some(sealed) = &op.sealed else {
+            if let Some(line) = op.listed_line(device) {
+                out.push_str(&line);
+                out.push('\n');
+            }
+            continue;
+        };
+        let Ok(sealed) = BASE64_STANDARD.decode(sealed) else { continue };
         let Some(text) = key.open(&sealed, &about_op(device, op.lamport)) else { continue };
         if let Ok(text) = std::str::from_utf8(&text) {
             out.push_str(text);
@@ -470,9 +622,13 @@ fn open_asset(key: &Key, path: &str, sealed: &[u8]) -> Option<Vec<u8>> {
 
 /// A document of a notebook in clear, wherever it is kept encrypted or not.
 pub fn read_asset(package: &Path, path: &str) -> io::Result<Vec<u8>> {
+    read_asset_with(package, path, notebook_key(package, &store::read_manifest(package)?)?.as_ref())
+}
+
+fn read_asset_with(package: &Path, path: &str, key: Option<&Key>) -> io::Result<Vec<u8>> {
     let bytes = fs::read(asset_path(package, path)?)?;
-    match notebook_key(package, &store::read_manifest(package)?)? {
-        Some(key) => open_asset(&key, path, &bytes).ok_or_else(|| invalid("damaged document")),
+    match key {
+        Some(key) => open_asset(key, path, &bytes).ok_or_else(|| invalid("damaged document")),
         None => Ok(bytes),
     }
 }
@@ -501,17 +657,33 @@ fn copy_asset(source: &Path, dest: &Path, copy: impl Fn(&mut dyn Read, &mut dyn 
 /// Makes at `into` a secure copy of the notebook at `from`, with another id. It is
 /// read again and compared before it is there; `from` is not touched.
 pub fn protect(from: &Path, into: &Path, id: &str, vault: &str) -> io::Result<()> {
-    convert(from, into, id, Some(vault))
+    convert(from, into, id, Target::Vault(vault))
+}
+
+/// The same while the vault is locked, with the lock kept of it (`lock_of`): no password
+/// is needed to close the notebook, only to open it.
+pub fn protect_locked(from: &Path, into: &Path, id: &str, lock: &str) -> io::Result<()> {
+    convert(from, into, id, Target::Left(lock))
 }
 
 /// The contrary: a copy that is not encrypted of a secure notebook.
 pub fn unprotect(from: &Path, into: &Path, id: &str) -> io::Result<()> {
-    convert(from, into, id, None)
+    convert(from, into, id, Target::Clear)
 }
 
-fn convert(from: &Path, into: &Path, id: &str, vault: Option<&str>) -> io::Result<()> {
+/// What a notebook is converted to.
+enum Target<'a> {
+    Clear,
+    /// The id of a vault that is unlocked.
+    Vault(&'a str),
+    /// The lock kept of one that can be locked.
+    Left(&'a str),
+}
+
+fn convert(from: &Path, into: &Path, id: &str, how: Target) -> io::Result<()> {
     let old = store::read_manifest(from)?;
-    if old.secure == vault.is_some() || into.exists() || old.id == id {
+    let is_secure = !matches!(how, Target::Clear);
+    if old.secure == is_secure || into.exists() || old.id == id {
         return Err(invalid("the notebook can not be converted"));
     }
     let old_key = notebook_key(from, &old)?;
@@ -521,8 +693,16 @@ fn convert(from: &Path, into: &Path, id: &str, vault: Option<&str>) -> io::Resul
         fs::remove_dir_all(&work)?;
     }
     let result = (|| {
-        store::write_manifest(&work, &Manifest::new(id, old.created, vault.is_some()))?;
-        let new_key = vault.map(|v| make_lock(&work, id, v)).transpose()?;
+        let mut manifest = Manifest::new(id, old.created, is_secure);
+        if matches!(how, Target::Left(_)) {
+            manifest.version = store::LEFT_VERSION;
+        }
+        store::write_manifest(&work, &manifest)?;
+        let new_key = match how {
+            Target::Clear => None,
+            Target::Vault(vault) => Some(make_lock(&work, id, vault)?),
+            Target::Left(lock) => Some(make_lock_left(&work, id, lock)?),
+        };
         for (device, log) in clear_logs(from, old_key.as_ref())? {
             let mut out = String::new();
             for line in log.lines() {
@@ -537,7 +717,7 @@ fn convert(from: &Path, into: &Path, id: &str, vault: Option<&str>) -> io::Resul
             store::replace(&store::log_path(&work, &device), &mut out.as_bytes())?;
         }
         for path in assets(from)? {
-            let clear = Zeroizing::new(read_asset(from, &path)?);
+            let clear = Zeroizing::new(read_asset_with(from, &path, old_key.as_ref())?);
             let dest = asset_path(&work, &path)?;
             match &new_key {
                 Some(key) => {
@@ -547,7 +727,7 @@ fn convert(from: &Path, into: &Path, id: &str, vault: Option<&str>) -> io::Resul
                 }
                 None => store::replace(&dest, &mut clear.as_slice())?,
             }
-            if *read_asset(&work, &path)? != *clear {
+            if *read_asset_with(&work, &path, new_key.as_ref())? != *clear {
                 return Err(invalid("the copy is not the same"));
             }
         }

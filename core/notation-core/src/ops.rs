@@ -123,6 +123,10 @@ pub enum Change {
 }
 
 impl Change {
+    /// What the list shows of a secure notebook while it is locked, by the names in the
+    /// log. Everything else is only ever written encrypted.
+    pub const LISTED: [&'static str; 5] = ["setTitle", "setFolder", "setDeleted", "setFavorite", "setCover"];
+
     /// The register it sets (which one, of what); None for creations.
     fn register(&self) -> Option<(u8, &str)> {
         Some(match self {

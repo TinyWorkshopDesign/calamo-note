@@ -249,6 +249,40 @@ pub unsafe extern "C" fn nt_notebook_open(path: *const c_char, device: *const c_
     }
 }
 
+/// The same for the list: a secure notebook that is locked is opened too, but only its
+/// title, folder, cover, favorite and deletion are known, and can be changed.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_open_listed(path: *const c_char, device: *const c_char) -> *mut NtNotebook {
+    let (Some(path), Some(device)) = (str_arg(path), str_arg(device)) else {
+        set_error("invalid argument");
+        return ptr::null_mut();
+    };
+    match Notebook::open_listed(Path::new(path), device) {
+        Ok(nb) => Box::into_raw(Box::new(NtNotebook { nb })),
+        Err(e) => {
+            set_error(e);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_is_locked(nb: *const NtNotebook) -> bool {
+    (*nb).nb.is_locked()
+}
+
+/// Whether the list shows something else while this secure notebook is locked.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_is_listing_old(nb: *const NtNotebook) -> bool {
+    (*nb).nb.is_listing_old()
+}
+
+/// Corrects that, to be flushed. True if there was something to correct.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_update_listing(nb: *mut NtNotebook) -> bool {
+    (*nb).nb.update_listing()
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_free(nb: *mut NtNotebook) {
     if !nb.is_null() {
@@ -492,12 +526,21 @@ pub unsafe extern "C" fn nt_vault_change_password(id: *const c_char, password: *
     is_done(vault::change_password(str_arg(id).unwrap_or_default(), str_arg(password).unwrap_or_default()))
 }
 
-/// `{"id":…,"vault":…}`, readable while locked; `vault` is null if it is not a secure notebook.
+/// Whether notebooks can be made secure with this lock (`nt_vault_lock_json`) while its vault is locked.
+#[no_mangle]
+pub unsafe extern "C" fn nt_vault_can_protect(lock: *const c_char) -> bool {
+    vault::can_protect(str_arg(lock).unwrap_or_default())
+}
+
+/// `{"id":…,"vault":…,"revision":…}`, readable while locked; `vault` is null if it is not a
+/// secure notebook, `revision` tells which has the latest password of a vault.
 #[no_mangle]
 pub unsafe extern "C" fn nt_package_json(package: *const c_char) -> *mut c_char {
     let package = Path::new(str_arg(package).unwrap_or_default());
     out_result(notation_core::store::read_manifest(package).and_then(|m| {
-        Ok(serde_json::json!({ "id": m.id, "vault": vault::vault_of(package)? }).to_string())
+        let vault = vault::vault_of(package)?;
+        let revision = if vault.is_some() { vault::lock_revision(package)? } else { 0 };
+        Ok(serde_json::json!({ "id": m.id, "vault": vault, "revision": revision }).to_string())
     }))
 }
 
@@ -521,6 +564,13 @@ pub unsafe extern "C" fn nt_package_convert(from: *const c_char, into: *const c_
         Some(v) => vault::protect(Path::new(from), Path::new(into), id, v),
         None => vault::unprotect(Path::new(from), Path::new(into), id),
     })
+}
+
+/// Makes a secure copy with the lock kept of a vault (`nt_vault_lock_json`), that can be locked.
+#[no_mangle]
+pub unsafe extern "C" fn nt_package_protect_locked(from: *const c_char, into: *const c_char, id: *const c_char, lock: *const c_char) -> bool {
+    let (Some(from), Some(into), Some(id), Some(lock)) = (str_arg(from), str_arg(into), str_arg(id), str_arg(lock)) else { return false };
+    is_done(vault::protect_locked(Path::new(from), Path::new(into), id, lock))
 }
 
 #[no_mangle]
@@ -1111,6 +1161,7 @@ mod tests {
             assert!(nt_package_merge(path.as_ptr(), copy.as_ptr()) && !nt_package_merge(root.as_ptr(), copy.as_ptr()));
             // A secure copy of it, read and locked again.
             let vault_id = nt_vault_create(c"password".as_ptr());
+            let lock = nt_vault_lock_json(vault_id);
             let sealed = CString::new(dir.join("sealed.notation").to_str().unwrap()).unwrap();
             assert!(nt_package_convert(path.as_ptr(), sealed.as_ptr(), c"id2".as_ptr(), vault_id));
             let source = CString::new(dir.join("source").to_str().unwrap()).unwrap();
@@ -1125,6 +1176,14 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(CStr::from_ptr(about).to_str().unwrap()).unwrap();
             assert!(json["id"] == "id2" && json["vault"] == CStr::from_ptr(vault_id).to_str().unwrap());
             nt_string_free(about);
+            // Another one made secure while the vault is locked, and listed.
+            assert!(nt_vault_can_protect(lock) && !nt_vault_can_protect(c"{}".as_ptr()));
+            let left = CString::new(dir.join("left.notation").to_str().unwrap()).unwrap();
+            assert!(nt_package_protect_locked(path.as_ptr(), left.as_ptr(), c"id3".as_ptr(), lock));
+            let listed = nt_notebook_open_listed(left.as_ptr(), c"d".as_ptr());
+            assert!(nt_notebook_is_locked(listed) && !nt_notebook_is_listing_old(listed) && !nt_notebook_update_listing(listed));
+            nt_notebook_free(listed);
+            nt_string_free(lock);
             nt_string_free(vault_id);
             let photo = nt_cover_render_photo(c"{\"design\":\"photo\"}".as_ptr(), (*image).pixels, 54, 75, NtTitleSize { width: 0.5, height: 0.3 });
             assert!(!photo.is_null());

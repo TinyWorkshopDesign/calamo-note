@@ -440,7 +440,9 @@ fn secure_screen(app: &mut App, ui: &mut Ui) {
             });
         }
     }
-    let footer = tr("Secure notes always lock when you close one or leave their list. With one open, the time counts from when you use another app.");
+    let clear = tr("Title, folder and cover of a secure notebook can be read also while it is locked. What is inside is encrypted, and searches do not find it.");
+    let old = tr("The service that syncs your notebooks can keep the version from before a notebook was made secure, not encrypted, among the files it lets you recover: usually for 30 days.");
+    let footer = clear + "\n\n" + &old + "\n\n" + &tr("Secure notes stay unlocked while you are in their list, and lock when you leave it. One opened from another place locks when you close it. With one open, the time counts from when you use another app.");
     section(ui, None, Some(&footer), |ui| {
         ui.horizontal(|ui| {
             ui.set_height(40.0);
@@ -467,12 +469,18 @@ pub fn unlock_form(app: &mut App, ui: &mut Ui) {
         icons::draw(ui.painter(), rect, Icon::Lock, ui.visuals().weak_text_color());
         ui.add_space(6.0);
         let count = app.library.locked.len();
+        let one = app.after_unlock.as_ref().and_then(|a| app.library.closed().find(|e| e.dir == a.dir())).map(crate::ui::title);
         let what = match count {
+            _ if one.is_some() => one.clone().unwrap_or_default(),
             0 => tr("No secure notebooks yet"),
             1 => tr("1 secure notebook"),
             n => tr_count("%lld secure notebooks", n),
         };
         ui.label(RichText::new(what).family(fonts::bold()));
+        if matches!(app.dialog, Some(crate::dialogs::Dialog::Protect(_))) {
+            ui.add_space(4.0);
+            ui.label(RichText::new(tr("Give the password of your secure notes this once. From then on, this device makes notebooks secure without asking for it.")).weak());
+        }
         ui.add_space(10.0);
         ui.allocate_ui_with_layout(vec2(340.0_f32.min(ui.available_width()), 36.0), Layout::right_to_left(Align::Center), |ui| {
             let ready = !app.form.password.is_empty() && !app.busy;
@@ -491,7 +499,7 @@ pub fn unlock_form(app: &mut App, ui: &mut Ui) {
         if let Some(problem) = &app.form.problem {
             ui.label(RichText::new(problem).color(red()));
         }
-        if count == 0 && ui.add(egui::Button::new(RichText::new(tr("Choose Another Password")).small().color(accent())).frame(false)).clicked() {
+        if count == 0 && one.is_none() && ui.add(egui::Button::new(RichText::new(tr("Choose Another Password")).small().color(accent())).frame(false)).clicked() {
             app.forget_unused_vault();
         }
         ui.add_space(14.0);
@@ -538,6 +546,9 @@ fn password_sheet(app: &mut App, ctx: &egui::Context) {
                 ui.label(RichText::new(note).small().color(if bad { red() } else { ui.visuals().weak_text_color() }));
             }
             ui.label(RichText::new(tr("If you forget it, nobody can open your secure notes again: it is not kept anywhere, and there is no way around it.")).small().weak());
+            if !change {
+                ui.label(RichText::new(tr("It is asked for only to open them: notebooks are made secure with it at once.")).small().weak());
+            }
             if let Some(problem) = &form.problem {
                 ui.add_space(6.0);
                 ui.label(RichText::new(problem).color(red()));
@@ -573,7 +584,7 @@ fn unlock_sheet(app: &mut App, ctx: &egui::Context) {
         unlock_form(app, ui);
     });
     if cancel || modal.should_close() && !app.busy {
-        app.unlock_sheet = false;
+        (app.unlock_sheet, app.after_unlock) = (false, None);
         app.form = Default::default();
     }
 }
