@@ -168,7 +168,7 @@ fn preview(app: &mut App, ui: &Ui, rect: Rect, entry: &Entry, cover: &Cover, tit
     let mut shown = entry.clone();
     shown.info.cover = cover.clone();
     let jobs = app.jobs.clone();
-    app.covers.show(ui.painter(), rect, &shown, title, &jobs);
+    app.covers.show(ui.painter(), rect, &shown, title, &jobs, &app.fonts.on_pages);
 }
 
 /// A notebook that is not there yet, for its covers to be drawn.

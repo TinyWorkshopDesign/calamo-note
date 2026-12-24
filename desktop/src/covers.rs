@@ -7,7 +7,7 @@ use crate::library::{Entry, FirstPage, Job, Library};
 use egui::{Align, Color32, ColorImage, FontFamily, FontId, Galley, Painter, Pos2, Rect, TextureHandle, TextureId, Vec2, pos2, vec2};
 use notation_core::cover::{self, CoverImage, TitleArea};
 use notation_core::Cover;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
@@ -42,7 +42,7 @@ pub struct Covers {
 }
 
 /// Only photos and designs of newer versions show the first page instead.
-fn is_drawn(cover: &Cover) -> bool {
+pub fn is_drawn(cover: &Cover) -> bool {
     cover::catalog().iter().any(|d| d.id == cover.design)
 }
 
@@ -59,7 +59,8 @@ fn key(e: &Entry, title: &str, width: usize) -> String {
 
 impl Covers {
     /// Shows the cover of a notebook in `rect`; asks for it if it is not there yet.
-    pub fn show(&mut self, painter: &Painter, rect: Rect, e: &Entry, title: &str, jobs: &Sender<Job>) {
+    /// `on_pages`: the families text boxes can be written in.
+    pub fn show(&mut self, painter: &Painter, rect: Rect, e: &Entry, title: &str, jobs: &Sender<Job>, on_pages: &BTreeSet<String>) {
         let width = (rect.width() * painter.pixels_per_point()).round() as usize;
         let key = key(e, title, width);
         let fonts = self.fonts;
@@ -104,6 +105,13 @@ impl Covers {
                 let size = if rect.width() / shape <= rect.height() { vec2(rect.width(), rect.width() / shape) } else { vec2(rect.height() * shape, rect.height()) };
                 let page = Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, rect.bottom() - size.y), size);
                 painter.image(*id, page, all, Color32::WHITE);
+                // Over the ink, as on the page when it is open.
+                if let Some(first) = e.info.pages.first() {
+                    let painter = painter.with_clip_rect(page.intersect(painter.clip_rect()));
+                    for t in &first.texts {
+                        crate::page_ui::draw_text(&painter, t, page.min, page.width() / first.paper.width, on_pages);
+                    }
+                }
                 painter.rect_stroke(page, 0.0, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Outside);
             }
         }

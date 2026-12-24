@@ -55,7 +55,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         egui::Area::new(egui::Id::unique("error")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -24.0)).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
             bubble(ui).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(error);
+                    ui.label(tr(&error)); // Errors of the core come as they are in the code.
                     if ui.button(tr("OK")).clicked() {
                         app.error = None;
                         if let Some(c) = &mut app.canvas {

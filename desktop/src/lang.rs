@@ -15,14 +15,12 @@ pub fn start(language: Option<&str>) {
 }
 
 fn read(language: &str) -> HashMap<String, String> {
-    if matches!(language, "" | "en" | "C" | "POSIX") {
-        return HashMap::new();
-    }
     let catalog: serde_json::Value = serde_json::from_str(include_str!("../../apple/Localization/Localizable.xcstrings")).expect("catalog of texts");
     let texts = catalog["strings"].as_object().expect("texts");
     // `OK` is the same everywhere.
     let same = |key: &String, t: &serde_json::Value| (t["shouldTranslate"] == false).then(|| key.clone());
-    let translated = |t: &serde_json::Value| t["localizations"][language]["stringUnit"]["value"].as_str().map(str::to_owned);
+    // English has only what is not said as its key: errors of the core.
+    let translated = |t: &serde_json::Value| [language, "en"].iter().find_map(|l| t["localizations"][*l]["stringUnit"]["value"].as_str()).map(str::to_owned);
     texts.iter().filter_map(|(key, t)| Some((key.clone(), translated(t).or_else(|| same(key, t))?))).collect()
 }
 
@@ -78,6 +76,15 @@ mod tests {
         missing.extend(lists.filter(|n| !italian.contains_key(*n)).map(str::to_owned));
         missing.extend(crate::tools::PENS.iter().filter(|p| !italian.contains_key(p.1)).map(|p| p.1.to_owned()));
         assert!(missing.is_empty(), "not in the catalog: {missing:?}");
+    }
+
+    /// Errors of the core say the name of the app, which is not the one in the code.
+    #[test]
+    fn errors_of_the_core_are_said_to_people() {
+        for (language, text) in [("", "It is not a Calamo Note notebook."), ("en", "It is not a Calamo Note notebook."), ("fr", "It is not a Calamo Note notebook."), ("it", "Non è un quaderno di Calamo Note.")] {
+            assert_eq!(read(language)["not a notation notebook"], text);
+        }
+        assert!(!read("en").contains_key("Untitled"));
     }
 
     #[test]

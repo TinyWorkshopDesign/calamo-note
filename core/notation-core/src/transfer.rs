@@ -2,6 +2,7 @@
 //! it is there already. Used to move notebooks between libraries, and to join the
 //! copies a sync service makes when it sees a conflict. See docs/file-format.md.
 
+use crate::recognized::RECOGNIZED_DIR;
 use crate::store::{read_manifest, replace, LOG_EXTENSION, MANIFEST_FILE, OPS_DIR};
 use crate::vault::{is_newer_lock, LOCK_FILE};
 use std::collections::HashSet;
@@ -66,7 +67,7 @@ pub(crate) fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 fn is_log(path: &Path) -> bool {
-    path.parent() == Some(Path::new(OPS_DIR)) && path.extension().is_some_and(|e| e == LOG_EXTENSION)
+    path.parent().is_some_and(|d| d == Path::new(OPS_DIR) || d == Path::new(RECOGNIZED_DIR)) && path.extension().is_some_and(|e| e == LOG_EXTENSION)
 }
 
 fn add(from: &Path, into: &Path) -> io::Result<()> {

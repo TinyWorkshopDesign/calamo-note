@@ -619,7 +619,7 @@ impl App {
                 }
                 Done::Copied { to, outcome } => {
                     self.copying = None;
-                    if let Some(reason) = outcome.reason {
+                    if let Some(reason) = outcome.reason.map(|r| tr(&r)) {
                         self.error = Some(match outcome.failed {
                             0 => reason,
                             1 => tr_args("A notebook stayed where it was, nothing is lost: %@", &[&reason]),
@@ -1108,18 +1108,25 @@ impl App {
 
     /// Fonts as chosen in the settings, given to egui again when they change.
     fn give_fonts(&mut self) {
-        // Families of the text boxes of the notebook open.
-        if let Some(c) = &self.canvas {
-            let mut new = false;
-            for t in c.pages.iter().flat_map(|p| &p.texts) {
-                new |= self.fonts.use_family(&t.content.font);
-                for r in &t.content.runs {
-                    new |= r.font.as_deref().is_some_and(|f| self.fonts.use_family(f));
-                }
+        // Families of the text boxes shown: of the notebook open, or of the first pages in the list.
+        let texts: Vec<&notation_core::TextBox> = match &self.canvas {
+            Some(c) => c.pages.iter().flat_map(|p| &p.texts).collect(),
+            None => {
+                let lists = self.library.notebooks.iter().chain(&self.library.secure).chain(&self.library.deleted);
+                // One that has a cover can be about to be given another.
+                let shown = lists.filter(|e| self.dialog.is_some() || !crate::covers::is_drawn(&e.info.cover));
+                shown.filter_map(|e| e.info.pages.first()).flat_map(|p| &p.texts).collect()
             }
-            if new {
-                self.fonts_given = None;
+        };
+        let mut new = false;
+        for t in texts {
+            new |= self.fonts.use_family(&t.content.font);
+            for r in &t.content.runs {
+                new |= r.font.as_deref().is_some_and(|f| self.fonts.use_family(f));
             }
+        }
+        if new {
+            self.fonts_given = None;
         }
         let wanted = &self.config.settings.fonts;
         let samples = self.settings.as_ref().is_some_and(|s| s.lists_fonts()) || std::mem::take(&mut self.lists_fonts);
