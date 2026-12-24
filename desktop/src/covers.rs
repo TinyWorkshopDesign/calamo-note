@@ -191,7 +191,7 @@ impl Title {
         let designs = cover::catalog();
         let design = designs.iter().find(|d| d.id == cover.design)?;
         let label = if cover.label.is_empty() { design.label } else { cover.label.trim_end_matches("-round") };
-        let family = if design.group == "simple" && !matches!(label, "slip" | "plate") { fonts::sans_bold() } else { fonts::serif() };
+        let family = if design.group == "simple" && !matches!(label, "slip" | "plate") { fonts::sans_bold() } else { fonts::serif_bold() };
         let cover = vec2(width, width * TALL);
         let unit = width / WIDTH;
         let sides = |(w, h): (f32, f32)| {

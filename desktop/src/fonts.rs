@@ -34,6 +34,34 @@ pub fn serif() -> FontFamily {
     FontFamily::Name("serif".into())
 }
 
+pub fn serif_bold() -> FontFamily {
+    FontFamily::Name("serif bold".into())
+}
+
+pub fn mono_bold() -> FontFamily {
+    FontFamily::Name("mono bold".into())
+}
+
+fn page_family(family: &str, bold: bool) -> FontFamily {
+    FontFamily::Name(format!("page {family}{}", if bold { " bold" } else { "" }).into())
+}
+
+/// Of text on pages: the designs of the system, or a family once `FontBook::use_family`
+/// was given it (others are the system's).
+pub fn of_text(font: &str, bold: bool, loaded: &std::collections::BTreeSet<String>) -> FontFamily {
+    match (font, bold) {
+        ("" | "rounded" | "interface", false) => sans(),
+        ("" | "rounded" | "interface", true) => sans_bold(),
+        ("serif", false) => serif(),
+        ("serif", true) => serif_bold(),
+        ("monospaced", false) => FontFamily::Monospace,
+        ("monospaced", true) => mono_bold(),
+        (family, bold) if loaded.contains(family) => page_family(family, bold),
+        (_, false) => sans(),
+        (_, true) => sans_bold(),
+    }
+}
+
 /// A family written in itself, in the list of fonts: once `FontBook::add_samples` was called.
 pub fn sample(family: &str) -> FontFamily {
     FontFamily::Name(format!("sample {family}").into())
@@ -72,6 +100,8 @@ pub struct FontBook {
     pub suggested: Vec<String>,
     samples: bool,
     faces: HashMap<(String, u16), Option<fontdb::ID>>,
+    /// Families of text on pages, given to egui.
+    pub on_pages: std::collections::BTreeSet<String>,
 }
 
 fn sans_names() -> [Family<'static>; 5] {
@@ -127,6 +157,7 @@ impl FontBook {
             suggested,
             samples: false,
             faces: HashMap::new(),
+            on_pages: Default::default(),
         })
     }
 
@@ -169,6 +200,19 @@ impl FontBook {
         self.samples
     }
 
+    /// A family of text on a page: true if it is new here and installed, and the
+    /// fonts must be given again.
+    pub fn use_family(&mut self, family: &str) -> bool {
+        if matches!(family, "" | "serif" | "rounded" | "monospaced" | "interface") || self.on_pages.contains(family) {
+            return false;
+        }
+        if self.face(family, Weight::NORMAL).is_none() {
+            return false;
+        }
+        self.on_pages.insert(family.to_owned());
+        true
+    }
+
     /// What egui is given, for these choices.
     pub fn definitions(&mut self, fonts: &Fonts) -> FontDefinitions {
         let (regular, strong) = self.chosen(&fonts.interface);
@@ -180,9 +224,17 @@ impl FontBook {
             (folders_bold(), vec![Some(folder_strong), Some(self.strong), self.eastern]),
             (sans(), vec![Some(self.sans), self.eastern]),
             (sans_bold(), vec![Some(self.strong), self.eastern]),
-            (serif(), vec![Some(self.serif_strong), self.eastern_serif]),
+            (serif(), vec![Some(self.serif), self.eastern_serif]),
+            (serif_bold(), vec![Some(self.serif_strong), self.eastern_serif]),
             (FontFamily::Monospace, vec![Some(self.mono), self.eastern]),
+            (mono_bold(), vec![Some(self.mono_strong), self.eastern]),
         ];
+        for family in self.on_pages.clone() {
+            let regular = self.face(&family, Weight::NORMAL);
+            let strong = self.face(&family, Weight::BOLD).or(regular);
+            out.push((page_family(&family, false), vec![regular, Some(self.sans), self.eastern]));
+            out.push((page_family(&family, true), vec![strong, Some(self.strong), self.eastern]));
+        }
         if self.samples {
             for family in self.families.clone() {
                 let face = self.face(&family, Weight::NORMAL);

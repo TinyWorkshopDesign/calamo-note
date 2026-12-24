@@ -60,6 +60,8 @@ impl Place {
 pub struct PageMenu {
     pub page: usize,
     pub at: Pos2,
+    /// On what was selected there, not on the page.
+    pub selection: bool,
 }
 
 /// What the window has to do after a frame.
@@ -87,6 +89,14 @@ pub struct App {
     pub selection: Option<std::collections::BTreeSet<String>>,
     pub canvas: Option<Canvas>,
     pub menu: Option<PageMenu>,
+    /// Where the mouse was last over the pages (pixels).
+    pub pointer_at: Option<(f32, f32)>,
+    /// Strokes and text boxes copied, as the core gives them.
+    pub clipboard: Option<String>,
+    /// All pages, small.
+    pub pages_shown: bool,
+    /// The paper of a page (by id) being chosen.
+    pub paper_sheet: Option<String>,
     /// The title being written.
     pub renaming: Option<String>,
     /// Where the notebooks are, being written.
@@ -95,7 +105,7 @@ pub struct App {
     pub chosen: (Sender<PathBuf>, Receiver<PathBuf>),
     pub error: Option<String>,
     pub fonts: FontBook,
-    fonts_given: Option<Fonts>,
+    pub fonts_given: Option<Fonts>,
     /// The window of the settings, when it is open.
     pub settings: Option<settings::View>,
     /// Typed in the forms of secure notes.
@@ -157,6 +167,10 @@ impl App {
             selection: None,
             canvas: None,
             menu: None,
+            pointer_at: None,
+            clipboard: None,
+            pages_shown: false,
+            paper_sheet: None,
             renaming: None,
             typed_library: "~/Notation".into(),
             chosen: std::sync::mpsc::channel(),
@@ -434,7 +448,11 @@ impl App {
         self.menu = None;
         self.renaming = None;
         self.routes.clear();
+        self.pages_shown = false;
+        self.paper_sheet = None;
         if let Some(mut c) = self.canvas.take() {
+            c.finish_text(self.time);
+            c.clear_selection();
             c.save();
             self.error = c.error.take().or(self.error.take());
             let _ = self.jobs.send(Job::Look);
@@ -464,6 +482,9 @@ impl App {
 
     pub fn pointer(&mut self, phase: Phase, t: Touch) {
         let (id, at) = (id_of(t.source), self.point(&t));
+        if t.source == Source::Mouse {
+            self.pointer_at = Some((t.x, t.y));
+        }
         if matches!(t.source, Source::Pen | Source::Eraser) {
             let near = phase != Phase::Gone;
             if near && !self.pen_is_near {
@@ -592,9 +613,21 @@ impl App {
             self.events.extend([Event::PointerMoved(at), button(true), button(false)]);
             return;
         }
-        if let Some(page) = self.canvas.as_ref().filter(|c| !c.is_busy()).and_then(|c| c.page_at(x, y)) {
-            self.menu = Some(PageMenu { page, at });
+        let time = self.time;
+        let tools = &mut self.config.settings.tools;
+        let Some(c) = self.canvas.as_mut().filter(|c| !c.is_busy()) else { return };
+        let Some(page) = c.page_at(x, y) else { return };
+        c.finish_text(time);
+        // What is there: a text box, or with the lasso a stroke too.
+        let p = c.on_page(page, x, y);
+        let selects = tools.kind == Kind::Lasso || c.text_at(page, p).is_some();
+        let selection = selects && c.take_at(x, y);
+        if selection && tools.kind != Kind::Lasso {
+            tools.choose(Kind::Lasso);
+        } else if !selection && tools.kind == Kind::Lasso {
+            c.clear_selection();
         }
+        self.menu = Some(PageMenu { page, at, selection });
     }
 
     /// A wheel or a touchpad, pixels. With Ctrl it zooms.
@@ -662,22 +695,69 @@ impl App {
         if key == Key::Escape && self.menu.take().is_some() {
             return true;
         }
-        let Some(c) = &mut self.canvas else { return false };
-        let tools = &mut self.config.settings.tools;
-        if self.dialog.is_some() {
+        if self.paper_sheet.is_some() || self.dialog.is_some() {
             return false;
         }
+        if self.pages_shown {
+            self.pages_shown = key != Key::Escape;
+            return key == Key::Escape;
+        }
+        let Some(c) = &mut self.canvas else { return false };
+        if c.has_selection() {
+            match (ctrl, key) {
+                (true, Key::C) => self.clipboard = c.copy().or(self.clipboard.take()),
+                (true, Key::X) => {
+                    self.clipboard = c.copy().or(self.clipboard.take());
+                    c.delete_selection(time);
+                }
+                (true, Key::D) => c.duplicate(time),
+                (false, Key::Delete | Key::Backspace) => c.delete_selection(time),
+                (false, Key::Escape) => c.clear_selection(),
+                _ => return self.tool_key(ctrl, shift, key),
+            }
+            return true;
+        }
+        self.tool_key(ctrl, shift, key)
+    }
+
+    fn tool_key(&mut self, ctrl: bool, shift: bool, key: Key) -> bool {
+        let time = self.time;
+        let Some(c) = &mut self.canvas else { return false };
+        let tools = &mut self.config.settings.tools;
+        let kind = match (ctrl, key) {
+            (false, Key::P) => Some(Kind::Pen),
+            (false, Key::B) => Some(Kind::Pencil),
+            (false, Key::H) => Some(Kind::Highlighter),
+            (false, Key::E) => Some(Kind::Eraser),
+            (false, Key::L) => Some(Kind::Lasso),
+            (false, Key::T) => Some(Kind::Text),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            tools.choose(kind);
+            c.tool_changed(kind, time);
+            return true;
+        }
         match (ctrl, key) {
+            (true, Key::V) => {
+                let Some(json) = self.clipboard.clone() else { return false };
+                let at = self.pointer_at;
+                c.paste(&json, at, time);
+                if c.has_selection() {
+                    tools.choose(Kind::Lasso);
+                }
+            }
+            (true, Key::A) => {
+                tools.choose(Kind::Lasso);
+                c.tool_changed(Kind::Lasso, time);
+                c.select_all();
+            }
             (true, Key::Z) => c.undo(!shift, time),
             (true, Key::Y) => c.undo(false, time),
             (true, Key::Plus | Key::Equals) => c.zoom_by(1.25, c.middle()),
             (true, Key::Minus) => c.zoom_by(0.8, c.middle()),
             (true, Key::Num0) => c.show_whole_width(),
             (true, Key::W) => self.close(),
-            (false, Key::P) => tools.choose(Kind::Pen),
-            (false, Key::B) => tools.choose(Kind::Pencil),
-            (false, Key::H) => tools.choose(Kind::Highlighter),
-            (false, Key::E) => tools.choose(Kind::Eraser),
             (false, Key::ArrowDown) => c.pan(0.0, -60.0 * self.pixels),
             (false, Key::ArrowUp) => c.pan(0.0, 60.0 * self.pixels),
             (false, Key::ArrowLeft) => c.pan(60.0 * self.pixels, 0.0),
@@ -734,6 +814,19 @@ impl App {
 
     /// Fonts as chosen in the settings, given to egui again when they change.
     fn give_fonts(&mut self) {
+        // Families of the text boxes of the notebook open.
+        if let Some(c) = &self.canvas {
+            let mut new = false;
+            for t in c.pages.iter().flat_map(|p| &p.texts) {
+                new |= self.fonts.use_family(&t.content.font);
+                for r in &t.content.runs {
+                    new |= r.font.as_deref().is_some_and(|f| self.fonts.use_family(f));
+                }
+            }
+            if new {
+                self.fonts_given = None;
+            }
+        }
         let wanted = &self.config.settings.fonts;
         let samples = self.settings.as_ref().is_some_and(|s| s.lists_fonts());
         if samples && !self.fonts.has_samples() {
