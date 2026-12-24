@@ -2,16 +2,19 @@
 //! devices and another service brings the other to the rest. See docs/file-format.md.
 //!
 //! One of the two is the main one: a notebook removed there is to be removed from the
-//! other too, but one removed from the other comes back. Secure notebooks stay where they are.
+//! other too, but one removed from the other comes back. Secure notebooks are brought as
+//! they are, encrypted; the one a notebook was before it was made secure is not left in
+//! clear in either folder (`is_replaced`).
 
 use crate::library::LIBRARY_DIR;
-use crate::store::{device_of_log, read_manifest, replace, Manifest, PACKAGE_EXTENSION};
+use crate::store::{device_of_log, log_files, read_log, read_manifest, replace, Manifest, Replaced, ASSETS_DIR, OPS_DIR, PACKAGE_EXTENSION};
 use crate::transfer::{self, files, join_logs, merge_package};
+use crate::vault::LOCK_FILE;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A notebook has to be missing from the main folder this long: services take folders
 /// away and bring them back, one notebook at a time, when an account or a disk changes.
@@ -48,10 +51,17 @@ pub struct Changed {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub join: Vec<Changed>,
     /// Names of the packages to be taken out of the other folder.
     pub gone: Vec<String>,
+    /// To be removed from the other folder at once and for good: all that is in them is in
+    /// the notebooks made of them, in both folders.
+    pub replaced: Vec<String>,
+    /// The same in the main folder, after they were removed from the other: they were made
+    /// secure there. Where they can be found again, as what is encrypted can not be read here.
+    pub replaced_main: Vec<String>,
 }
 
 /// Names and sizes of the files of a package, with their dates if asked.
@@ -80,9 +90,37 @@ fn packages(root: &Path) -> io::Result<BTreeSet<String>> {
     Ok(out)
 }
 
-/// None: it is still arriving, or it is a secure one.
-fn open_manifest(package: &Path) -> Option<Manifest> {
-    read_manifest(package).ok().filter(|m| !m.secure)
+/// None: it is still arriving.
+fn arrived(package: &Path) -> Option<Manifest> {
+    read_manifest(package).ok().filter(|m| m.secure == package.join(LOCK_FILE).exists())
+}
+
+/// The numbers of the operations in the logs of a notebook, which can be read also if it
+/// is encrypted. None if there is something else in them.
+fn numbers(package: &Path) -> Option<BTreeMap<String, BTreeSet<u64>>> {
+    let mut out: BTreeMap<String, BTreeSet<u64>> = BTreeMap::new();
+    for (device, files) in log_files(&package.join(OPS_DIR)).ok()? {
+        let numbers = out.entry(device).or_default();
+        for path in files {
+            for line in read_log(&path).ok()??.lines().filter(|l| !l.is_empty()) {
+                numbers.insert(serde_json::from_str::<serde_json::Value>(line).ok()?.get("lamport")?.as_u64()?);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Whether all that is in the notebook `old` is in `new`, which was made of it: nothing
+/// was written in it since, and `new` is not still arriving.
+fn is_replaced(old: &Path, new: &Path, by: &Replaced) -> bool {
+    let (Some(before), Some(after)) = (numbers(old), numbers(new)) else { return false };
+    let has_logs = before.iter().all(|(device, numbers)| {
+        let last = by.last.get(device).copied().unwrap_or(0);
+        numbers.iter().all(|n| *n <= last && after.get(device).is_some_and(|a| a.contains(n)))
+    });
+    let assets = |package: &Path| -> Option<Vec<PathBuf>> { Some(files(package).ok()?.into_iter().filter(|p| p.starts_with(ASSETS_DIR)).collect()) };
+    let (Some(before), Some(after)) = (assets(old), assets(new)) else { return false };
+    has_logs && before.iter().all(|p| after.contains(p))
 }
 
 fn save(state: &State, file: &Path) -> io::Result<()> {
@@ -111,15 +149,36 @@ pub fn plan(main: &Path, copy: &Path, state_file: &Path, now: u64) -> io::Result
     let before = serde_json::to_string(&state)?;
     let mut plan = Plan::default();
     state.known.retain(|name, _| here.contains(name) || there.contains(name));
+    // Those made of others, by the id of the other.
+    let mut made: BTreeMap<String, (&String, Replaced)> = BTreeMap::new();
+    for name in here.union(&there) {
+        let manifest = [main, copy].into_iter().find_map(|root| arrived(&root.join(name)));
+        if let Some(by) = manifest.and_then(|m| m.replaces) {
+            made.insert(by.id.clone(), (name, by));
+        }
+    }
     for name in here.union(&there) {
         let (a, b) = (main.join(name), copy.join(name));
+        let old = if here.contains(name) { &a } else { &b };
+        if let Some((new, by)) = arrived(old).and_then(|m| made.get(&m.id)) {
+            let has = |root: &Path| arrived(&root.join(new)).is_some() && [(&a, &here), (&b, &there)].iter().all(|(old, all)| !all.contains(name) || is_replaced(old, &root.join(new), by));
+            let (in_main, in_copy) = (has(main), has(copy));
+            if in_main && in_copy {
+                let list = if there.contains(name) { &mut plan.replaced } else { &mut plan.replaced_main };
+                list.push(name.clone());
+            }
+            // In one only: the new one gets to the other folder first.
+            if in_main || in_copy {
+                continue;
+            }
+        }
         let known = state.known.get_mut(name);
         let changed = || Changed { name: name.clone(), seen: format!("{}\n{}", look(&a, true), look(&b, true)), copy: look(&b, false) };
-        if there.contains(name) && open_manifest(&b).is_none() {
+        if there.contains(name) && arrived(&b).is_none() {
             continue;
         }
         if here.contains(name) {
-            if open_manifest(&a).is_none() {
+            if arrived(&a).is_none() {
                 continue;
             }
             let changed = changed();
@@ -164,10 +223,6 @@ pub fn plan(main: &Path, copy: &Path, state_file: &Path, now: u64) -> io::Result
 pub fn bring(main: &Path, copy: &Path, name: &str) -> io::Result<bool> {
     let (a, b) = (main.join(name), copy.join(name));
     if a.exists() {
-        // It can have become secure since the plan was made.
-        if read_manifest(&a)?.secure {
-            return Ok(false);
-        }
         merge_package(&a, &b)?;
     }
     Ok(!transfer::has_all(&b, &a))

@@ -40,6 +40,7 @@ Physics.notation/                 any folder name; the app uses <uuid>.notation
 | `id` | notebook id chosen by the creating app (a UUID) |
 | `created` | creation time, milliseconds since 1970 (informational) |
 | `secure` | `true` for [secure notebooks](#secure-notebooks), else absent |
+| `replaces` | in a notebook made of another, when it was made secure or not any more: `id` of the other, and `last`, the highest `lamport` in the log of each device then; else absent |
 
 The manifest holds nothing that can change, so it never conflicts. The title is
 an operation in the logs.
@@ -310,7 +311,15 @@ written, the other folder never has more of it.
 One folder is the main one. A notebook that was in both and is missing from the main one
 for an hour is taken out of the other, unless it was written in there meanwhile: then it
 comes back. One missing from the other is put there again. Nothing is taken out while the
-main folder has no notebooks at all. Secure notebooks are not brought to the other folder.
+main folder has no notebooks at all.
+
+Secure notebooks are brought as they are, encrypted: no key is needed. The notebook that
+one was made of (`replaces` in its manifest) does not wait for an hour, and does not come
+back: it is removed from the other folder as soon as both have the new one, with every
+operation and document of the old, by their numbers and names. Made secure in the other
+folder, the old one is taken out of the main one too. If something was written in the old
+one since, with a number higher than in `last`, it is a notebook like any other. Those made
+secure by versions that did not write `replaces` wait for the hour.
 
 ## Compatibility rules
 

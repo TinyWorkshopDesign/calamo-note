@@ -36,12 +36,22 @@ pub struct Manifest {
     /// Everything else is encrypted: see `vault`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub secure: bool,
+    /// The notebook this one was made of, when it was made secure or not any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<Replaced>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Replaced {
+    pub id: String,
+    /// Highest number of an operation in the log of each device, as it was then.
+    pub last: BTreeMap<String, u64>,
 }
 
 impl Manifest {
     pub fn new(id: &str, created: u64, secure: bool) -> Manifest {
         let version = if secure { SECURE_VERSION } else { FORMAT_VERSION };
-        Manifest { format: FORMAT_NAME.into(), version, id: id.into(), created, secure }
+        Manifest { format: FORMAT_NAME.into(), version, id: id.into(), created, secure, replaces: None }
     }
 }
 
