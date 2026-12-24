@@ -27,6 +27,10 @@ pub struct Folder {
     pub path: String,
     /// `#rrggbb`; empty: the app's own.
     pub color: String,
+    /// See `folders::SYMBOLS`; empty: none.
+    pub symbol: String,
+    /// Listed even with no notebook in it.
+    pub listed: bool,
 }
 
 impl Folder {
@@ -43,6 +47,8 @@ impl Folder {
 pub struct Library {
     /// Last changed first.
     pub notebooks: Vec<Entry>,
+    /// Deleted ones that can be recovered, the last deleted first.
+    pub deleted: Vec<Entry>,
     /// By path.
     pub folders: Vec<Folder>,
     /// Secure notebooks that are unlocked, last changed first.
@@ -183,53 +189,50 @@ impl Reader {
     }
 
     fn library(&self) -> Library {
-        let entries = |secure: bool| {
+        let entries = |secure: bool, deleted: bool| {
             let mut list: Vec<Entry> = self
                 .packages
                 .iter()
                 .filter(|(_, p)| p.2.is_some() == secure)
                 .filter_map(|(dir, (_, info, _))| Some(Entry { dir: dir.clone(), info: info.clone()? }))
-                .filter(|e| e.info.deleted == 0)
+                .filter(|e| (e.info.deleted != 0) == deleted)
                 .collect();
             list.sort_by(|a, b| (b.info.modified, &b.info.id).cmp(&(a.info.modified, &a.info.id)));
             list
         };
-        let (notebooks, secure) = (entries(false), entries(true));
+        let (notebooks, secure) = (entries(false, false), entries(true, false));
+        let mut deleted = entries(false, true);
+        deleted.sort_by(|a, b| (b.info.deleted, &b.info.id).cmp(&(a.info.deleted, &a.info.id)));
         let mut locked: Vec<(PathBuf, String)> =
             self.packages.iter().filter(|(_, p)| p.1.is_none()).filter_map(|(dir, p)| Some((dir.clone(), p.2.clone()?))).collect();
         locked.sort();
-        let listed = library::folders(&self.root).unwrap_or_default();
-        // A folder exists if it is listed or a notebook is in it, and so do those it is in.
-        let mut folders: BTreeMap<String, Folder> = BTreeMap::new();
-        let used = listed.iter().filter(|f| f.listed).map(|f| f.path.as_str());
-        for path in used.chain(notebooks.iter().map(|n| n.info.folder.as_str())).filter(|p| library::is_valid_folder(p)) {
-            for end in path.match_indices('/').map(|(i, _)| i).chain([path.len()]) {
-                let path = path[..end].to_owned();
-                let color = listed.iter().find(|f| f.path == path).map(|f| f.color.clone()).unwrap_or_default();
-                folders.insert(path.clone(), Folder { path, color });
-            }
-        }
-        let mut folders: Vec<Folder> = folders.into_values().collect();
-        folders.sort_by_key(|f| f.path.to_lowercase().replace('/', "\0"));
-        Library { notebooks, folders, secure, locked, error: None }
+        let mut out = Library { notebooks, deleted, folders: Vec::new(), secure, locked, error: None };
+        out.folders = folders_of(&self.root, &out);
+        out
     }
 }
 
 /// Makes a notebook in a folder of the library ("" = none), or secure in a vault that
 /// is unlocked.
 pub fn create(root: &Path, device: &str, title: &str, folder: &str, vault: Option<&str>) -> io::Result<Notebook> {
-    fs::create_dir_all(root)?;
-    let id = crate::config::uuid();
-    let dir = root.join(format!("{id}.{}", store::PACKAGE_EXTENSION));
-    let template = notation_core::PageTemplate::Lined;
-    let mut nb = match vault {
-        Some(v) => Notebook::create_secure(v, &dir, device, &id, title, template)?,
-        None => Notebook::create(&dir, device, &id, title, template)?,
-    };
     let designs = cover::catalog();
     // One after the other, as they come.
+    let id = crate::config::uuid();
     let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
-    nb.set_cover(Cover { design: design.id.into(), ..Default::default() });
+    let cover = Cover { design: design.id.into(), ..Default::default() };
+    make(root, device, &id, title, folder, vault, notation_core::PageTemplate::Lined, cover)
+}
+
+/// Makes a notebook with this paper and cover.
+#[allow(clippy::too_many_arguments)]
+pub fn make(root: &Path, device: &str, id: &str, title: &str, folder: &str, vault: Option<&str>, template: notation_core::PageTemplate, cover: Cover) -> io::Result<Notebook> {
+    fs::create_dir_all(root)?;
+    let dir = root.join(format!("{id}.{}", store::PACKAGE_EXTENSION));
+    let mut nb = match vault {
+        Some(v) => Notebook::create_secure(v, &dir, device, id, title, template)?,
+        None => Notebook::create(&dir, device, id, title, template)?,
+    };
+    nb.set_cover(cover);
     if !folder.is_empty() {
         nb.set_folder(folder);
         // It stays when the last notebook leaves.
@@ -237,6 +240,57 @@ pub fn create(root: &Path, device: &str, title: &str, folder: &str, vault: Optio
     }
     nb.flush()?;
     Ok(nb)
+}
+
+/// Every folder, each followed by those inside it: those listed in the library, those a
+/// notebook is in, and those they are in.
+pub fn folders_of(root: &Path, of: &Library) -> Vec<Folder> {
+    let listed = library::folders(root).unwrap_or_default();
+    let mut folders: BTreeMap<String, Folder> = BTreeMap::new();
+    let used = listed.iter().filter(|f| f.listed).map(|f| f.path.as_str());
+    for path in used.chain(of.notebooks.iter().map(|n| n.info.folder.as_str())).filter(|p| library::is_valid_folder(p)) {
+        for end in path.match_indices('/').map(|(i, _)| i).chain([path.len()]) {
+            let path = path[..end].to_owned();
+            let known = listed.iter().find(|f| f.path == path);
+            let (color, symbol) = known.map(|f| (f.color.clone(), f.symbol.clone())).unwrap_or_default();
+            folders.insert(path.clone(), Folder { path, color, symbol, listed: known.is_some_and(|f| f.listed) });
+        }
+    }
+    let mut folders: Vec<Folder> = folders.into_values().collect();
+    folders.sort_by_key(|f| f.path.to_lowercase().replace('/', "\0"));
+    folders
+}
+
+/// Changes a notebook that is not open, and writes the change.
+pub fn edit(dir: &Path, device: &str, change: impl FnOnce(&mut Notebook)) -> io::Result<()> {
+    let mut nb = Notebook::open(dir, device)?;
+    change(&mut nb);
+    nb.flush()
+}
+
+/// Milliseconds since 1970.
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Makes a copy of a notebook with another id, secure in a vault or (None) not secure,
+/// read again and compared, and removes the old one: other devices see it the same way.
+pub fn convert(dir: &Path, vault: Option<&str>) -> io::Result<PathBuf> {
+    let root = dir.parent().ok_or_else(|| io::Error::other("no library"))?;
+    let id = crate::config::uuid();
+    let dest = root.join(format!("{id}.{}", store::PACKAGE_EXTENSION));
+    let logs = look(&dir.join(store::OPS_DIR));
+    match vault {
+        Some(v) => vault::protect(dir, &dest, &id, v)?,
+        None => vault::unprotect(dir, &dest, &id)?,
+    }
+    // Something came in meanwhile, and it is not in the copy.
+    if look(&dir.join(store::OPS_DIR)) != logs {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(io::Error::other("changed meanwhile"));
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(dest)
 }
 
 /// What came of copying the notebooks to another folder.

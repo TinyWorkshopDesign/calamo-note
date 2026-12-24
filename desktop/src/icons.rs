@@ -19,6 +19,11 @@ pub enum Icon {
     Ellipsis,
     Check,
     Chevron,
+    Clock,
+    Star,
+    Trash,
+    Select,
+    Sort,
 }
 
 pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -108,7 +113,186 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             }
         }
         Icon::Check => line(&[(5.0, 12.5), (10.0, 17.5), (19.5, 6.5)]),
+        Icon::Clock => {
+            painter.circle_stroke(p(12.0, 12.0), 8.5 * k, stroke);
+            line(&[(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)]);
+        }
+        Icon::Star => closed(&star(12.0, 12.5, 9.0)),
+        Icon::Trash => {
+            line(&[(4.5, 6.5), (19.5, 6.5)]);
+            line(&[(9.5, 6.5), (10.0, 4.0), (14.0, 4.0), (14.5, 6.5)]);
+            closed(&[(6.5, 6.5), (7.5, 20.0), (16.5, 20.0), (17.5, 6.5)]);
+            line(&[(10.0, 10.0), (10.0, 16.5)]);
+            line(&[(14.0, 10.0), (14.0, 16.5)]);
+        }
+        Icon::Select => {
+            painter.circle_stroke(p(12.0, 12.0), 8.5 * k, stroke);
+            line(&[(8.0, 12.5), (11.0, 15.5), (16.5, 9.0)]);
+        }
+        Icon::Sort => {
+            line(&[(8.0, 19.0), (8.0, 5.0)]);
+            line(&[(4.5, 8.5), (8.0, 5.0), (11.5, 8.5)]);
+            line(&[(16.0, 5.0), (16.0, 19.0)]);
+            line(&[(12.5, 15.5), (16.0, 19.0), (19.5, 15.5)]);
+        }
         Icon::Chevron => line(&[(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)]),
+    }
+}
+
+/// Points of a star with five tips, on the grid of 24.
+fn star(cx: f32, cy: f32, r: f32) -> Vec<(f32, f32)> {
+    (0..10)
+        .map(|i| {
+            let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+            let r = if i % 2 == 0 { r } else { r * 0.45 };
+            (cx + r * a.cos(), cy + r * a.sin())
+        })
+        .collect()
+}
+
+/// The outline of a folder, for "no symbol".
+pub fn folder_outline(painter: &Painter, rect: Rect, color: Color32) {
+    let k = rect.width() / 24.0;
+    let p = |x: f32, y: f32| pos2(rect.left() + x * k, rect.top() + y * k);
+    let pts = [(3.0, 6.0), (9.0, 6.0), (11.0, 8.0), (21.0, 8.0), (21.0, 19.0), (3.0, 19.0)];
+    painter.add(Shape::closed_line(pts.iter().map(|q| p(q.0, q.1)).collect(), Stroke::new(1.7 * k, color)));
+}
+
+/// The picture of a folder (see `folders::SYMBOLS`), filled or drawn in one color.
+pub fn symbol(painter: &Painter, rect: Rect, name: &str, color: Color32) {
+    let k = rect.width() / 24.0;
+    let p = |x: f32, y: f32| pos2(rect.left() + x * k, rect.top() + y * k);
+    let stroke = Stroke::new(2.0 * k, color);
+    let line = |points: &[(f32, f32)]| {
+        painter.add(Shape::line(points.iter().map(|q| p(q.0, q.1)).collect(), stroke));
+    };
+    let fill = |points: &[(f32, f32)]| {
+        painter.add(Shape::convex_polygon(points.iter().map(|q| p(q.0, q.1)).collect(), color, Stroke::NONE));
+    };
+    let rect_at = |x: f32, y: f32, x2: f32, y2: f32| Rect::from_min_max(p(x, y), p(x2, y2));
+    use std::f32::consts::PI;
+    match name {
+        "book" => {
+            fill(&[(3.0, 5.0), (11.0, 6.5), (11.0, 20.0), (3.0, 18.5)]);
+            fill(&[(13.0, 6.5), (21.0, 5.0), (21.0, 18.5), (13.0, 20.0)]);
+        }
+        "school" => {
+            fill(&[(12.0, 4.0), (23.0, 9.0), (12.0, 14.0), (1.0, 9.0)]);
+            fill(&[(6.0, 12.0), (12.0, 15.0), (18.0, 12.0), (18.0, 17.0), (12.0, 20.0), (6.0, 17.0)]);
+        }
+        "science" => {
+            for t in [0.0, PI / 3.0, 2.0 * PI / 3.0] {
+                let pts: Vec<(f32, f32)> = (0..=32)
+                    .map(|i| {
+                        let a = i as f32 / 32.0 * 2.0 * PI;
+                        let (x, y) = (9.5 * a.cos(), 3.6 * a.sin());
+                        (12.0 + x * t.cos() - y * t.sin(), 12.0 + x * t.sin() + y * t.cos())
+                    })
+                    .collect();
+                line(&pts);
+            }
+            painter.circle_filled(p(12.0, 12.0), 2.0 * k, color);
+        }
+        "math" => {
+            line(&[(4.0, 12.0), (8.0, 12.0)]);
+            line(&[(6.0, 10.0), (6.0, 14.0)]);
+            line(&[(4.0, 18.5), (8.0, 18.5)]);
+            line(&[(15.0, 4.0), (21.0, 10.0)]);
+            line(&[(21.0, 4.0), (15.0, 10.0)]);
+            line(&[(15.0, 17.0), (21.0, 17.0)]);
+            painter.circle_filled(p(18.0, 14.5), 1.1 * k, color);
+            painter.circle_filled(p(18.0, 19.5), 1.1 * k, color);
+            line(&[(4.0, 6.0), (8.0, 6.0)]);
+        }
+        "language" => {
+            painter.rect_filled(rect_at(2.0, 4.0, 22.0, 17.0), 4.0 * k, color);
+            fill(&[(6.0, 16.0), (11.0, 16.0), (6.0, 21.0)]);
+        }
+        "history" => {
+            fill(&[(12.0, 3.0), (22.0, 8.0), (2.0, 8.0)]);
+            for x in [4.5, 9.5, 14.5, 19.5] {
+                painter.rect_filled(rect_at(x - 1.2, 9.5, x + 1.2, 17.5), 0.0, color);
+            }
+            painter.rect_filled(rect_at(2.0, 18.5, 22.0, 21.0), 0.0, color);
+        }
+        "music" => {
+            line(&[(9.0, 18.0), (9.0, 5.0), (19.0, 3.0), (19.0, 16.0)]);
+            painter.circle_filled(p(6.5, 18.0), 3.0 * k, color);
+            painter.circle_filled(p(16.5, 16.0), 3.0 * k, color);
+        }
+        "art" => {
+            painter.circle_stroke(p(12.0, 12.0), 8.5 * k, stroke);
+            for (x, y) in [(8.5, 10.0), (12.0, 7.5), (15.5, 10.0), (9.5, 14.5)] {
+                painter.circle_filled(p(x, y), 1.7 * k, color);
+            }
+        }
+        "work" => {
+            painter.rect_filled(rect_at(2.0, 7.5, 22.0, 20.0), 2.5 * k, color);
+            painter.rect_stroke(rect_at(8.5, 4.0, 15.5, 7.5), 1.5 * k, stroke, egui::StrokeKind::Middle);
+        }
+        "home" => {
+            fill(&[(12.0, 3.0), (22.0, 12.0), (2.0, 12.0)]);
+            painter.rect_filled(rect_at(5.0, 11.5, 19.0, 21.0), 1.0 * k, color);
+        }
+        "travel" => {
+            fill(&[(11.0, 2.5), (13.0, 2.5), (13.5, 21.0), (10.5, 21.0)]);
+            fill(&[(12.0, 8.0), (22.0, 14.0), (22.0, 16.0), (12.0, 13.0)]);
+            fill(&[(12.0, 8.0), (12.0, 13.0), (2.0, 16.0), (2.0, 14.0)]);
+            fill(&[(12.0, 17.0), (16.5, 20.0), (16.5, 21.5), (7.5, 21.5), (7.5, 20.0)]);
+        }
+        "idea" => {
+            painter.circle_filled(p(12.0, 9.5), 6.5 * k, color);
+            fill(&[(8.5, 13.0), (15.5, 13.0), (14.5, 17.0), (9.5, 17.0)]);
+            line(&[(9.5, 19.0), (14.5, 19.0)]);
+            line(&[(10.5, 21.5), (13.5, 21.5)]);
+        }
+        "heart" => {
+            painter.circle_filled(p(8.0, 9.0), 4.8 * k, color);
+            painter.circle_filled(p(16.0, 9.0), 4.8 * k, color);
+            fill(&[(3.6, 11.0), (20.4, 11.0), (12.0, 21.0)]);
+        }
+        "star" => {
+            let pts = star(12.0, 12.5, 10.0);
+            for i in 0..5 {
+                let a = pts[2 * i];
+                let b = pts[(2 * i + 1) % 10];
+                let c = pts[(2 * i + 9) % 10];
+                fill(&[a, b, (12.0, 12.5), c]);
+            }
+        }
+        "code" => {
+            line(&[(8.0, 6.0), (2.5, 12.0), (8.0, 18.0)]);
+            line(&[(16.0, 6.0), (21.5, 12.0), (16.0, 18.0)]);
+            line(&[(13.5, 4.5), (10.5, 19.5)]);
+        }
+        "sport" => {
+            painter.circle_filled(p(14.0, 4.0), 2.2 * k, color);
+            line(&[(13.0, 7.0), (11.0, 13.0), (14.0, 16.0), (13.0, 21.0)]);
+            line(&[(11.0, 13.0), (7.0, 17.0), (4.0, 17.0)]);
+            line(&[(7.0, 9.5), (12.5, 7.5), (16.0, 11.0), (19.5, 11.0)]);
+        }
+        "health" => {
+            painter.rect_filled(rect_at(9.0, 3.0, 15.0, 21.0), 1.5 * k, color);
+            painter.rect_filled(rect_at(3.0, 9.0, 21.0, 15.0), 1.5 * k, color);
+        }
+        "food" => {
+            line(&[(7.0, 3.0), (7.0, 21.0)]);
+            line(&[(4.0, 3.0), (4.0, 8.0), (10.0, 8.0), (10.0, 3.0)]);
+            fill(&[(17.0, 3.0), (20.0, 5.0), (20.0, 13.0), (17.0, 13.0)]);
+            line(&[(17.5, 3.0), (17.5, 21.0)]);
+        }
+        "money" => {
+            painter.rect_stroke(rect_at(3.0, 6.0, 21.0, 18.0), 2.5 * k, stroke, egui::StrokeKind::Middle);
+            painter.circle_filled(p(12.0, 12.0), 2.8 * k, color);
+            painter.circle_filled(p(6.5, 12.0), 1.0 * k, color);
+            painter.circle_filled(p(17.5, 12.0), 1.0 * k, color);
+        }
+        "archive" => {
+            painter.rect_filled(rect_at(2.0, 4.0, 22.0, 8.5), 1.5 * k, color);
+            painter.rect_stroke(rect_at(4.0, 10.0, 20.0, 20.0), 1.5 * k, stroke, egui::StrokeKind::Middle);
+            line(&[(9.5, 13.5), (14.5, 13.5)]);
+        }
+        _ => {}
     }
 }
 

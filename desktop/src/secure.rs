@@ -45,6 +45,8 @@ pub enum Done {
     /// Notebooks copied to another folder, of how many.
     Copying(usize, usize),
     Copied { to: PathBuf, outcome: Copied },
+    /// Notebooks made secure, or not any more.
+    Converted(Result<(), String>),
 }
 
 /// Vault for new secure notebooks: devices set up apart can have made more than one,

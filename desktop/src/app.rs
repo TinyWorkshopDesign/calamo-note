@@ -7,7 +7,7 @@ use crate::secure::{self, Done};
 use crate::covers::Covers;
 use crate::gfx::{Gfx, Overlay};
 use crate::lang::{tr, tr_args};
-use crate::library::{self, Entry, Job, Library, News};
+use crate::library::{self, Job, Library, News};
 use crate::tools::Kind;
 use crate::{settings, ui};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
@@ -35,6 +35,27 @@ enum Route {
     Nothing,
 }
 
+/// What the list shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Place {
+    /// The folders last used and the notebooks in none.
+    #[default]
+    Main,
+    Recents,
+    Favorites,
+    /// A folder, by its path.
+    Folder(String),
+    Secure,
+    Deleted,
+}
+
+impl Place {
+    /// Of the folder shown; "" for the others.
+    pub fn folder(&self) -> &str {
+        if let Place::Folder(f) = self { f } else { "" }
+    }
+}
+
 /// Menu of a page, where it was asked for (points).
 pub struct PageMenu {
     pub page: usize,
@@ -59,10 +80,11 @@ pub struct App {
     /// The library was not read yet.
     pub loading: bool,
     pub covers: Covers,
-    /// The one shown in the list; "" for all.
-    pub folder: String,
-    /// Secure Notes are shown in place of a folder.
-    pub shows_secure: bool,
+    pub place: Place,
+    /// What is asked over the list.
+    pub dialog: Option<crate::dialogs::Dialog>,
+    /// Notebooks (by folder) and folders (by `folder:path`) selected; None when not selecting.
+    pub selection: Option<std::collections::BTreeSet<String>>,
     pub canvas: Option<Canvas>,
     pub menu: Option<PageMenu>,
     /// The title being written.
@@ -130,8 +152,9 @@ impl App {
             library: Library::default(),
             loading: false,
             covers: Covers::default(),
-            folder: String::new(),
-            shows_secure: false,
+            place: Place::Main,
+            dialog: None,
+            selection: None,
             canvas: None,
             menu: None,
             renaming: None,
@@ -177,8 +200,8 @@ impl App {
         }
         self.config.settings.library = Some(root.to_owned());
         self.save_settings();
-        self.folder.clear();
-        self.shows_secure = false;
+        self.place = Place::Main;
+        self.selection = None;
         self.library = Library::default();
         self.watch(root.to_owned());
     }
@@ -224,7 +247,7 @@ impl App {
     }
 
     /// Runs apart from the window, and tells when it is done.
-    fn run(&mut self, job: impl FnOnce() -> Done + Send + 'static) {
+    pub fn run(&mut self, job: impl FnOnce() -> Done + Send + 'static) {
         self.busy = true;
         let (tell, wake) = (self.tasks.0.clone(), self.wake.clone());
         std::thread::spawn(move || {
@@ -287,7 +310,7 @@ impl App {
     /// Secure notes do not stay unlocked once none of them is on the screen.
     fn lock_if_not_shown(&mut self) {
         let in_settings = self.settings.as_ref().is_some_and(|s| s.shows_secure());
-        let shown = self.canvas.as_ref().map_or(self.shows_secure, |c| c.is_secure()) || in_settings || self.password_sheet.is_some();
+        let shown = self.canvas.as_ref().map_or(self.place == Place::Secure, |c| c.is_secure()) || in_settings || self.password_sheet.is_some() || matches!(self.dialog, Some(crate::dialogs::Dialog::Protect(_)));
         if !shown && !self.busy {
             self.lock();
         }
@@ -352,6 +375,14 @@ impl App {
                     }
                 }
                 Done::Copying(done, count) => self.copying = Some((done, count)),
+                Done::Converted(done) => {
+                    self.busy = false;
+                    if let Err(why) = done {
+                        self.error = Some(why);
+                    }
+                    let _ = self.jobs.send(Job::Secure);
+                    let _ = self.jobs.send(Job::Look);
+                }
                 Done::Copied { to, outcome } => {
                     self.copying = None;
                     if let Some(reason) = outcome.reason {
@@ -382,17 +413,19 @@ impl App {
 
     fn show(&mut self, notebook: Notebook) {
         self.close();
+        self.note_opened(&notebook.dir().to_owned());
         self.canvas = Some(Canvas::new(notebook));
     }
 
-    pub fn create(&mut self) {
-        if self.shows_secure {
-            return self.create_secure();
-        }
-        let Some(root) = self.config.settings.library.clone() else { return };
-        match library::create(&root, &self.config.settings.device, "", &self.folder, None) {
-            Ok(nb) => self.show(nb),
-            Err(e) => self.error = Some(e.to_string()),
+    /// Asks for the title, paper and cover of a new notebook; a secure one is made at once.
+    pub fn new_notebook(&mut self) {
+        match self.place {
+            Place::Secure => self.create_secure(),
+            Place::Deleted => {}
+            _ => {
+                let cover = self.next_cover();
+                self.dialog = Some(crate::dialogs::Dialog::NewNotebook { title: String::new(), template: notation_core::PageTemplate::Lined, cover, tab: "" });
+            }
         }
     }
 
@@ -417,12 +450,6 @@ impl App {
     pub fn quit(&mut self) {
         self.close();
         self.save_settings();
-    }
-
-    /// Notebooks of the folder shown, with those inside it.
-    pub fn listed(&self) -> Vec<Entry> {
-        let inside = |f: &str| self.folder.is_empty() || f == self.folder || f.strip_prefix(&self.folder).is_some_and(|r| r.starts_with('/'));
-        self.library.notebooks.iter().filter(|e| inside(&e.info.folder)).cloned().collect()
     }
 
     // MARK: - Pointers
@@ -560,6 +587,9 @@ impl App {
         let at = pos2(x / self.pixels, y / self.pixels);
         self.menu = None;
         if self.is_over_interface(at) {
+            // Menus of the list, of folders and notebooks.
+            let button = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: self.modifiers };
+            self.events.extend([Event::PointerMoved(at), button(true), button(false)]);
             return;
         }
         if let Some(page) = self.canvas.as_ref().filter(|c| !c.is_busy()).and_then(|c| c.page_at(x, y)) {
@@ -617,16 +647,26 @@ impl App {
             return false;
         }
         if self.canvas.is_none() {
-            if ctrl && key == Key::N {
-                self.create();
+            if self.dialog.is_some() || self.settings.is_some() {
+                return false;
             }
-            return ctrl && key == Key::N;
+            if key == Key::Escape && self.selection.take().is_some() {
+                return true;
+            }
+            if ctrl && key == Key::N && self.config.settings.library.is_some() {
+                self.new_notebook();
+                return true;
+            }
+            return false;
         }
         if key == Key::Escape && self.menu.take().is_some() {
             return true;
         }
         let Some(c) = &mut self.canvas else { return false };
         let tools = &mut self.config.settings.tools;
+        if self.dialog.is_some() {
+            return false;
+        }
         match (ctrl, key) {
             (true, Key::Z) => c.undo(!shift, time),
             (true, Key::Y) => c.undo(false, time),
@@ -664,6 +704,15 @@ impl App {
                     self.covers.keep(&library, ui::title, &mut self.renderer);
                     self.library = library;
                     self.loading = false;
+                    self.remove_expired();
+                    // Those that left, deleted or changed elsewhere.
+                    let lib = &self.library;
+                    if let Some(sel) = &mut self.selection {
+                        sel.retain(|i| match i.strip_prefix("folder:") {
+                            Some(p) => lib.folders.iter().any(|f| f.path == p),
+                            None => lib.notebooks.iter().chain(&lib.secure).any(|e| e.dir.to_string_lossy() == i.as_str()),
+                        });
+                    }
                 }
                 News::Changed(dir) => {
                     if let Some(c) = self.canvas.as_mut().filter(|c| c.notebook.dir() == dir) {
