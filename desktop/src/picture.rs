@@ -144,6 +144,17 @@ impl Stage {
                 self.app.open(&dir);
                 return Some(());
             }
+            "import" | "insert" | "export" | "picture" => {
+                use crate::files::Chosen;
+                let path = std::path::PathBuf::from(rest);
+                self.app.chosen_file(match what {
+                    "import" => Chosen::Import(vec![path]),
+                    "insert" => Chosen::Insert(path),
+                    "export" => Chosen::ExportPdf(path),
+                    _ => Chosen::ExportPng(path, self.app.canvas.as_ref().map_or(0, |c| c.shown_page())),
+                });
+                return Some(());
+            }
             "wait" => {
                 self.time += rest.parse::<f64>().ok()?;
                 return Some(());

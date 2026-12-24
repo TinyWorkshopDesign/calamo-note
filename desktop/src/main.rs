@@ -1,15 +1,29 @@
 //! Notation for Linux. See README.md.
 
+mod actions;
 mod app;
 mod canvas;
 mod config;
 mod covers;
+mod dialogs;
+mod export;
+mod files;
+mod folders;
 mod fonts;
 mod gfx;
 mod icons;
 mod lang;
 mod library;
+mod library_search;
+mod library_ui;
+mod page_ui;
+mod pdf;
 mod picture;
+mod search;
+mod search_ui;
+mod secure;
+mod settings;
+mod texts;
 mod tools;
 mod ui;
 mod window;

@@ -1,16 +1,20 @@
 //! The app without its window: what is open, what pointers and keys do, and each frame.
 
 use crate::canvas::{Canvas, Source, Touch};
-use crate::config::Config;
+use crate::config::{Config, Fonts};
+use crate::fonts::FontBook;
+use crate::secure::{self, Done};
 use crate::covers::Covers;
 use crate::gfx::{Gfx, Overlay};
-use crate::library::{self, Entry, Job, Library, News};
+use crate::lang::{tr, tr_args};
+use crate::library::{self, Job, Library, News};
 use crate::tools::Kind;
-use crate::{fonts, ui};
+use crate::{settings, ui};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use notation_core::Notebook;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,10 +35,33 @@ enum Route {
     Nothing,
 }
 
+/// What the list shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Place {
+    /// The folders last used and the notebooks in none.
+    #[default]
+    Main,
+    Recents,
+    Favorites,
+    /// A folder, by its path.
+    Folder(String),
+    Secure,
+    Deleted,
+}
+
+impl Place {
+    /// Of the folder shown; "" for the others.
+    pub fn folder(&self) -> &str {
+        if let Place::Folder(f) = self { f } else { "" }
+    }
+}
+
 /// Menu of a page, where it was asked for (points).
 pub struct PageMenu {
     pub page: usize,
     pub at: Pos2,
+    /// On what was selected there, not on the page.
+    pub selection: bool,
 }
 
 /// What the window has to do after a frame.
@@ -55,10 +82,21 @@ pub struct App {
     /// The library was not read yet.
     pub loading: bool,
     pub covers: Covers,
-    /// The one shown in the list; "" for all.
-    pub folder: String,
+    pub place: Place,
+    /// What is asked over the list.
+    pub dialog: Option<crate::dialogs::Dialog>,
+    /// Notebooks (by folder) and folders (by `folder:path`) selected; None when not selecting.
+    pub selection: Option<std::collections::BTreeSet<String>>,
     pub canvas: Option<Canvas>,
     pub menu: Option<PageMenu>,
+    /// Where the mouse was last over the pages (pixels).
+    pub pointer_at: Option<(f32, f32)>,
+    /// Strokes and text boxes copied, as the core gives them.
+    pub clipboard: Option<String>,
+    /// All pages, small.
+    pub pages_shown: bool,
+    /// The paper of a page (by id) being chosen.
+    pub paper_sheet: Option<String>,
     /// The title being written.
     pub renaming: Option<String>,
     /// Where the notebooks are, being written.
@@ -66,6 +104,35 @@ pub struct App {
     /// A folder chosen in the dialog of the system.
     pub chosen: (Sender<PathBuf>, Receiver<PathBuf>),
     pub error: Option<String>,
+    pub fonts: FontBook,
+    pub fonts_given: Option<Fonts>,
+    /// The window of the settings, when it is open.
+    pub settings: Option<settings::View>,
+    /// Typed in the forms of secure notes.
+    pub form: settings::PasswordForm,
+    /// Asks for a new password (`Some(true)`: in place of the present one).
+    pub password_sheet: Option<bool>,
+    /// Asks for the password of notebooks still locked.
+    pub unlock_sheet: bool,
+    /// A folder chosen for the notebooks, waiting for an answer: copy them there?
+    pub moving_to: Option<PathBuf>,
+    /// Notebooks copied so far, of how many.
+    pub copying: Option<(usize, usize)>,
+    /// Something runs apart: a password is tried or set.
+    pub busy: bool,
+    tasks: (Sender<Done>, Receiver<Done>),
+    /// Searching all notebooks, when the field is open.
+    pub finding: Option<Finding>,
+    finder: (Sender<crate::library_search::Job>, Receiver<crate::library_search::News>),
+    /// Files chosen in the dialogs of the system.
+    pub files: (Sender<crate::files::Chosen>, Receiver<crate::files::Chosen>),
+    /// What runs apart, to show: "Importing…".
+    pub working: Option<&'static str>,
+    /// The thread of imported documents.
+    pub documents: (Sender<crate::pdf::Job>, Receiver<crate::pdf::Done>),
+    wake: Arc<dyn Fn() + Send + Sync>,
+    /// When the window was left, for secure notes to lock.
+    left_at: Option<f64>,
     events: Vec<Event>,
     pub modifiers: Modifiers,
     routes: HashMap<u64, Route>,
@@ -74,6 +141,18 @@ pub struct App {
     pub time: f64,
     /// Of the bar in the last frame, points.
     pub bar_height: f32,
+}
+
+/// A search of all notebooks: what is typed, and what was found so far.
+#[derive(Default)]
+pub struct Finding {
+    pub query: String,
+    /// The query the results are for.
+    asked: String,
+    generation: u64,
+    pub found: Vec<crate::library_search::Found>,
+    /// Notebooks read, of how many; None once done.
+    pub progress: Option<(usize, usize)>,
 }
 
 /// Fingers and pens are told to the interface as touches, which scroll its lists.
@@ -87,13 +166,21 @@ fn id_of(source: Source) -> u64 {
 
 impl App {
     /// `wake` is called, from another thread, when there is something new to show.
-    pub fn new(gfx: Gfx, config: Config, wake: impl Fn() + Send + 'static) -> Result<App, String> {
+    pub fn new(gfx: Gfx, config: Config, wake: impl Fn() + Send + Sync + 'static) -> Result<App, String> {
         let ctx = egui::Context::default();
-        ctx.set_fonts(fonts::load().ok_or("There are no fonts on this system.")?);
+        let fonts = FontBook::new().ok_or("There are no fonts on this system.")?;
         ui::set_style(&ctx);
         let renderer = egui_wgpu::Renderer::new(&gfx.device, gfx.format, Default::default());
-        let (jobs, news) = library::start(config.settings.device.clone(), wake);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let (jobs, news) = library::start(config.settings.device.clone(), { let wake = wake.clone(); move || wake() });
+        let documents = crate::pdf::start({ let wake = wake.clone(); move || wake() });
+        let finder = crate::library_search::start(config.settings.device.clone(), { let wake = wake.clone(); move || wake() });
         let mut app = App {
+            finding: None,
+            finder,
+            files: std::sync::mpsc::channel(),
+            working: None,
+            documents,
             ctx,
             renderer,
             gfx,
@@ -103,13 +190,31 @@ impl App {
             library: Library::default(),
             loading: false,
             covers: Covers::default(),
-            folder: String::new(),
+            place: Place::Main,
+            dialog: None,
+            selection: None,
             canvas: None,
             menu: None,
+            pointer_at: None,
+            clipboard: None,
+            pages_shown: false,
+            paper_sheet: None,
             renaming: None,
             typed_library: "~/Notation".into(),
             chosen: std::sync::mpsc::channel(),
             error: None,
+            fonts,
+            fonts_given: None,
+            settings: None,
+            form: Default::default(),
+            password_sheet: None,
+            unlock_sheet: false,
+            moving_to: None,
+            copying: None,
+            busy: false,
+            tasks: std::sync::mpsc::channel(),
+            wake,
+            left_at: None,
             events: Vec::new(),
             modifiers: Modifiers::default(),
             routes: HashMap::new(),
@@ -137,9 +242,328 @@ impl App {
         }
         self.config.settings.library = Some(root.to_owned());
         self.save_settings();
-        self.folder.clear();
+        self.place = Place::Main;
+        self.selection = None;
         self.library = Library::default();
         self.watch(root.to_owned());
+    }
+
+    /// A folder chosen in the settings: the notebooks can be copied there first.
+    pub fn choose_library(&mut self, root: &Path) {
+        let Some(now) = self.config.settings.library.clone() else { return self.use_library(root) };
+        let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b) || a == b;
+        if same(&now, root) {
+            return;
+        }
+        if library::packages(&now).is_empty() {
+            self.use_library(root);
+        } else {
+            self.moving_to = Some(root.to_owned());
+        }
+    }
+
+    /// How many notebooks would be taken along to another folder.
+    pub fn movable(&self) -> usize {
+        self.config.settings.library.as_deref().map_or(0, |r| library::packages(r).len())
+    }
+
+    /// The answer about `moving_to`.
+    pub fn move_library(&mut self, copies: bool) {
+        let Some(to) = self.moving_to.take() else { return };
+        let (Some(from), true) = (self.config.settings.library.clone(), copies) else { return self.use_library(&to) };
+        if let Err(e) = std::fs::create_dir_all(&to) {
+            self.error = Some(tr_args("This folder can not be used: %@", &[&e.to_string()]));
+            return;
+        }
+        self.close();
+        self.copying = Some((0, self.movable()));
+        let (device, tell, wake) = (self.config.settings.device.clone(), self.tasks.0.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let outcome = library::copy_all(&from, &to, &device, |done, count| {
+                let _ = tell.send(Done::Copying(done, count));
+                wake();
+            });
+            let _ = tell.send(Done::Copied { to, outcome });
+            wake();
+        });
+    }
+
+    /// Runs apart from the window, and tells when it is done.
+    pub fn run(&mut self, job: impl FnOnce() -> Done + Send + 'static) {
+        self.busy = true;
+        let (tell, wake) = (self.tasks.0.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let _ = tell.send(job());
+            wake();
+        });
+    }
+
+    // MARK: - Secure notes
+
+    pub fn secure_state(&self) -> secure::State {
+        secure::state(&self.library, self.config.settings.secure.vault.as_ref())
+    }
+
+    pub fn unlock(&mut self) {
+        if self.busy || self.form.password.is_empty() {
+            return;
+        }
+        let job = secure::unlock(&self.library, self.config.settings.secure.vault.as_ref(), &self.form.password);
+        self.run(job);
+    }
+
+    /// The first password, or (`change`) another in place of the present one.
+    pub fn set_password(&mut self, change: bool) {
+        if self.busy || !self.form.is_ready(change) {
+            return;
+        }
+        let job: Box<dyn FnOnce() -> Done + Send> = if change {
+            Box::new(secure::change(&self.form.old, &self.form.password, self.library.secure.iter().map(|e| e.dir.clone()).collect()))
+        } else {
+            Box::new(secure::make(&self.form.password))
+        };
+        self.run(job);
+    }
+
+    fn unlocked(&mut self) {
+        let vaults = notation_core::vault::unlocked_vaults();
+        let id = if vaults.len() == 1 { vaults.first().cloned() } else { secure::vault_in_use(&self.library) };
+        if let Some(known) = id.as_deref().and_then(secure::known) {
+            self.config.settings.secure.vault = Some(known);
+        }
+        let _ = self.jobs.send(Job::Secure);
+    }
+
+    /// Closes what is secure and forgets the keys.
+    pub fn lock(&mut self) {
+        if notation_core::vault::unlocked_vaults().is_empty() {
+            return;
+        }
+        if self.canvas.as_ref().is_some_and(|c| c.is_secure()) {
+            self.close();
+        }
+        secure::lock();
+        self.form = Default::default();
+        (self.unlock_sheet, self.left_at) = (false, None);
+        self.library.secure.clear();
+        let _ = self.jobs.send(Job::Secure);
+    }
+
+    /// Secure notes do not stay unlocked once none of them is on the screen.
+    fn lock_if_not_shown(&mut self) {
+        let in_settings = self.settings.as_ref().is_some_and(|s| s.shows_secure());
+        let shown = self.canvas.as_ref().map_or(self.place == Place::Secure, |c| c.is_secure()) || in_settings || self.password_sheet.is_some() || matches!(self.dialog, Some(crate::dialogs::Dialog::Protect(_)));
+        if !shown && !self.busy {
+            self.lock();
+        }
+    }
+
+    /// Forgets a password that no notebook has, for another to be chosen.
+    pub fn forget_unused_vault(&mut self) {
+        if self.library.locked.is_empty() && self.library.secure.is_empty() {
+            self.config.settings.secure.vault = None;
+            secure::lock();
+        }
+    }
+
+    pub fn create_secure(&mut self) {
+        let (Some(root), Some(vault)) = (self.config.settings.library.clone(), secure::vault_in_use(&self.library)) else { return };
+        match library::create(&root, &self.config.settings.device, "", "", Some(&vault)) {
+            Ok(nb) => self.show(nb),
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    /// The window was left or came back: secure notes lock some time after.
+    pub fn focused(&mut self, focused: bool) {
+        self.left_at = if focused { None } else { Some(self.time) };
+    }
+
+    /// Searches again when the query changed, and takes what was found.
+    fn take_found(&mut self) {
+        use crate::library_search::{Job, News};
+        let notebooks: Vec<(PathBuf, String, u64)> =
+            self.library.notebooks.iter().chain(&self.library.secure).map(|e| (e.dir.clone(), e.info.title.clone(), e.info.modified)).collect();
+        let Some(f) = &mut self.finding else {
+            while self.finder.1.try_recv().is_ok() {}
+            return;
+        };
+        if f.query.trim() != f.asked {
+            f.asked = f.query.trim().to_string();
+            f.generation += 1;
+            f.found.clear();
+            f.progress = None;
+            if !f.asked.is_empty() {
+                f.progress = Some((0, notebooks.len()));
+                let _ = self.finder.0.send(Job { generation: f.generation, query: f.asked.clone(), notebooks });
+            }
+        }
+        while let Ok(news) = self.finder.1.try_recv() {
+            match news {
+                News::Found { generation, found } if generation == f.generation => f.found.push(found),
+                News::Progress { generation, done, total } if generation == f.generation => f.progress = Some((done, total)),
+                News::Done { generation } if generation == f.generation => f.progress = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// Opens a notebook found, at a result: its search shows it.
+    pub fn open_found(&mut self, dir: &Path, page: Option<usize>) {
+        let query = self.finding.as_ref().map(|f| f.asked.clone()).unwrap_or_default();
+        self.open(dir);
+        if let (Some(c), Some(page)) = (&mut self.canvas, page) {
+            c.go_to = Some(page);
+            let mut s = crate::search::Search::new();
+            s.query = query;
+            s.dirty = true;
+            c.search = Some(s);
+        }
+    }
+
+    /// Asks for documents to make notebooks of.
+    pub fn ask_import(&self) {
+        crate::files::open_pdf(self.files.0.clone(), self.wake.clone(), true, crate::files::Chosen::Import);
+    }
+
+    /// Asks for a document to put in the notebook open.
+    pub fn ask_insert(&self) {
+        crate::files::open_pdf(self.files.0.clone(), self.wake.clone(), false, |mut p| crate::files::Chosen::Insert(p.remove(0)));
+    }
+
+    /// Asks where to write the notebook open as a document, or page `page` as a picture.
+    pub fn ask_export(&self, page: Option<usize>) {
+        let Some(c) = &self.canvas else { return };
+        let title = if c.title.is_empty() { tr("Untitled") } else { c.title.clone() };
+        let name = crate::files::file_name(&title);
+        match page {
+            None => crate::files::save(self.files.0.clone(), self.wake.clone(), name, "PDF", crate::files::Chosen::ExportPdf),
+            Some(i) => crate::files::save(self.files.0.clone(), self.wake.clone(), format!("{name} {}", i + 1), "PNG", move |p| crate::files::Chosen::ExportPng(p, i)),
+        }
+    }
+
+    /// Does what a file was chosen for.
+    pub fn chosen_file(&mut self, chosen: crate::files::Chosen) {
+        use crate::files::Chosen;
+        let time = self.time;
+        match chosen {
+            Chosen::Import(paths) => {
+                let Some(root) = self.config.settings.library.clone() else { return };
+                let device = self.config.settings.device.clone();
+                let folder = match &self.place {
+                    Place::Folder(f) => f.clone(),
+                    _ => String::new(),
+                };
+                let vault = if self.place == Place::Secure { secure::vault_in_use(&self.library) } else { None };
+                self.working = Some("Importing…");
+                self.run(move || Done::Imported(paths.iter().map(|p| library::import_pdf(&root, &device, p, &folder, vault.as_deref())).collect()));
+            }
+            Chosen::Insert(path) => {
+                if let Some(c) = &mut self.canvas {
+                    if let Err(e) = c.insert_pdf(&path, time) {
+                        self.error = Some(tr(&e));
+                    }
+                }
+            }
+            Chosen::ExportPdf(path) => {
+                let Some(c) = &mut self.canvas else { return };
+                let pages: Vec<usize> = (0..c.pages.len()).collect();
+                let made = crate::export::document(c, &mut self.gfx, &self.ctx, &mut self.fonts, &pages);
+                if let Err(e) = made.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                    self.error = Some(format!("{}: {e}", tr("Export failed")));
+                }
+            }
+            Chosen::ExportPng(path, i) => {
+                let Some(c) = &mut self.canvas else { return };
+                let made = crate::export::picture(c, &mut self.gfx, &self.ctx, &mut self.fonts, i);
+                if let Err(e) = made.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                    self.error = Some(format!("{}: {e}", tr("Export failed")));
+                }
+            }
+        }
+    }
+
+    fn take_documents(&mut self) {
+        while let Ok(done) = self.documents.1.try_recv() {
+            let Some(c) = &mut self.canvas else { continue };
+            match done {
+                crate::pdf::Done::Picture(p) => c.picture_done(p, &self.gfx),
+                crate::pdf::Done::Text { key, text } => c.text_done(key, text),
+            }
+        }
+    }
+
+    fn take_tasks(&mut self) {
+        while let Ok(done) = self.tasks.1.try_recv() {
+            match done {
+                Done::Unlocked(opened) => {
+                    self.busy = false;
+                    self.form.password.clear();
+                    if opened {
+                        self.form.problem = None;
+                        self.unlock_sheet = false;
+                        self.unlocked();
+                    } else {
+                        self.form.problem = Some(tr("This is not the password."));
+                    }
+                }
+                Done::VaultMade(made) => {
+                    self.busy = false;
+                    match made.map(|id| secure::known(&id)) {
+                        Ok(known) => {
+                            self.config.settings.secure.vault = known;
+                            self.form = Default::default();
+                            self.password_sheet = None;
+                            let _ = self.jobs.send(Job::Secure);
+                        }
+                        Err(why) => self.form.problem = Some(why),
+                    }
+                }
+                Done::PasswordChanged(changed) => {
+                    self.busy = false;
+                    match changed {
+                        Ok(()) => {
+                            self.form = Default::default();
+                            self.password_sheet = None;
+                            self.unlocked();
+                        }
+                        Err(why) => self.form.problem = Some(why),
+                    }
+                }
+                Done::Copying(done, count) => self.copying = Some((done, count)),
+                Done::Imported(made) => {
+                    (self.busy, self.working) = (false, None);
+                    let _ = self.jobs.send(Job::Look);
+                    let errors: Vec<String> = made.iter().filter_map(|m| m.as_ref().err()).map(|e| tr(e)).collect();
+                    if let Some(e) = errors.first() {
+                        self.error = Some(e.clone());
+                    }
+                    // One notebook made: it opens.
+                    if let [Ok(dir)] = made.as_slice() {
+                        self.open(dir);
+                    }
+                }
+                Done::Converted(done) => {
+                    self.busy = false;
+                    if let Err(why) = done {
+                        self.error = Some(why);
+                    }
+                    let _ = self.jobs.send(Job::Secure);
+                    let _ = self.jobs.send(Job::Look);
+                }
+                Done::Copied { to, outcome } => {
+                    self.copying = None;
+                    if let Some(reason) = outcome.reason {
+                        self.error = Some(match outcome.failed {
+                            0 => reason,
+                            1 => tr_args("A notebook stayed where it was, nothing is lost: %@", &[&reason]),
+                            n => tr_args("%lld notebooks stayed where they were, nothing is lost: %@", &[&n.to_string(), &reason]),
+                        });
+                    }
+                    self.use_library(&to);
+                }
+            }
+        }
     }
 
     fn save_settings(&mut self) {
@@ -157,14 +581,21 @@ impl App {
 
     fn show(&mut self, notebook: Notebook) {
         self.close();
-        self.canvas = Some(Canvas::new(notebook));
+        self.note_opened(&notebook.dir().to_owned());
+        let mut canvas = Canvas::new(notebook);
+        canvas.documents = Some(self.documents.0.clone());
+        self.canvas = Some(canvas);
     }
 
-    pub fn create(&mut self) {
-        let Some(root) = self.config.settings.library.clone() else { return };
-        match library::create(&root, &self.config.settings.device, "", &self.folder) {
-            Ok(nb) => self.show(nb),
-            Err(e) => self.error = Some(e.to_string()),
+    /// Asks for the title, paper and cover of a new notebook; a secure one is made at once.
+    pub fn new_notebook(&mut self) {
+        match self.place {
+            Place::Secure => self.create_secure(),
+            Place::Deleted => {}
+            _ => {
+                let cover = self.next_cover();
+                self.dialog = Some(crate::dialogs::Dialog::NewNotebook { title: String::new(), template: notation_core::PageTemplate::Lined, cover, tab: "" });
+            }
         }
     }
 
@@ -173,10 +604,20 @@ impl App {
         self.menu = None;
         self.renaming = None;
         self.routes.clear();
+        self.pages_shown = false;
+        self.paper_sheet = None;
         if let Some(mut c) = self.canvas.take() {
+            c.finish_text(self.time);
+            c.clear_selection();
             c.save();
             self.error = c.error.take().or(self.error.take());
             let _ = self.jobs.send(Job::Look);
+            let _ = self.documents.0.send(crate::pdf::Job::Close);
+            // Secure notes always lock when one is closed.
+            if c.is_secure() {
+                drop(c);
+                self.lock();
+            }
         }
     }
 
@@ -184,12 +625,6 @@ impl App {
     pub fn quit(&mut self) {
         self.close();
         self.save_settings();
-    }
-
-    /// Notebooks of the folder shown, with those inside it.
-    pub fn listed(&self) -> Vec<Entry> {
-        let inside = |f: &str| self.folder.is_empty() || f == self.folder || f.strip_prefix(&self.folder).is_some_and(|r| r.starts_with('/'));
-        self.library.notebooks.iter().filter(|e| inside(&e.info.folder)).cloned().collect()
     }
 
     // MARK: - Pointers
@@ -204,6 +639,9 @@ impl App {
 
     pub fn pointer(&mut self, phase: Phase, t: Touch) {
         let (id, at) = (id_of(t.source), self.point(&t));
+        if t.source == Source::Mouse {
+            self.pointer_at = Some((t.x, t.y));
+        }
         if matches!(t.source, Source::Pen | Source::Eraser) {
             let near = phase != Phase::Gone;
             if near && !self.pen_is_near {
@@ -240,13 +678,18 @@ impl App {
             Some(Route::Nothing) => {}
             Some(Route::Page) => {
                 let tools = &self.config.settings.tools;
+                let mut erased = false;
                 if let Some(c) = &mut self.canvas {
                     match phase {
                         Phase::Down => c.press(t, tools),
                         Phase::Move => c.moved(t),
-                        Phase::Up => c.release(t),
+                        Phase::Up => erased = c.release(t),
                         Phase::Gone => c.leave(t.source, t.time),
                     }
+                }
+                // The other end of the pen is an eraser of its own, and leaves the tool as it was.
+                if erased && t.source != Source::Eraser && self.config.settings.drawing.auto_deselect_eraser {
+                    self.config.settings.tools.back_to_ink();
                 }
             }
             // Near, without touching.
@@ -276,12 +719,16 @@ impl App {
 
     /// The pen came near: the fingers already on the page are its hand.
     fn lift_fingers(&mut self, time: f64) {
+        let mut lifted = Vec::new();
         for (id, route) in &mut self.routes {
             if *id >= 2 && *route == Route::Page {
                 *route = Route::Nothing;
+                lifted.push(Source::Finger((*id - 2) as usize));
             }
         }
         if let Some(c) = &mut self.canvas {
+            // Also one that was writing.
+            lifted.into_iter().for_each(|f| c.leave(f, time));
             c.drop_fingers();
             c.leave(Source::Mouse, time);
         }
@@ -318,11 +765,26 @@ impl App {
         let at = pos2(x / self.pixels, y / self.pixels);
         self.menu = None;
         if self.is_over_interface(at) {
+            // Menus of the list, of folders and notebooks.
+            let button = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: self.modifiers };
+            self.events.extend([Event::PointerMoved(at), button(true), button(false)]);
             return;
         }
-        if let Some(page) = self.canvas.as_ref().filter(|c| !c.is_busy()).and_then(|c| c.page_at(x, y)) {
-            self.menu = Some(PageMenu { page, at });
+        let time = self.time;
+        let tools = &mut self.config.settings.tools;
+        let Some(c) = self.canvas.as_mut().filter(|c| !c.is_busy()) else { return };
+        let Some(page) = c.page_at(x, y) else { return };
+        c.finish_text(time);
+        // What is there: a text box, or with the lasso a stroke too.
+        let p = c.on_page(page, x, y);
+        let selects = tools.kind == Kind::Lasso || c.text_at(page, p).is_some();
+        let selection = selects && c.take_at(x, y);
+        if selection && tools.kind != Kind::Lasso {
+            tools.choose(Kind::Lasso);
+        } else if !selection && tools.kind == Kind::Lasso {
+            c.clear_selection();
         }
+        self.menu = Some(PageMenu { page, at, selection });
     }
 
     /// A wheel or a touchpad, pixels. With Ctrl it zooms.
@@ -366,28 +828,118 @@ impl App {
 
     fn shortcut(&mut self, key: Key) -> bool {
         let (ctrl, shift, time) = (self.modifiers.ctrl, self.modifiers.shift, self.time);
+        if ctrl && key == Key::Comma && self.config.settings.library.is_some() {
+            self.close();
+            self.settings = Some(settings::View::default());
+            return true;
+        }
+        if key == Key::Escape && (self.settings.is_some() || self.password_sheet.is_some() || self.unlock_sheet || self.moving_to.is_some()) {
+            return false;
+        }
         if self.canvas.is_none() {
-            if ctrl && key == Key::N {
-                self.create();
+            if self.dialog.is_some() || self.settings.is_some() {
+                return false;
             }
-            return ctrl && key == Key::N;
+            if key == Key::Escape && self.selection.take().is_some() {
+                return true;
+            }
+            if key == Key::Escape && self.finding.take().is_some() {
+                return true;
+            }
+            if ctrl && key == Key::F && self.config.settings.library.is_some() {
+                self.finding.get_or_insert_with(Default::default);
+                self.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("library search")));
+                return true;
+            }
+            if ctrl && key == Key::N && self.config.settings.library.is_some() {
+                self.new_notebook();
+                return true;
+            }
+            return false;
         }
         if key == Key::Escape && self.menu.take().is_some() {
             return true;
         }
+        if self.paper_sheet.is_some() || self.dialog.is_some() {
+            return false;
+        }
+        if self.pages_shown {
+            self.pages_shown = key != Key::Escape;
+            return key == Key::Escape;
+        }
+        if ctrl && key == Key::F {
+            crate::search_ui::open(self);
+            return true;
+        }
+        let Some(c) = &mut self.canvas else { return false };
+        if let Some(s) = &mut c.search {
+            match (ctrl, key) {
+                (true, Key::G) => {
+                    s.step(!shift);
+                    return true;
+                }
+                (false, Key::Escape) => {
+                    c.search = None;
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if c.has_selection() {
+            match (ctrl, key) {
+                (true, Key::C) => self.clipboard = c.copy().or(self.clipboard.take()),
+                (true, Key::X) => {
+                    self.clipboard = c.copy().or(self.clipboard.take());
+                    c.delete_selection(time);
+                }
+                (true, Key::D) => c.duplicate(time),
+                (false, Key::Delete | Key::Backspace) => c.delete_selection(time),
+                (false, Key::Escape) => c.clear_selection(),
+                _ => return self.tool_key(ctrl, shift, key),
+            }
+            return true;
+        }
+        self.tool_key(ctrl, shift, key)
+    }
+
+    fn tool_key(&mut self, ctrl: bool, shift: bool, key: Key) -> bool {
+        let time = self.time;
         let Some(c) = &mut self.canvas else { return false };
         let tools = &mut self.config.settings.tools;
+        let kind = match (ctrl, key) {
+            (false, Key::P) => Some(Kind::Pen),
+            (false, Key::B) => Some(Kind::Pencil),
+            (false, Key::H) => Some(Kind::Highlighter),
+            (false, Key::E) => Some(Kind::Eraser),
+            (false, Key::L) => Some(Kind::Lasso),
+            (false, Key::T) => Some(Kind::Text),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            tools.choose(kind);
+            c.tool_changed(kind, time);
+            return true;
+        }
         match (ctrl, key) {
+            (true, Key::V) => {
+                let Some(json) = self.clipboard.clone() else { return false };
+                let at = self.pointer_at;
+                c.paste(&json, at, time);
+                if c.has_selection() {
+                    tools.choose(Kind::Lasso);
+                }
+            }
+            (true, Key::A) => {
+                tools.choose(Kind::Lasso);
+                c.tool_changed(Kind::Lasso, time);
+                c.select_all();
+            }
             (true, Key::Z) => c.undo(!shift, time),
             (true, Key::Y) => c.undo(false, time),
             (true, Key::Plus | Key::Equals) => c.zoom_by(1.25, c.middle()),
             (true, Key::Minus) => c.zoom_by(0.8, c.middle()),
             (true, Key::Num0) => c.show_whole_width(),
             (true, Key::W) => self.close(),
-            (false, Key::P) => tools.kind = Kind::Pen,
-            (false, Key::B) => tools.kind = Kind::Pencil,
-            (false, Key::H) => tools.kind = Kind::Highlighter,
-            (false, Key::E) => tools.kind = Kind::Eraser,
             (false, Key::ArrowDown) => c.pan(0.0, -60.0 * self.pixels),
             (false, Key::ArrowUp) => c.pan(0.0, 60.0 * self.pixels),
             (false, Key::ArrowLeft) => c.pan(60.0 * self.pixels, 0.0),
@@ -406,10 +958,23 @@ impl App {
     fn take_news(&mut self) {
         while let Ok(news) = self.news.try_recv() {
             match news {
-                News::Library(library) => {
+                News::Library(mut library) => {
+                    // Read before it was locked.
+                    if notation_core::vault::unlocked_vaults().is_empty() {
+                        library.secure.clear();
+                    }
                     self.covers.keep(&library, ui::title, &mut self.renderer);
                     self.library = library;
                     self.loading = false;
+                    self.remove_expired();
+                    // Those that left, deleted or changed elsewhere.
+                    let lib = &self.library;
+                    if let Some(sel) = &mut self.selection {
+                        sel.retain(|i| match i.strip_prefix("folder:") {
+                            Some(p) => lib.folders.iter().any(|f| f.path == p),
+                            None => lib.notebooks.iter().chain(&lib.secure).any(|e| e.dir.to_string_lossy() == i.as_str()),
+                        });
+                    }
                 }
                 News::Changed(dir) => {
                     if let Some(c) = self.canvas.as_mut().filter(|c| c.notebook.dir() == dir) {
@@ -424,19 +989,62 @@ impl App {
             }
         }
         while let Ok(root) = self.chosen.1.try_recv() {
-            self.use_library(&root);
+            self.choose_library(&root);
+        }
+        self.take_tasks();
+    }
+
+    /// Fonts as chosen in the settings, given to egui again when they change.
+    fn give_fonts(&mut self) {
+        // Families of the text boxes of the notebook open.
+        if let Some(c) = &self.canvas {
+            let mut new = false;
+            for t in c.pages.iter().flat_map(|p| &p.texts) {
+                new |= self.fonts.use_family(&t.content.font);
+                for r in &t.content.runs {
+                    new |= r.font.as_deref().is_some_and(|f| self.fonts.use_family(f));
+                }
+            }
+            if new {
+                self.fonts_given = None;
+            }
+        }
+        let wanted = &self.config.settings.fonts;
+        let samples = self.settings.as_ref().is_some_and(|s| s.lists_fonts());
+        if samples && !self.fonts.has_samples() {
+            self.fonts.add_samples();
+            self.fonts_given = None;
+        }
+        if self.fonts_given.as_ref() != Some(wanted) {
+            self.ctx.set_fonts(self.fonts.definitions(wanted));
+            self.fonts_given = Some(wanted.clone());
+            self.covers.fonts_changed();
         }
     }
 
     /// Still reading or drawing what the window shows.
     pub fn is_waiting(&self) -> bool {
-        self.loading || self.covers.is_waiting()
+        self.loading || self.covers.is_waiting() || self.busy || self.copying.is_some() || self.finding.as_ref().is_some_and(|f| f.progress.is_some()) || self.canvas.as_ref().is_some_and(|c| c.is_loading())
     }
 
     /// `pixels`: per point.
     pub fn frame(&mut self, target: &wgpu::TextureView, size: (u32, u32), pixels: f32, time: f64) -> Next {
         (self.pixels, self.time) = (pixels, time);
         self.take_news();
+        self.take_documents();
+        self.take_found();
+        while let Ok(chosen) = self.files.1.try_recv() {
+            self.chosen_file(chosen);
+        }
+        self.give_fonts();
+        let mut wait = None;
+        if secure::State::Unlocked == self.secure_state() {
+            match self.left_at.map(|at| at + self.config.settings.secure.auto_lock as f64 - time) {
+                Some(left) if left <= 0.0 => self.lock(),
+                Some(left) => wait = Some(left),
+                None => self.lock_if_not_shown(),
+            }
+        }
         let screen = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32) / pixels);
         let mut input = egui::RawInput {
             screen_rect: Some(screen),
@@ -447,11 +1055,13 @@ impl App {
             ..Default::default()
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(pixels);
-        let mut wait = None;
         if let Some(c) = &mut self.canvas {
             c.top = self.bar_height * pixels;
+            c.drawing = self.config.settings.drawing.clone();
             c.resize((size.0 as f32, size.1 as f32), pixels);
-            wait = c.tick(time);
+            if let Some(w) = c.tick(time) {
+                wait = Some(wait.map_or(w, |v: f64| v.min(w)));
+            }
         }
         let ctx = self.ctx.clone();
         let mut output = ctx.run_ui(input, |ui| ui::show(self, ui));

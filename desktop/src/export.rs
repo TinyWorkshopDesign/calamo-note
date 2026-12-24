@@ -1,0 +1,201 @@
+//! Pages as a document (PDF) or a picture (PNG). Imported pages stay as they were
+//! in their document, text boxes stay text, and the ink goes over them as a
+//! picture as sharp as print.
+
+use crate::canvas::Canvas;
+use crate::fonts::FontBook;
+use crate::gfx::{Draw, Gfx, Place};
+use crate::pdf;
+use crate::texts;
+use krilla::color::rgb;
+use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
+use krilla::image::Image;
+use krilla::metadata::Metadata;
+use krilla::num::NormalizedF32;
+use krilla::page::PageSettings;
+use krilla::paint::{Fill, FillRule};
+use krilla::pdf::PdfDocument;
+use krilla::surface::Surface;
+use krilla::text::{Font, TextDirection};
+use krilla::{Data, Document};
+use notation_core::notebook::PageInfo;
+use notation_core::{Color, TextBox, mesh, vault};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Of exported pages.
+const DPI: f32 = 250.0;
+
+/// The pages `pages` (indices) of the notebook open, as a PDF.
+pub fn document(c: &mut Canvas, gfx: &mut Gfx, ctx: &egui::Context, fonts: &mut FontBook, pages: &[usize]) -> Result<Vec<u8>, String> {
+    // Selected strokes are not in the meshes of their page.
+    c.clear_selection();
+    let mut doc = Document::new();
+    doc.set_metadata(Metadata::new().title(c.title.clone()).creator("Notation".into()));
+    let mut documents: HashMap<String, Option<(PdfDocument, Vec<(f32, f32)>)>> = HashMap::new();
+    let mut faces: HashMap<(String, bool), Option<Font>> = HashMap::new();
+    for &i in pages {
+        let Some(page) = c.pages.get(i).cloned() else { continue };
+        let paper = (page.paper.width, page.paper.height);
+        let most = gfx.device.limits().max_texture_dimension_2d as f32;
+        let k = (DPI / 72.0).min(most / paper.0).min(most / paper.1);
+        let pixels = ((paper.0 * k).round().max(1.0) as u32, (paper.1 * k).round().max(1.0) as u32);
+        let size = Size::from_wh(paper.0, paper.1).ok_or("Export failed")?;
+        let mut p = doc.start_page_with(PageSettings::new(size));
+        let mut surface = p.surface();
+        let background = page.background.as_ref().and_then(|bg| {
+            let entry = documents.entry(bg.asset.clone()).or_insert_with(|| {
+                let bytes = vault::read_asset(c.notebook.dir(), &bg.asset).ok()?;
+                let sizes = pdf::page_sizes(bytes.clone()).ok()?;
+                let pdf = krilla::pdf::Pdf::new(bytes).ok()?;
+                Some((PdfDocument::new(Arc::new(pdf)), sizes))
+            });
+            entry.as_ref().map(|(d, sizes)| (d.clone(), sizes.get(bg.page as usize).copied(), bg.page as usize))
+        });
+        let place = Place { scale: k, x: 0.0, y: 0.0 };
+        let ink = (page.stroke_count > 0).then(|| c.page_mesh(&page.id, gfx)).flatten();
+        if let Some((d, Some(natural), index)) = background {
+            fill_rect(&mut surface, [0.0, 0.0, paper.0, paper.1], page.paper.color);
+            let a = pdf::placement(natural, page.rotation / 90 % 4, paper).as_coeffs();
+            surface.push_transform(&Transform::from_row(a[0] as f32, a[1] as f32, a[2] as f32, a[3] as f32, a[4] as f32, a[5] as f32));
+            surface.draw_pdf_page(&d, Size::from_wh(natural.0, natural.1).ok_or("Export failed")?, index);
+            surface.pop();
+        } else {
+            let paper_mesh = gfx.upload(&mesh::paper_mesh(page.template, &page.paper));
+            let mut draws: Vec<Draw> = paper_mesh.into_iter().map(|mesh| Draw { mesh, place, ink: false, clip: None }).collect();
+            // Without text, paper and ink are one picture.
+            if page.texts.is_empty() {
+                draws.extend(ink.clone().map(|mesh| Draw { mesh, place, ink: true, clip: None }));
+            }
+            let picture = gfx.draw_picture(pixels, &draws, false)?;
+            surface.draw_image(Image::from_rgba8(picture, pixels.0, pixels.1), size);
+            if page.texts.is_empty() {
+                surface.finish();
+                p.finish();
+                continue;
+            }
+        }
+        for t in &page.texts {
+            draw_text(&mut surface, t, ctx, fonts, &mut faces);
+        }
+        if let Some(mesh) = ink {
+            let picture = gfx.draw_picture(pixels, &[Draw { mesh, place, ink: true, clip: None }], true)?;
+            surface.draw_image(Image::from_rgba8(picture, pixels.0, pixels.1), size);
+        }
+        surface.finish();
+        p.finish();
+    }
+    doc.finish().map_err(|e| format!("{e:?}"))
+}
+
+/// Page `i` as a PNG.
+pub fn picture(c: &mut Canvas, gfx: &mut Gfx, ctx: &egui::Context, fonts: &mut FontBook, i: usize) -> Result<Vec<u8>, String> {
+    let page: &PageInfo = c.pages.get(i).ok_or("Export failed")?;
+    let k = DPI / 72.0;
+    let size = ((page.paper.width * k).round() as u32, (page.paper.height * k).round() as u32);
+    let one = document(c, gfx, ctx, fonts, &[i])?;
+    let pixels = pdf::first_page(one, size).ok_or("Export failed")?;
+    let size = (size.0.clamp(1, pdf::MOST), size.1.clamp(1, pdf::MOST));
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, size.0, size.1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(&pixels).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+fn fill(color: Color) -> Fill {
+    let [r, g, b, a] = color.0.to_be_bytes();
+    Fill { paint: rgb::Color::new(r, g, b).into(), opacity: NormalizedF32::new(a as f32 / 255.0).unwrap_or(NormalizedF32::ONE), rule: FillRule::NonZero }
+}
+
+fn fill_rect(surface: &mut Surface, r: [f32; 4], color: Color) {
+    let Some(rect) = Rect::from_xywh(r[0], r[1], r[2], r[3]) else { return };
+    let mut path = PathBuilder::new();
+    path.push_rect(rect);
+    if let Some(path) = path.finish() {
+        surface.set_fill(Some(fill(color)));
+        surface.draw_path(&path);
+    }
+}
+
+/// A text box as text: laid out as on the screen, each piece of a line that looks
+/// the same written with its font.
+fn draw_text(surface: &mut Surface, t: &TextBox, ctx: &egui::Context, fonts: &mut FontBook, faces: &mut HashMap<(String, bool), Option<Font>>) {
+    let c = &t.content;
+    let width = t.frame.width as f32 / 100.0;
+    let galley = ctx.fonts_mut(|f| f.layout_job(texts::job(c, width, 1.0, &fonts.on_pages)));
+    let looks = texts::letters(c);
+    let chars: Vec<char> = c.text.chars().collect();
+    let shift = match c.align {
+        notation_core::TextAlign::Left => 0.0,
+        notation_core::TextAlign::Center => 0.5,
+        notation_core::TextAlign::Right => 1.0,
+    };
+    let (x, y) = (t.frame.x as f32 / 100.0, t.frame.y as f32 / 100.0);
+    let angle = t.frame.angle as f32 / 100.0;
+    surface.push_transform(&Transform::from_rotate_at(angle, x, y));
+    let mut at = 0;
+    for row in &galley.rows {
+        // Pieces of glyphs one after the other that look the same.
+        let mut pieces: Vec<(usize, Vec<&egui::epaint::text::Glyph>)> = Vec::new();
+        for g in &row.row.glyphs {
+            while at < chars.len() && chars[at] != g.chr {
+                at += 1;
+            }
+            let look = at.min(looks.len().saturating_sub(1));
+            at += 1;
+            match pieces.last_mut() {
+                Some((l, gs)) if looks.get(*l) == looks.get(look) => gs.push(g),
+                _ => pieces.push((look, vec![g])),
+            }
+        }
+        for (look, glyphs) in pieces {
+            let Some(r) = looks.get(look) else { continue };
+            let text: String = glyphs.iter().map(|g| g.chr).collect();
+            if text.trim().is_empty() {
+                continue;
+            }
+            let font = r.font.clone().unwrap_or_else(|| c.font.clone());
+            let bold = r.bold.unwrap_or(c.bold);
+            let Some(face) = faces
+                .entry((font.clone(), bold))
+                .or_insert_with(|| {
+                    let data = fonts.face_of_text(&font, bold)?;
+                    let bytes: Data = data.font.clone().into();
+                    Font::new(bytes, data.index)
+                })
+                .clone()
+            else {
+                continue;
+            };
+            let size = r.size.unwrap_or(c.size) as f32 / 100.0;
+            let color = r.color.unwrap_or(c.color);
+            let first = glyphs[0];
+            let last = glyphs[glyphs.len() - 1];
+            let left = x + width * shift + row.pos.x + first.pos.x;
+            let base = y + row.pos.y + first.pos.y;
+            let right = x + width * shift + row.pos.x + last.pos.x + last.advance_width;
+            surface.set_fill(Some(fill(color)));
+            let italic = r.italic.unwrap_or(c.italic);
+            if italic {
+                surface.push_transform(&Transform::from_row(1.0, 0.0, -0.2, 1.0, 0.2 * base, 0.0));
+            }
+            surface.draw_text(Point::from_xy(left, base), face, size, &text, false, TextDirection::Auto);
+            if italic {
+                surface.pop();
+            }
+            let line = (size / 14.0).max(0.5);
+            if r.underline.unwrap_or(c.underline) {
+                fill_rect(surface, [left, base + size * 0.12, right - left, line], color);
+            }
+            if r.strike.unwrap_or(c.strike) {
+                fill_rect(surface, [left, base - size * 0.3, right - left, line], color);
+            }
+        }
+    }
+    surface.pop();
+}

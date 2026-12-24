@@ -14,14 +14,49 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 
 ## What it does
 
-- Shows the notebooks of a folder, in folders and with their covers. The folder is
-  chosen the first time, and can be the one other devices use, kept in sync by any
-  service that syncs files, such as Syncthing. It is looked at every 2 seconds.
+- Shows the notebooks of a folder, with their covers. The folder is chosen the first
+  time, and can be the one other devices use, kept in sync by any service that syncs
+  files, such as Syncthing. It is looked at every 2 seconds.
+- The sidebar: all notebooks (with the folders last used), Recents, Favorites, the
+  folders (two levels, each with its color and symbol, closed or open), Secure Notes and
+  Recently Deleted. On a narrow window the same places are in a menu.
+- Notebooks: made with a title, a cover and a paper; renamed, given another cover, added
+  to favorites, moved to a folder, made secure, deleted. Deleted ones stay 30 days in
+  Recently Deleted, where they are recovered (with their folder) or removed for good.
+  Their menu opens with the right button; Select chooses several at once.
+- Folders: made, inside one another, renamed, colored, moved, deleted with what is in them.
+- Sorting by last change, creation or title.
 - Opens notebooks, draws paper, ink and text boxes; writes with the four pens, the
   pencil and the highlighter; erases parts of strokes or whole ones; undoes and redoes;
-  adds, turns and deletes pages; makes notebooks and renames them.
-- Not yet: imported documents (PDF), writing text boxes, the lasso, secure notebooks,
-  search, moving and deleting notebooks, choosing covers and papers, photo covers.
+  adds, duplicates, turns and deletes pages.
+- Text boxes (T): written where the page is touched, in a font, size, color, bold,
+  italic, underlined, struck, aligned and spaced as chosen, for all of a box or the
+  letters selected. Touched again, a box is edited.
+- The lasso (L): chooses ink and text boxes by drawing around them, or one by touching
+  it; what is chosen is moved, scaled from a corner, turned, recolored, cut, copied,
+  duplicated, pasted or deleted, from the bar over it or the right button.
+- All Pages: the pages small, to go to one, add, duplicate, turn, move or delete it.
+- Paper for each page (⋯ › Paper…): template, spacing, size, orientation and color,
+  for that page or all of them.
+- Documents (PDF): imported as new notebooks (+ › Import PDF…), or put after the page
+  in sight (⋯ › Insert PDF…); their pages are drawn under the ink, as sharp as the zoom,
+  and can be turned.
+- Export (⋯): the notebook as a PDF, where imported pages stay as they were and text
+  boxes stay text, or the page in sight as a PNG.
+- Search (Ctrl+F, the magnifier): in a notebook, its text boxes and documents, with
+  the results marked on the pages and listed; in the list, titles and contents of all
+  notebooks, each result opening its page. Case and accents do not count.
+- Settings (the gear, or Ctrl+,): the folder of the notebooks, which can be copied to
+  another one; the password of secure notes, the time after which they lock once the
+  window is left; the fonts of the interface and of the folders.
+- Secure Notes: notebooks encrypted with that password, listed while unlocked. They lock
+  when one is closed or their list is left. A notebook is made secure, or not, from its
+  menu.
+- The menu of a notebook (⋯): shape recognition, the tip under the pointer, writing with
+  one finger (two then scroll and zoom), back to the last pen after erasing.
+- Not yet: handwriting in search (it needs text recognition), assistants, files
+  dropped on the window, dragging notebooks onto folders, photo covers, lists in text
+  boxes, the system clipboard.
 
 | | |
 | --- | --- |
@@ -32,9 +67,18 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 | Held still at the end of a stroke | makes it a clean shape |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
 | Ctrl +, Ctrl −, Ctrl 0 | zoom, whole width |
-| P, B, H, E | pen, pencil, highlighter, eraser |
+| P, B, H, E, L, T | pen, pencil, highlighter, eraser, lasso, text |
+| Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D | copy, cut, paste (where the pointer is), duplicate what the lasso chose |
+| Ctrl+A | choose all of the page |
+| Delete, Backspace | delete what the lasso chose |
+| Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined, while writing text |
+| Ctrl+F | search, in the notebook or in the list |
+| Enter, Shift+Enter, Ctrl+G | next or previous result |
 | Page Up, Page Down, Home, End, arrows | move |
+| Ctrl+N | new notebook, in the place shown |
+| Escape | stops writing text, choosing with the lasso, searching, or choosing several in the list |
 | Ctrl+W | back to the list |
+| Ctrl+, | settings |
 
 The tool in use shows its other options when it is chosen again.
 
@@ -47,11 +91,23 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 | --- | --- |
 | `window.rs` | the window, and pens, fingers and keys as the system tells them |
 | `app.rs` | what is open and where pointers go: the page or the interface; each frame |
-| `canvas.rs` | an open notebook: view, writing, erasing, saving, what to draw |
-| `gfx.rs`, `ink.wgsl` | meshes of the core drawn with wgpu |
-| `library.rs` | a thread that reads the folder and draws covers |
+| `canvas.rs` | an open notebook: view, writing, erasing, the lasso, saving, what to draw |
+| `texts.rs` | text boxes: letters with their looks, and laying them out |
+| `page_ui.rs` | over the pages: text boxes, the bar of what is chosen, menus, All Pages, Paper |
+| `pdf.rs` | imported documents: sizes, pictures of their pages, their text (`hayro`) |
+| `export.rs`, `files.rs` | pages as PDF (`krilla`) or PNG; the dialogs of files |
+| `search.rs`, `search_ui.rs` | searching a notebook, and its bar |
+| `library_search.rs` | searching all notebooks, apart from the window |
+| `gfx.rs`, `ink.wgsl` | meshes of the core and pictures of pages drawn with wgpu |
+| `library.rs` | a thread that reads the folder and draws covers; copying it elsewhere |
+| `folders.rs` | folders: names, levels, and what changing or deleting one does |
+| `actions.rs` | what is done to notebooks and folders from the list, recents |
+| `library_ui.rs` | the list: sidebar, places, cards, their menus, choosing several |
+| `dialogs.rs` | sheets over the list: new notebook, cover, folder, questions |
+| `secure.rs` | the password of secure notes, unlocking and locking |
+| `settings.rs` | the window of the settings, and the questions it asks |
 | `covers.rs` | covers in the list, with their titles |
-| `ui.rs`, `icons.rs`, `fonts.rs` | the interface, with the fonts of the system |
+| `ui.rs`, `icons.rs`, `fonts.rs` | the interface, with the fonts of the system or those chosen |
 | `lang.rs` | texts, from the catalog in `apple/Localization` |
 | `picture.rs` | the app without a window, for tests |
 
@@ -64,7 +120,7 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 prints the graphics card in use, and everything the pen and the touch screen say.
 
     notation --config /tmp/settings --library /tmp/notebooks --picture out.png \
-      --do "key Ctrl+N; pen 300,300,0.1 600,340,0.9; eraser 450,250 450,400"
+      --do "key Ctrl+N; key Enter; pen 300,300,0.1 600,340,0.9; eraser 450,250 450,400"
 
 draws the app in a file after doing that, without a window: see `picture.rs`. Use another
 `--config` for tests, so that they do not touch the real settings. It works on a Mac
