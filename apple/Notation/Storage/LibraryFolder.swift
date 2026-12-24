@@ -115,7 +115,7 @@ enum LibraryWatch {
         let keys: [URLResourceKey] = [.fileSizeKey, .ubiquitousItemDownloadingStatusKey]
         let items = (try? fm.contentsOfDirectory(at: ops, includingPropertiesForKeys: keys, options: [])) ?? []
         return items.compactMap { item -> String? in
-            guard item.deletingPathExtension().lastPathComponent != device else { return nil }
+            guard !isArriving(item), item.deletingPathExtension().lastPathComponent != device else { return nil }
             let values = try? item.resourceValues(forKeys: Set(keys))
             let status = values?.ubiquitousItemDownloadingStatus
             if let status, status != .current { try? fm.startDownloadingUbiquitousItem(at: item) }
@@ -124,10 +124,26 @@ enum LibraryWatch {
         .sorted().joined(separator: " ")
     }
 
+    /// What Syncthing is still receiving: it gets its own name when it is complete.
+    static func isArriving(_ file: URL) -> Bool {
+        let name = file.lastPathComponent
+        return name.hasSuffix(".tmp") && (name.hasPrefix(".syncthing.") || name.hasPrefix("~syncthing~"))
+    }
+
+    /// What a package can not be opened without. Files come in any order: these can be
+    /// the last. The lock has the same size with another password.
+    private static func needed(in package: URL) -> String {
+        ["manifest.json", "lock.json"].compactMap { name in
+            let values = try? package.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            return values?.fileSize.map { "\(name):\($0):\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)" }
+        }
+        .joined(separator: " ")
+    }
+
     static func library(_ root: URL) -> String {
         let items = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         let notebooks = items.filter { $0.pathExtension == Core.packageExtension }
-            .map { "\($0.lastPathComponent) \(logs(in: $0.appendingPathComponent("ops", isDirectory: true)))" }
+            .map { "\($0.lastPathComponent) \(logs(in: $0.appendingPathComponent("ops", isDirectory: true))) \(needed(in: $0))" }
         return (notebooks.sorted() + [logs(in: root.appendingPathComponent("library", isDirectory: true))]).joined(separator: "\n")
     }
 }

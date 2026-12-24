@@ -953,7 +953,7 @@ final class NotebookStore: ObservableObject {
     private static func isDownloaded(_ package: URL) -> Bool {
         let fm = FileManager.default
         guard let logs = try? fm.contentsOfDirectory(at: package.appendingPathComponent("ops"), includingPropertiesForKeys: nil) else { return false }
-        guard fm.isUbiquitousItem(at: package) else { return true }
+        guard fm.isUbiquitousItem(at: package) else { return !logs.contains(where: LibraryWatch.isArriving) }
         func status(_ url: URL) -> URLUbiquitousItemDownloadingStatus? {
             var url = url
             url.removeAllCachedResourceValues()

@@ -16,7 +16,7 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 
 - Shows the notebooks of a folder, in folders and with their covers. The folder is
   chosen the first time, and can be the one other devices use, kept in sync by any
-  service that syncs files. It is looked at every 2 seconds.
+  service that syncs files, such as Syncthing. It is looked at every 2 seconds.
 - Opens notebooks, draws paper, ink and text boxes; writes with the four pens, the
   pencil and the highlighter; erases parts of strokes or whole ones; undoes and redoes;
   adds, turns and deletes pages; makes notebooks and renames them.
@@ -39,7 +39,7 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 The tool in use shows its other options when it is chosen again.
 
 Settings are in `~/.config/notation/settings.json`. `device` in it names the logs this
-computer writes: it must not be copied to another one.
+computer writes. On another computer, told by `/etc/machine-id`, copied settings get a new one.
 
 ## Code
 

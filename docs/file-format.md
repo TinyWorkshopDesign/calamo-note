@@ -82,6 +82,14 @@ operation that set it, so concurrent edits resolve the same way everywhere.
   writes one first.
 - A line that does not parse (for example a change type from a newer version) is
   skipped as a whole.
+- A sync service that finds two versions of a log sets one aside. Syncthing calls it
+  `<device>.sync-conflict-<date>-<time>-<machine>.jsonl`: it is read as part of the log
+  of that device, which has precedence where both have a `lamport`. It is never written
+  nor removed. Other files with names that are not a device's, such as those being
+  received (`.syncthing.<name>.tmp`), are ignored.
+- The files of a package can come in any order, also the manifest after the logs. Until
+  it is there the package is not a notebook, but it has to be looked at again.
+- Nothing is written to a package whose folder is gone.
 - Entity ids are never reused; adding an entity that already exists is ignored.
 
 ### Entity ids

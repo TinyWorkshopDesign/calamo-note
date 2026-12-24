@@ -7,13 +7,13 @@
 //! Algorithms: Argon2id and XChaCha20-Poly1305. See docs/file-format.md.
 
 use crate::ops::Op;
-use crate::store::{self, Manifest, ASSETS_DIR, LOG_EXTENSION, OPS_DIR};
+use crate::store::{self, Manifest, ASSETS_DIR, OPS_DIR};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -525,9 +525,9 @@ fn convert(from: &Path, into: &Path, id: &str, vault: Option<&str>) -> io::Resul
         let new_key = vault.map(|v| make_lock(&work, id, v)).transpose()?;
         for (device, log) in clear_logs(from, old_key.as_ref())? {
             let mut out = String::new();
-            for line in log.lines().filter(|l| !l.trim().is_empty()) {
+            for line in log.lines() {
                 // What a newer version wrote is kept too.
-                let Some(n) = serde_json::from_str::<serde_json::Value>(line).ok().and_then(|v| v.get("lamport")?.as_u64()) else { continue };
+                let Some(n) = lamport(line) else { continue };
                 match &new_key {
                     Some(key) => out.push_str(&seal_line(key, &device, n, line)?),
                     None => out.push_str(line),
@@ -582,21 +582,28 @@ fn assets(package: &Path) -> io::Result<Vec<String>> {
 /// The complete logs of a notebook in clear, by device.
 fn clear_logs(package: &Path, key: Option<&Key>) -> io::Result<Vec<(String, Zeroizing<String>)>> {
     let mut out = Vec::new();
-    for entry in fs::read_dir(package.join(OPS_DIR))? {
-        let path = entry?.path();
-        let Some(device) = path.file_stem().and_then(|s| s.to_str()).filter(|d| store::is_valid_device_id(d)) else { continue };
-        if path.extension().is_none_or(|e| e != LOG_EXTENSION) {
-            continue;
+    for (device, files) in store::log_files(&package.join(OPS_DIR))? {
+        let mut log = Zeroizing::new(String::new());
+        for path in files {
+            let Some(text) = store::read_log(&path)?.map(Zeroizing::new) else { continue };
+            let clear = match key {
+                Some(key) => open_log(key, &device, &text),
+                None => Zeroizing::new(text[..text.rfind('\n').map_or(0, |i| i + 1)].to_owned()),
+            };
+            // Of one set aside, what the others do not have.
+            let known: HashSet<u64> = log.lines().filter_map(lamport).collect();
+            for line in clear.lines().filter(|l| lamport(l).is_some_and(|n| !known.contains(&n))) {
+                log.push_str(line);
+                log.push('\n');
+            }
         }
-        let text = Zeroizing::new(String::from_utf8_lossy(&fs::read(&path)?).into_owned());
-        let log = match key {
-            Some(key) => open_log(key, device, &text),
-            None => Zeroizing::new(text[..text.rfind('\n').map_or(0, |i| i + 1)].to_owned()),
-        };
-        out.push((device.to_owned(), log));
+        out.push((device, log));
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
+}
+
+fn lamport(line: &str) -> Option<u64> {
+    serde_json::from_str::<serde_json::Value>(line).ok()?.get("lamport")?.as_u64()
 }
 
 fn read_ops(package: &Path, key: Option<&Key>) -> io::Result<Vec<(String, Vec<Op>)>> {
