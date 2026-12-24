@@ -11,6 +11,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Core/CoreNotebook.swift` | Swift wrapper over the C ABI (`core/notation-ffi/include/notation_core.h`, imported as module `NotationCoreFFI`) |
 | `Notation/Storage/NotebookStore.swift` | notebooks folder (the chosen one, iCloud Drive container or local Documents), list, create, rename, delete |
 | `Notation/Storage/LibraryFolder.swift`, `Notation/UI/LibraryLocationView.swift` | the folder chosen for the notebooks: access, moving notebooks there, changes made by a sync service |
+| `Notation/Storage/LibraryCopy.swift` | on the Mac, a second folder kept the same as the library, for devices on another sync service (rules in `core/notation-core/src/bridge.rs`) |
 | `Notation/Storage/FileDrop.swift` | PDFs and notebooks dragged from other apps, or given to open |
 | `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
 | `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
@@ -257,6 +258,7 @@ for Notation alone in the system settings.
 | --- | --- |
 | `-testLibrary <name>` | use a library of its own, in the caches folder, not the user's |
 | `-chooseLibrary <path>` | choose that folder for the notebooks and move them there; `own`: go back to the app's, with a copy. Use it with `-testLibrary` |
+| `-copyLibrary <path>` | on the Mac: keep the notebooks also in that folder. Use it with `-testLibrary` |
 | `-testDrop <paths>` | add files as if dropped on the list, separated by commas (it must have a notebook); `-testDropInto <folder>` on a folder |
 | `-testInsert <paths>` | with `-openFirst`: add PDFs as if dropped on the first page |
 | `-openFirst YES` | open the most recent notebook at launch (creates "Sample" if none) |
