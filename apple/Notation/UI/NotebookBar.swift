@@ -288,7 +288,7 @@ struct ToolPanel<Extras: View>: View {
                 }
         }
         primaryAction: {
-            if selected { tools.showsOptions.toggle() } else { tools.select(id: slot.id) }
+            tools.tapped(slot)
         }
         .accessibilityLabel(slot.title)
         .accessibilityHint(selected ? "Opens or closes the options" : "")

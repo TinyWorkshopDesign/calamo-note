@@ -1519,8 +1519,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     /// Style of the ink a tool leaves at this zoom; nil for tools without ink.
     /// Presets are sizes on screen: zoomed in, the stroke is finer on the page, so
-    /// details can be corrected precisely.
-    private func inkStyle(_ tool: ToolSelection) -> InkStyle? {
+    /// details can be corrected precisely. Not with a finger on an iPhone: there one always
+    /// zooms in to write, each time by another amount, and lines would all be different.
+    private func inkStyle(_ tool: ToolSelection, finger: Bool = false) -> InkStyle? {
         var style: InkStyle
         switch tool.kind {
         case .pen: style = tool.penStyle
@@ -1528,7 +1529,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         case .highlighter: style = tool.highlighterStyle
         case .eraser, .lasso, .text, .select: return nil
         }
-        style.width /= Float(scrollView.zoomScale / fitZoom)
+        if !(isPhone && finger) { style.width /= Float(scrollView.zoomScale / fitZoom) }
         return style
     }
 
@@ -1536,7 +1537,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         delegate?.canvasView(self, offerPasteAt: nil)
         switch tool.kind {
         case .pen, .pencil, .highlighter:
-            guard let style = inkStyle(tool), core.beginStroke(page: pages[page].id, style: style) else { return }
+            guard let style = inkStyle(tool, finger: t.type == .direct), core.beginStroke(page: pages[page].id, style: style) else { return }
             inkGuide = rulerGuide(at: t.preciseLocation(in: self), clearance: CGFloat(style.width) / 2).map {
                 ($0, $0.project(t.preciseLocation(in: contentView)))
             }

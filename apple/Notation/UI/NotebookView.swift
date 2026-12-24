@@ -92,7 +92,7 @@ struct NotebookView: View {
             ForEach(tools.slots) { slot in
                 // Tapped again, it opens or closes the options, over the page.
                 Toggle(isOn: Binding(get: { slot.id == tools.selectedID }, set: { _ in
-                    if slot.id == tools.selectedID { tools.showsOptions.toggle() } else { tools.select(id: slot.id) }
+                    tools.tapped(slot)
                 })) {
                     Label(slot.title, systemImage: slot.symbol)
                 }
