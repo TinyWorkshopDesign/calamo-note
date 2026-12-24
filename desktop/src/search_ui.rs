@@ -43,7 +43,9 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
     crate::icons::draw(ui.painter(), Rect::from_center_size(ui.cursor().min + vec2(10.0, 19.0), vec2(20.0, 20.0)), Icon::Search, ui.visuals().weak_text_color());
     ui.add_space(24.0);
     let before = s.query.clone();
-    let response = ui.add(egui::TextEdit::singleline(&mut s.query).id(field()).hint_text(tr("Search")).desired_width(200.0).margin(egui::Margin::symmetric(4, 8)));
+    // In a narrow window the field is shorter.
+    let window = ui.ctx().content_rect().width();
+    let response = ui.add(egui::TextEdit::singleline(&mut s.query).id(field()).hint_text(tr("Search")).desired_width((window - 330.0).clamp(80.0, 200.0)).margin(egui::Margin::symmetric(4, 8)));
     if s.query != before {
         // Typing again starts from the first result.
         (s.dirty, s.current, s.chosen) = (true, None, false);
@@ -79,8 +81,9 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
     }
     let list = icon_button(ui, Icon::Pages, &tr("All Results"), some, false);
     egui::Popup::menu(&list).gap(12.0).show(|ui| {
-        ui.set_width(380.0);
-        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+        let width = 380.0_f32.min(window - 30.0);
+        ui.set_width(width);
+        egui::ScrollArea::vertical().max_height(420.0_f32.min(ui.ctx().content_rect().height() * 0.6)).show(ui, |ui| {
             for (i, hit) in s.hits.iter().enumerate() {
                 let mut job = egui::text::LayoutJob::default();
                 let weak = ui.visuals().weak_text_color();
@@ -90,12 +93,12 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
                 job.append(&hit.found, 0.0, egui::TextFormat::simple(egui::FontId::new(font.size, crate::fonts::bold()), strong));
                 job.append(&hit.after, 0.0, egui::TextFormat::simple(font, weak));
                 job.wrap.max_rows = 2;
-                job.wrap.max_width = 360.0;
+                job.wrap.max_width = width - 20.0;
                 let page = pages.iter().position(|p| *p == hit.page).map(|n| tr_args("Page %lld", &[&(n + 1).to_string()]));
                 let chosen = s.current == Some(i);
                 let r = ui
                     .scope(|ui| {
-                        let r = ui.add(egui::Button::new(job).frame_when_inactive(chosen).selected(chosen).min_size(vec2(360.0, 0.0)));
+                        let r = ui.add(egui::Button::new(job).frame_when_inactive(chosen).selected(chosen).min_size(vec2(width - 20.0, 0.0)));
                         if let Some(page) = page {
                             ui.label(RichText::new(page).small().weak());
                         }
