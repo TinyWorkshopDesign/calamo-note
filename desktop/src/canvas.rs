@@ -3,9 +3,10 @@
 
 use crate::config::Drawing;
 use crate::gfx::{Draw, Gfx, GpuMesh, Place};
-use crate::tools::Tools;
-use notation_core::notebook::PageInfo;
-use notation_core::{Eraser, Mesh, Notebook, RawSample, StrokeStyle, mesh};
+use crate::tools::{Kind, TextStyle, Tools};
+use notation_core::geometry::Affine;
+use notation_core::notebook::{HANDLE_RADIUS, PageInfo, ROTATE_HANDLE_OFFSET, SELECTION_PADDING};
+use notation_core::{Color, Eraser, Mesh, Notebook, RawSample, StrokeStyle, TextBox, TextFrame, mesh};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -22,6 +23,12 @@ const HOLD_REACH: f32 = 3.0;
 const SECOND_FINGER: f64 = 0.25;
 /// Changes are written to the file once there are none for this long.
 const SAVE_AFTER: f64 = 0.6;
+/// Text being written goes in the notebook when nothing was typed for this long.
+const TEXT_SAVE_AFTER: f64 = 1.5;
+/// Screen points: a lasso shorter than this is a tap, which takes what it touches.
+const TAP: f32 = 4.0;
+/// Screen points around a point that reach what is there.
+const REACH: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
@@ -57,6 +64,31 @@ pub struct Frame {
 enum Gesture {
     Ink { page: usize, still: (f32, f32), since: f64, tried: bool },
     Erase { page: usize, last: (f32, f32), radius: f32, partial: bool },
+    /// Page points.
+    Lasso { page: usize, points: Vec<(f32, f32)> },
+    Drag { drag: Drag, start: (f32, f32) },
+}
+
+/// What part of the selection is taken.
+#[derive(Clone, Copy)]
+enum Drag {
+    Move,
+    /// Around the opposite corner.
+    Scale((f32, f32)),
+    /// Around the middle.
+    Rotate((f32, f32)),
+}
+
+/// A text box being written in.
+pub struct Editing {
+    pub text: TextBox,
+    /// Made now: its width follows what is written, up to `room` (page points).
+    pub fresh: bool,
+    pub room: f32,
+    /// When it was last changed and not put in the notebook yet.
+    pub changed: Option<f64>,
+    /// Letters selected in it (from, to); the same where the cursor is.
+    pub range: (usize, usize),
 }
 
 pub struct Canvas {
@@ -89,6 +121,14 @@ pub struct Canvas {
     papers: HashMap<String, Option<Arc<GpuMesh>>>,
     edited: Option<f64>,
     pub error: Option<String>,
+    /// Applied to the selection while it is dragged.
+    pub live: Affine,
+    selected_page: Option<String>,
+    selection_dirty: bool,
+    selection_mesh: Option<Arc<GpuMesh>>,
+    pub editing: Option<Editing>,
+    /// With all pages shown small: where each is, and what of it is in sight, in pixels.
+    pub thumbnails: Vec<(usize, [f32; 4], [f32; 4])>,
 }
 
 impl Canvas {
@@ -117,6 +157,12 @@ impl Canvas {
             papers: HashMap::new(),
             edited: None,
             error: None,
+            live: Affine::IDENTITY,
+            selected_page: None,
+            selection_dirty: false,
+            selection_mesh: None,
+            editing: None,
+            thumbnails: Vec::new(),
         };
         c.secure = notation_core::store::read_manifest(c.notebook.dir()).is_ok_and(|m| m.secure);
         c.refresh();
@@ -174,7 +220,12 @@ impl Canvas {
     }
 
     pub fn undo(&mut self, back: bool, time: f64) {
-        if self.gesture.is_none() && if back { self.notebook.undo() } else { self.notebook.redo() } {
+        if self.gesture.is_some() {
+            return;
+        }
+        self.finish_text(time);
+        self.clear_selection();
+        if if back { self.notebook.undo() } else { self.notebook.redo() } {
             self.edited(time);
         }
     }
@@ -272,7 +323,12 @@ impl Canvas {
         self.frames.iter().position(|f| x >= f.x && x <= f.x + f.width && y >= f.y && y <= f.y + f.height)
     }
 
-    fn on_page(&self, i: usize, x: f32, y: f32) -> (f32, f32) {
+    /// Screen points per page point.
+    fn points(&self) -> f32 {
+        self.view.scale / self.pixels
+    }
+
+    pub fn on_page(&self, i: usize, x: f32, y: f32) -> (f32, f32) {
         let f = &self.frames[i];
         ((x - self.view.x) / self.view.scale - f.x, (y - self.view.y) / self.view.scale - f.y)
     }
@@ -320,9 +376,25 @@ impl Canvas {
         }
         self.fingers.clear();
         self.hover = None;
-        let Some(page) = self.page_at(t.x, t.y).filter(|_| self.gesture.is_none()) else { return };
+        let Some(page) = self.page_at(t.x, t.y).filter(|_| self.gesture.is_none()) else {
+            if self.gesture.is_none() {
+                self.finish_text(t.time);
+            }
+            return;
+        };
+        if t.source != Source::Eraser && tools.kind == Kind::Text {
+            let p = self.on_page(page, t.x, t.y);
+            return self.write_at(page, p, &tools.text, t.time);
+        }
+        self.finish_text(t.time);
         let style = if t.source == Source::Eraser { None } else { self.style(tools) };
-        let gesture = if let Some(style) = style {
+        let gesture = if t.source != Source::Eraser && tools.kind == Kind::Lasso {
+            let p = self.on_page(page, t.x, t.y);
+            match self.grab(page, p) {
+                Some(drag) => Gesture::Drag { drag, start: p },
+                None => Gesture::Lasso { page, points: vec![p] },
+            }
+        } else if let Some(style) = style {
             self.notebook.begin_stroke(&self.pages[page].id, style);
             self.notebook.add_samples(&[self.sample(page, &t)]);
             self.active_changed = true;
@@ -365,6 +437,20 @@ impl Canvas {
                     *last = p;
                     self.hover = Some(t);
                 }
+                Gesture::Lasso { page, points } => {
+                    let p = self.on_page(*page, t.x, t.y);
+                    if points.last().is_none_or(|q| (q.0 - p.0).hypot(q.1 - p.1) * self.points() > 1.5) {
+                        points.push(p);
+                    }
+                }
+                Gesture::Drag { drag, start } => {
+                    if let Some(page) = self.selection_index() {
+                        let p = self.on_page(page, t.x, t.y);
+                        self.live = transform(*drag, *start, p);
+                        self.notebook.set_selection_transform(self.live);
+                        self.selection_dirty = true;
+                    }
+                }
             }
         }
         self.gesture = Some((source, gesture));
@@ -397,6 +483,26 @@ impl Canvas {
                 self.edited(t.time);
                 return true;
             }
+            Some((_, Gesture::Lasso { page, points })) => {
+                let id = self.pages[page].id.clone();
+                let length: f32 = points.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+                if length * self.points() < TAP {
+                    let reach = REACH / self.points();
+                    if !self.notebook.select_at(&id, points[0], reach, false) {
+                        self.notebook.clear_selection();
+                    }
+                } else {
+                    self.notebook.select_lasso(&id, &points, false);
+                }
+                self.selection_changed();
+            }
+            Some((_, Gesture::Drag { .. })) => {
+                self.live = Affine::IDENTITY;
+                if self.notebook.commit_selection_transform() {
+                    self.edited(t.time);
+                }
+                self.selection_changed();
+            }
             None => {}
         }
         false
@@ -413,6 +519,12 @@ impl Canvas {
             Some((_, Gesture::Erase { .. })) => {
                 self.notebook.end_group();
                 self.edited(time);
+            }
+            Some((_, Gesture::Lasso { .. })) => {}
+            Some((_, Gesture::Drag { .. })) => {
+                self.live = Affine::IDENTITY;
+                self.notebook.set_selection_transform(Affine::IDENTITY);
+                self.selection_changed();
             }
             None => {}
         }
@@ -482,11 +594,247 @@ impl Canvas {
             self.moved = time;
             wait(0.0);
         }
+        if let Some(changed) = self.editing.as_ref().and_then(|e| e.changed) {
+            let left = changed + TEXT_SAVE_AFTER - time;
+            if left <= 0.0 { self.save_text(time) } else { wait(left) }
+        }
         if let Some(edited) = self.edited.filter(|_| self.gesture.is_none()) {
             let left = edited + SAVE_AFTER - time;
             if left <= 0.0 { self.save() } else { wait(left) }
         }
         next
+    }
+
+    // MARK: - Selection
+
+    pub fn selection_index(&self) -> Option<usize> {
+        let id = self.notebook.selection_page()?;
+        self.pages.iter().position(|p| p.id == id)
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.notebook.selection_count() > 0
+    }
+
+    /// After the selection changed: its strokes leave or join the page.
+    pub fn selection_changed(&mut self) {
+        let now = self.notebook.selection_page().map(str::to_owned);
+        for id in [self.selected_page.take(), now.clone()].into_iter().flatten() {
+            self.meshes.remove(&id);
+        }
+        self.selected_page = now;
+        self.selection_dirty = true;
+    }
+
+    pub fn clear_selection(&mut self) {
+        if self.notebook.selection_page().is_some() {
+            self.notebook.clear_selection();
+            self.selection_changed();
+        }
+    }
+
+    /// Bounds of the selection as it is shown, in pixels.
+    pub fn selection_frame(&self) -> Option<[f32; 4]> {
+        let page = self.selection_index()?;
+        let b = self.notebook.selection_bounds()?;
+        let pad = SELECTION_PADDING / self.points();
+        let corners = [(b.min_x - pad, b.min_y - pad), (b.max_x + pad, b.min_y - pad), (b.max_x + pad, b.max_y + pad), (b.min_x - pad, b.max_y + pad)];
+        let place = self.place(page);
+        let pts: Vec<(f32, f32)> = corners.iter().map(|&c| self.live.apply(c)).map(|(x, y)| (place.x + x * place.scale, place.y + y * place.scale)).collect();
+        let (x0, x1) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let (y0, y1) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        Some([x0, y0, x1 - x0, y1 - y0])
+    }
+
+    /// The handle, corner or inside of the selection at a point of a page.
+    fn grab(&self, page: usize, p: (f32, f32)) -> Option<Drag> {
+        if self.selection_index() != Some(page) {
+            return None;
+        }
+        let b = self.notebook.selection_bounds()?;
+        let z = self.points();
+        let pad = SELECTION_PADDING / z;
+        let (x0, y0, x1, y1) = (b.min_x - pad, b.min_y - pad, b.max_x + pad, b.max_y + pad);
+        let reach = HANDLE_RADIUS * 2.2 / z;
+        let near = |q: (f32, f32)| (p.0 - q.0).hypot(p.1 - q.1) < reach;
+        let middle = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        if near((middle.0, y0 - ROTATE_HANDLE_OFFSET / z)) {
+            return Some(Drag::Rotate(middle));
+        }
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        if let Some(i) = corners.iter().position(|c| near(*c)) {
+            return Some(Drag::Scale(corners[(i + 2) % 4]));
+        }
+        (p.0 >= x0 && p.0 <= x1 && p.1 >= y0 && p.1 <= y1).then_some(Drag::Move)
+    }
+
+    /// Selects what is at a point (pixels), unless it is selected already. False if nothing is there.
+    pub fn take_at(&mut self, x: f32, y: f32) -> bool {
+        let Some(page) = self.page_at(x, y) else { return false };
+        let p = self.on_page(page, x, y);
+        if matches!(self.grab(page, p), Some(Drag::Move)) {
+            return true;
+        }
+        let id = self.pages[page].id.clone();
+        self.notebook.clear_selection();
+        let found = self.notebook.select_at(&id, p, REACH / self.points(), false);
+        self.selection_changed();
+        found
+    }
+
+    /// Everything on the page in the middle of the window.
+    pub fn select_all(&mut self) {
+        let Some(page) = self.pages.get(self.shown_page()) else { return };
+        let (w, h) = (page.paper.width, page.paper.height);
+        let id = page.id.clone();
+        self.notebook.select_lasso(&id, &[(-1.0, -1.0), (w + 1.0, -1.0), (w + 1.0, h + 1.0), (-1.0, h + 1.0)], false);
+        self.selection_changed();
+    }
+
+    pub fn copy(&mut self) -> Option<String> {
+        self.notebook.selection_json()
+    }
+
+    pub fn delete_selection(&mut self, time: f64) {
+        if self.notebook.delete_selection() {
+            self.selection_changed();
+            self.edited(time);
+        }
+    }
+
+    pub fn recolor(&mut self, color: u32, time: f64) {
+        if self.notebook.recolor_selection(Color(color)) {
+            self.selection_changed();
+            self.edited(time);
+        }
+    }
+
+    /// What was copied, centred at a point (pixels) or else in the middle of the page shown.
+    pub fn paste(&mut self, json: &str, at: Option<(f32, f32)>, time: f64) {
+        let (page, p) = match at.and_then(|(x, y)| Some((self.page_at(x, y)?, x, y))) {
+            Some((page, x, y)) => (page, self.on_page(page, x, y)),
+            None => {
+                let page = self.shown_page().min(self.pages.len().saturating_sub(1));
+                let Some(info) = self.pages.get(page) else { return };
+                (page, (info.paper.width / 2.0, info.paper.height / 2.0))
+            }
+        };
+        self.finish_text(time);
+        self.notebook.clear_selection();
+        let id = self.pages[page].id.clone();
+        if self.notebook.paste_json(&id, json, p) > 0 {
+            self.edited(time);
+        }
+        self.selection_changed();
+    }
+
+    pub fn duplicate(&mut self, time: f64) {
+        let (Some(page), Some(json), Some(b)) = (self.selection_index(), self.notebook.selection_json(), self.notebook.selection_bounds()) else { return };
+        let id = self.pages[page].id.clone();
+        self.notebook.paste_json(&id, &json, ((b.min_x + b.max_x) / 2.0 + 20.0, (b.min_y + b.max_y) / 2.0 + 20.0));
+        self.selection_changed();
+        self.edited(time);
+    }
+
+    /// The selected text boxes, as they are shown.
+    pub fn selected_texts(&self) -> Vec<TextBox> {
+        let ids = self.notebook.selection_text_ids();
+        self.pages.iter().flat_map(|p| &p.texts).filter(|t| ids.contains(&t.id)).cloned().collect()
+    }
+
+    /// Changes the selected text boxes, in one step to undo.
+    pub fn update_texts(&mut self, change: impl Fn(&TextBox) -> TextBox, time: f64) {
+        let texts = self.selected_texts();
+        self.notebook.begin_group();
+        let mut changed = false;
+        for t in &texts {
+            changed |= self.notebook.update_text(change(t));
+        }
+        self.notebook.end_group();
+        if changed {
+            self.selection_changed();
+            self.edited(time);
+        }
+    }
+
+    // MARK: - Text
+
+    /// The topmost text box at a point of a page.
+    pub fn text_at(&self, page: usize, p: (f32, f32)) -> Option<TextBox> {
+        let slack = 6.0 / self.points();
+        self.pages[page].texts.iter().rev().find(|t| t.frame.contains(p, slack)).cloned()
+    }
+
+    /// With the text tool: writes in the box there, or in a new one. While writing, a
+    /// tap elsewhere only ends it.
+    pub fn write_at(&mut self, page: usize, p: (f32, f32), style: &TextStyle, time: f64) {
+        let was = self.editing.is_some();
+        self.finish_text(time);
+        if let Some(text) = self.text_at(page, p) {
+            return self.open_text(text);
+        }
+        if was {
+            return;
+        }
+        let line = style.size * 1.25;
+        let room = (self.pages[page].paper.width - p.0 - 12.0).max(40.0);
+        let content = style.content();
+        let frame = TextFrame { x: (p.0 * 100.0) as i32, y: ((p.1 - line / 2.0) * 100.0) as i32, width: (room * 100.0) as i32, height: (line * 100.0) as i32, angle: 0 };
+        let text = TextBox { id: String::new(), page: self.pages[page].id.clone(), frame, content };
+        self.clear_selection();
+        self.notebook.begin_group();
+        self.editing = Some(Editing { text, fresh: true, room, changed: None, range: (0, 0) });
+    }
+
+    pub fn open_text(&mut self, text: TextBox) {
+        self.clear_selection();
+        self.notebook.begin_group();
+        let room = self.pages.iter().find(|p| p.id == text.page).map_or(200.0, |p| p.paper.width - text.frame.x as f32 / 100.0 - 12.0);
+        let end = text.content.text.chars().count();
+        self.editing = Some(Editing { text, fresh: false, room, changed: None, range: (end, end) });
+    }
+
+    /// Puts what is typed so far in the notebook.
+    pub fn save_text(&mut self, time: f64) {
+        let Some(e) = &mut self.editing else { return };
+        e.changed = None;
+        let blank = e.text.content.text.trim().is_empty();
+        if e.text.id.is_empty() {
+            if blank {
+                return;
+            }
+            match self.notebook.add_text(e.text.clone()) {
+                Some(id) => e.text.id = id,
+                None => return,
+            }
+        } else if blank || !self.notebook.update_text(e.text.clone()) {
+            return;
+        }
+        self.edited(time);
+    }
+
+    /// Closes the editor; a box left empty is deleted.
+    pub fn finish_text(&mut self, time: f64) {
+        if self.editing.is_none() {
+            return;
+        }
+        self.save_text(time);
+        let Some(e) = self.editing.take() else { return };
+        if !e.text.id.is_empty() && e.text.content.text.trim().is_empty() {
+            self.notebook.delete_text(&e.text.id);
+        }
+        self.notebook.end_group();
+        self.edited(time);
+    }
+
+    /// A tool was chosen: what belongs to another one ends.
+    pub fn tool_changed(&mut self, kind: Kind, time: f64) {
+        if kind != Kind::Text {
+            self.finish_text(time);
+        }
+        if kind != Kind::Lasso {
+            self.clear_selection();
+        }
     }
 
     // MARK: - Drawing
@@ -499,9 +847,13 @@ impl Canvas {
     pub fn draws(&mut self, gfx: &Gfx, tools: &Tools) -> Vec<Draw> {
         let mut out = Vec::new();
         let (scale, window) = (self.view.scale, self.size);
-        for i in 0..self.pages.len() {
-            let place = self.place(i);
-            let clip = [place.x, place.y, self.frames[i].width * scale, self.frames[i].height * scale];
+        let shown: Vec<(usize, Place, [f32; 4])> = if self.thumbnails.is_empty() {
+            (0..self.pages.len()).map(|i| (i, self.place(i), [self.place(i).x, self.place(i).y, self.frames[i].width * scale, self.frames[i].height * scale])).collect()
+        } else {
+            self.thumbnails.iter().filter(|t| t.0 < self.pages.len()).map(|&(i, r, c)| (i, Place { scale: r[2] / self.frames[i].width, x: r[0], y: r[1] }, c)).collect()
+        };
+        let small = !self.thumbnails.is_empty();
+        for (i, place, clip) in shown {
             if clip[1] > window.1 || clip[1] + clip[3] < 0.0 || clip[0] > window.0 || clip[0] + clip[2] < 0.0 {
                 continue;
             }
@@ -509,12 +861,34 @@ impl Canvas {
             let p = &page.paper;
             let key = format!("{:?} {} {} {:?} {}", page.template, p.width, p.height, p.color, p.spacing);
             let paper = self.papers.entry(key).or_insert_with(|| gfx.upload(&mesh::paper_mesh(page.template, p)));
-            out.extend(paper.clone().map(|mesh| Draw { mesh, place, ink: false, clip: None }));
+            out.extend(paper.clone().map(|mesh| Draw { mesh, place, ink: false, clip: small.then_some(clip) }));
             if self.meshes.get(&page.id).is_none_or(|m| m.0 != page.revision) {
                 let ink = gfx.upload(&self.notebook.page_mesh(&page.id));
                 self.meshes.insert(page.id.clone(), (page.revision, ink));
             }
             out.extend(self.meshes[&page.id].1.clone().map(|mesh| Draw { mesh, place, ink: true, clip: Some(clip) }));
+            if small {
+                continue;
+            }
+            if self.selected_page.as_deref() == Some(&page.id) {
+                if std::mem::take(&mut self.selection_dirty) {
+                    self.selection_mesh = gfx.upload(&self.notebook.selection_mesh());
+                }
+                out.extend(self.selection_mesh.clone().map(|mesh| Draw { mesh, place, ink: true, clip: Some(clip) }));
+                let outline = self.notebook.selection_outline_mesh(self.points());
+                out.extend(gfx.upload(&outline).map(|mesh| Draw { mesh, place, ink: false, clip: None }));
+            }
+            if let Some((_, Gesture::Lasso { page, points })) = &self.gesture {
+                if *page == i && points.len() > 1 {
+                    let z = self.points();
+                    let mut m = Mesh::new();
+                    let mut path = points.clone();
+                    path.push(points[0]);
+                    m.dashed_polyline(&path, 1.5 / z, 6.0 / z, 4.0 / z, Color(0x5A5A5EFF).packed_le());
+                    m.set_depth(0.0);
+                    out.extend(gfx.upload(&m).map(|mesh| Draw { mesh, place, ink: false, clip: Some(clip) }));
+                }
+            }
             if matches!(self.gesture, Some((_, Gesture::Ink { page, .. })) if page == i) {
                 if std::mem::take(&mut self.active_changed) {
                     self.active = gfx.upload(&self.notebook.active_mesh());
@@ -522,7 +896,7 @@ impl Canvas {
                 out.extend(self.active.clone().map(|mesh| Draw { mesh, place, ink: true, clip: Some(clip) }));
             }
         }
-        if let Some((page, mesh)) = self.tip(tools) {
+        if let Some((page, mesh)) = self.tip(tools).filter(|_| !small) {
             out.extend(gfx.upload(&mesh).map(|mesh| Draw { mesh, place: self.place(page), ink: false, clip: None }));
         }
         out
@@ -530,6 +904,9 @@ impl Canvas {
 
     /// Where the pen or the mouse would write: a dot like its ink, or the outline of the eraser.
     fn tip(&self, tools: &Tools) -> Option<(usize, Mesh)> {
+        if matches!(tools.kind, Kind::Lasso | Kind::Text) && self.hover.is_some_and(|t| t.source != Source::Eraser) {
+            return None;
+        }
         let t = self.hover.filter(|_| self.drawing.hover || self.gesture.is_some())?;
         let page = self.page_at(t.x, t.y)?;
         let (x, y) = self.on_page(page, t.x, t.y);
@@ -540,5 +917,27 @@ impl Canvas {
             None => m.ring(x, y, tools.eraser() * point, 1.5 * point, notation_core::Color(0x5A5A5EFF).packed_le()),
         }
         Some((page, m))
+    }
+}
+
+/// Of a selection dragged from `start` to `p` (page points).
+fn transform(drag: Drag, start: (f32, f32), p: (f32, f32)) -> Affine {
+    match drag {
+        Drag::Move => Affine::translation(p.0 - start.0, p.1 - start.1),
+        Drag::Scale(a) => {
+            let d0 = (start.0 - a.0).hypot(start.1 - a.1).max(0.01);
+            let s = ((p.0 - a.0).hypot(p.1 - a.1) / d0).max(0.05);
+            Affine { a: s, b: 0.0, c: 0.0, d: s, tx: a.0 * (1.0 - s), ty: a.1 * (1.0 - s) }
+        }
+        Drag::Rotate(c) => {
+            let mut angle = (p.1 - c.1).atan2(p.0 - c.0) - (start.1 - c.1).atan2(start.0 - c.0);
+            // Steps of 15° when close to one.
+            let step = std::f32::consts::PI / 12.0;
+            if (angle - (angle / step).round() * step).abs() < 0.05 {
+                angle = (angle / step).round() * step;
+            }
+            let (sin, cos) = angle.sin_cos();
+            Affine { a: cos, b: sin, c: -sin, d: cos, tx: c.0 - cos * c.0 + sin * c.1, ty: c.1 - sin * c.0 - cos * c.1 }
+        }
     }
 }

@@ -28,7 +28,16 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 - Sorting by last change, creation or title.
 - Opens notebooks, draws paper, ink and text boxes; writes with the four pens, the
   pencil and the highlighter; erases parts of strokes or whole ones; undoes and redoes;
-  adds, turns and deletes pages.
+  adds, duplicates, turns and deletes pages.
+- Text boxes (T): written where the page is touched, in a font, size, color, bold,
+  italic, underlined, struck, aligned and spaced as chosen, for all of a box or the
+  letters selected. Touched again, a box is edited.
+- The lasso (L): chooses ink and text boxes by drawing around them, or one by touching
+  it; what is chosen is moved, scaled from a corner, turned, recolored, cut, copied,
+  duplicated, pasted or deleted, from the bar over it or the right button.
+- All Pages: the pages small, to go to one, add, duplicate, turn, move or delete it.
+- Paper for each page (⋯ › Paper…): template, spacing, size, orientation and color,
+  for that page or all of them.
 - Settings (the gear, or Ctrl+,): the folder of the notebooks, which can be copied to
   another one; the password of secure notes, the time after which they lock once the
   window is left; the fonts of the interface and of the folders.
@@ -37,8 +46,8 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
   menu.
 - The menu of a notebook (⋯): shape recognition, the tip under the pointer, writing with
   one finger (two then scroll and zoom), back to the last pen after erasing.
-- Not yet: imported documents (PDF), writing text boxes, the lasso, search and
-  assistants, dragging notebooks onto folders, photo covers, another paper for a page.
+- Not yet: imported documents (PDF), search and assistants, dragging notebooks onto
+  folders, photo covers, lists in text boxes, the system clipboard.
 
 | | |
 | --- | --- |
@@ -49,10 +58,14 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 | Held still at the end of a stroke | makes it a clean shape |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
 | Ctrl +, Ctrl −, Ctrl 0 | zoom, whole width |
-| P, B, H, E | pen, pencil, highlighter, eraser |
+| P, B, H, E, L, T | pen, pencil, highlighter, eraser, lasso, text |
+| Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D | copy, cut, paste (where the pointer is), duplicate what the lasso chose |
+| Ctrl+A | choose all of the page |
+| Delete, Backspace | delete what the lasso chose |
+| Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined, while writing text |
 | Page Up, Page Down, Home, End, arrows | move |
 | Ctrl+N | new notebook, in the place shown |
-| Escape | in the list, stops choosing several |
+| Escape | stops writing text, choosing with the lasso, or choosing several in the list |
 | Ctrl+W | back to the list |
 | Ctrl+, | settings |
 
@@ -67,7 +80,9 @@ computer writes: it must not be copied to another one.
 | --- | --- |
 | `window.rs` | the window, and pens, fingers and keys as the system tells them |
 | `app.rs` | what is open and where pointers go: the page or the interface; each frame |
-| `canvas.rs` | an open notebook: view, writing, erasing, saving, what to draw |
+| `canvas.rs` | an open notebook: view, writing, erasing, the lasso, saving, what to draw |
+| `texts.rs` | text boxes: letters with their looks, and laying them out |
+| `page_ui.rs` | over the pages: text boxes, the bar of what is chosen, menus, All Pages, Paper |
 | `gfx.rs`, `ink.wgsl` | meshes of the core drawn with wgpu |
 | `library.rs` | a thread that reads the folder and draws covers; copying it elsewhere |
 | `folders.rs` | folders: names, levels, and what changing or deleting one does |

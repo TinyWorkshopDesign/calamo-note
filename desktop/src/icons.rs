@@ -24,6 +24,17 @@ pub enum Icon {
     Trash,
     Select,
     Sort,
+    Lasso,
+    Text,
+    AddPage,
+    Pages,
+    Scissors,
+    Copy,
+    Duplicate,
+    AlignLeft,
+    AlignCenter,
+    AlignRight,
+    Minus,
 }
 
 pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -113,6 +124,59 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             }
         }
         Icon::Check => line(&[(5.0, 12.5), (10.0, 17.5), (19.5, 6.5)]),
+        Icon::Lasso => {
+            let loop_: Vec<(f32, f32)> = (0..=28)
+                .map(|i| {
+                    let a = i as f32 / 28.0 * std::f32::consts::TAU;
+                    (12.0 + 8.0 * a.cos(), 9.5 + 5.5 * a.sin())
+                })
+                .collect();
+            painter.extend(Shape::dashed_line(&loop_.iter().map(|q| p(q.0, q.1)).collect::<Vec<_>>(), stroke, 2.6 * k, 1.8 * k));
+            line(&[(7.0, 13.5), (6.0, 17.0), (8.5, 20.5)]);
+        }
+        Icon::Text => {
+            closed(&[(3.5, 4.5), (20.5, 4.5), (20.5, 19.5), (3.5, 19.5)]);
+            line(&[(8.0, 8.5), (16.0, 8.5)]);
+            line(&[(12.0, 8.5), (12.0, 16.5)]);
+        }
+        Icon::AddPage => {
+            closed(&[(5.5, 3.5), (14.0, 3.5), (18.5, 8.0), (18.5, 20.5), (5.5, 20.5)]);
+            line(&[(14.0, 3.5), (14.0, 8.0), (18.5, 8.0)]);
+            line(&[(12.0, 10.5), (12.0, 17.5)]);
+            line(&[(8.5, 14.0), (15.5, 14.0)]);
+        }
+        Icon::Pages => {
+            closed(&[(8.0, 3.5), (20.5, 3.5), (20.5, 16.0), (8.0, 16.0)]);
+            line(&[(16.0, 16.0), (16.0, 20.5), (3.5, 20.5), (3.5, 8.0), (8.0, 8.0)]);
+        }
+        Icon::Scissors => {
+            painter.circle_stroke(p(7.0, 17.0), 3.0 * k, stroke);
+            painter.circle_stroke(p(17.0, 17.0), 3.0 * k, stroke);
+            line(&[(9.0, 14.8), (17.5, 3.5)]);
+            line(&[(15.0, 14.8), (6.5, 3.5)]);
+        }
+        Icon::Copy => {
+            closed(&[(8.5, 7.5), (19.5, 7.5), (19.5, 20.5), (8.5, 20.5)]);
+            line(&[(15.5, 7.5), (15.5, 3.5), (4.5, 3.5), (4.5, 16.5), (8.5, 16.5)]);
+        }
+        Icon::Duplicate => {
+            closed(&[(8.5, 7.5), (19.5, 7.5), (19.5, 20.5), (8.5, 20.5)]);
+            line(&[(15.5, 7.5), (15.5, 3.5), (4.5, 3.5), (4.5, 16.5), (8.5, 16.5)]);
+            line(&[(14.0, 11.0), (14.0, 17.0)]);
+            line(&[(11.0, 14.0), (17.0, 14.0)]);
+        }
+        Icon::AlignLeft | Icon::AlignCenter | Icon::AlignRight => {
+            for (i, w) in [16.0, 10.0, 16.0, 10.0].into_iter().enumerate() {
+                let y = 6.0 + i as f32 * 4.0;
+                let x = match icon {
+                    Icon::AlignLeft => 4.0,
+                    Icon::AlignCenter => 12.0 - w / 2.0,
+                    _ => 20.0 - w,
+                };
+                line(&[(x, y), (x + w, y)]);
+            }
+        }
+        Icon::Minus => line(&[(5.0, 12.0), (19.0, 12.0)]),
         Icon::Clock => {
             painter.circle_stroke(p(12.0, 12.0), 8.5 * k, stroke);
             line(&[(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)]);

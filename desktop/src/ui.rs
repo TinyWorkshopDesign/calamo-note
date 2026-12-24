@@ -3,12 +3,12 @@
 use crate::app::App;
 use crate::config;
 use crate::icons::{self, Icon};
-use crate::lang::tr;
+use crate::lang::{tr, tr_args};
+use crate::page_ui;
 use crate::library::Entry;
 use crate::settings;
 use crate::tools::{KINDS, Kind, PENS, Tools};
 use egui::{Align2, Color32, FontId, Frame, Margin, Rect, Response, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
-use notation_core::text::TextAlign;
 use std::path::PathBuf;
 
 pub const ACCENT: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
@@ -159,7 +159,11 @@ pub fn color_of(hex: &str) -> Color32 {
 // MARK: - Notebook
 
 fn notebook(app: &mut App, ui: &mut Ui) {
-    texts(app, ui);
+    if app.pages_shown {
+        return page_ui::pages(app, ui);
+    }
+    page_ui::texts(app, ui);
+    page_ui::editor(app, ui);
     let mut leaves = false;
     let window = ui.ctx().content_rect();
     let bar = egui::Area::new(egui::Id::unique("bar")).anchor(Align2::CENTER_TOP, vec2(0.0, 10.0)).order(egui::Order::Middle).show(ui.ctx(), |ui| {
@@ -167,7 +171,11 @@ fn notebook(app: &mut App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 leaves = icon_button(ui, Icon::Back, &tr("Notebooks"), true, false).clicked();
-                name(app, ui);
+                // In a narrow window the name goes, and the buttons of pages go in More.
+                let roomy = window.width() > 620.0;
+                if roomy {
+                    name(app, ui);
+                }
                 ui.separator();
                 tools(app, ui, window.width() > 700.0);
                 ui.separator();
@@ -179,24 +187,108 @@ fn notebook(app: &mut App, ui: &mut Ui) {
                     }
                 }
                 ui.separator();
-                more(app, ui);
+                more(app, ui, !roomy);
+                if roomy {
+                    if icon_button(ui, Icon::AddPage, &tr("Add Page After"), true, false).clicked() {
+                        add_page(app);
+                    }
+                    if icon_button(ui, Icon::Pages, &tr("All Pages"), true, false).clicked() {
+                        show_pages(app);
+                    }
+                }
             });
+            // The options of text, on a line of their own.
+            if app.config.settings.tools.kind == Kind::Text {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    page_ui::text_options(app, ui);
+                });
+            }
         });
     });
     app.bar_height = bar.response.rect.bottom();
     status(app, ui);
-    page_menu(app, ui);
+    page_ui::selection_bar(app, ui);
+    page_ui::page_menu(app, ui);
+    page_ui::paper_sheet(app, ui);
     if leaves {
         app.close();
     }
 }
 
 /// The menu of the notebook: renaming it, and how pens, the mouse and fingers write.
-fn more(app: &mut App, ui: &mut Ui) {
+fn add_page(app: &mut App) {
+    let time = app.time;
+    app.canvas.as_mut().into_iter().for_each(|c| page_ui::add_page(c, time));
+}
+
+fn show_pages(app: &mut App) {
+    let time = app.time;
+    app.canvas.as_mut().into_iter().for_each(|c| c.finish_text(time));
+    app.pages_shown = true;
+}
+
+fn more(app: &mut App, ui: &mut Ui, pages: bool) {
     let button = icon_button(ui, Icon::Ellipsis, &tr("More"), true, false);
     let mut renames = false;
+    let mut adds = false;
+    let mut shows = false;
     egui::Popup::menu(&button).gap(12.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(300.0);
+        let time = app.time;
+        if let Some(c) = &mut app.canvas {
+            let i = c.shown_page().min(c.pages.len().saturating_sub(1));
+            if let Some(page) = c.pages.get(i).cloned() {
+                ui.label(RichText::new(tr_args("Page %lld of %lld", &[&(i + 1).to_string(), &c.pages.len().to_string()])).small().weak());
+                if pages {
+                    for (text, asked) in [("Add Page After", &mut adds), ("All Pages", &mut shows)] {
+                        if ui.add(egui::Button::new(tr(text)).frame_when_inactive(false)).clicked() {
+                            *asked = true;
+                            ui.close();
+                        }
+                    }
+                }
+                let mut changed = false;
+                ui.menu_button(tr("Template"), |ui| {
+                    for (t, name) in crate::dialogs::TEMPLATES {
+                        if ui.selectable_label(page.template == t, tr(name)).clicked() {
+                            changed = c.notebook.set_page_template(&page.id, t);
+                        }
+                    }
+                });
+                if ui.add(egui::Button::new(tr("Paper…")).frame_when_inactive(false)).clicked() {
+                    app.paper_sheet = Some(page.id.clone());
+                    ui.close();
+                }
+                if page.background.is_some() {
+                    ui.menu_button(tr("Rotate"), |ui| {
+                        if ui.button(tr("Rotate Right")).clicked() {
+                            changed = c.notebook.rotate_page(&page.id, 1, false);
+                        }
+                        if ui.button(tr("Rotate Left")).clicked() {
+                            changed = c.notebook.rotate_page(&page.id, -1, false);
+                        }
+                    });
+                }
+                if ui.add(egui::Button::new(tr("Duplicate Page")).frame_when_inactive(false)).clicked() {
+                    if c.notebook.duplicate_page(&page.id).is_some() {
+                        c.edited(time);
+                        c.show_page(i + 1);
+                    }
+                    ui.close();
+                }
+                if c.pages.len() > 1 && ui.add(egui::Button::new(RichText::new(tr("Delete Page")).color(Color32::from_rgb(0xE5, 0x3B, 0x35))).frame_when_inactive(false)).clicked() {
+                    changed = c.notebook.delete_page(&page.id);
+                    ui.close();
+                }
+                if changed {
+                    c.edited(time);
+                }
+                ui.separator();
+            }
+        }
+        ui.label(RichText::new(tr("Notebook")).small().weak());
         if ui.add(egui::Button::new(tr("Rename…")).frame_when_inactive(false)).clicked() {
             renames = true;
             ui.close();
@@ -216,6 +308,12 @@ fn more(app: &mut App, ui: &mut Ui) {
     if renames {
         app.renaming = app.canvas.as_ref().map(|c| c.title.clone());
         ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::unique("rename now"), true));
+    }
+    if adds {
+        add_page(app);
+    }
+    if shows {
+        show_pages(app);
     }
 }
 
@@ -271,6 +369,7 @@ fn name(app: &mut App, ui: &mut Ui) {
 
 /// In narrow windows (not `wide`) colors and sizes are in the menu of the tool.
 fn tools(app: &mut App, ui: &mut Ui, wide: bool) {
+    let time = app.time;
     let tools = &mut app.config.settings.tools;
     for kind in KINDS {
         let icon = match kind {
@@ -278,14 +377,17 @@ fn tools(app: &mut App, ui: &mut Ui, wide: bool) {
             Kind::Pencil => Icon::Pencil,
             Kind::Highlighter => Icon::Highlighter,
             Kind::Eraser => Icon::Eraser,
+            Kind::Lasso => Icon::Lasso,
+            Kind::Text => Icon::Text,
         };
         let was = tools.kind == kind;
         let button = icon_button(ui, icon, &tr(kind.name()), true, was);
         if button.clicked() {
             tools.choose(kind);
+            app.canvas.as_mut().into_iter().for_each(|c| c.tool_changed(kind, time));
         }
         // Touched again, it shows what else there is.
-        if (matches!(kind, Kind::Pen | Kind::Eraser) || !wide) && was {
+        if (matches!(kind, Kind::Pen | Kind::Eraser) || !wide && !matches!(kind, Kind::Lasso | Kind::Text)) && was {
             egui::Popup::menu(&button).gap(12.0).show(|ui| {
                 ui.set_min_width(150.0);
                 match kind {
@@ -305,7 +407,7 @@ fn tools(app: &mut App, ui: &mut Ui, wide: bool) {
             });
         }
     }
-    if wide {
+    if wide && !matches!(tools.kind, Kind::Lasso | Kind::Text) {
         ui.separator();
         colors(tools, ui);
         if !tools.kind.colors().is_empty() {
@@ -361,77 +463,4 @@ fn status(app: &mut App, ui: &mut Ui) {
             });
         });
     });
-}
-
-fn page_menu(app: &mut App, ui: &mut Ui) {
-    let (Some(menu), Some(c)) = (&app.menu, &mut app.canvas) else { return };
-    let Some(page) = c.pages.get(menu.page).map(|p| p.id.clone()) else { return };
-    let mut done = false;
-    egui::Area::new(egui::Id::unique("page menu")).fixed_pos(menu.at).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
-        bubble(ui).show(ui, |ui| {
-            ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-                ui.set_max_width(210.0);
-                let mut item = |text: &str, enabled: bool| ui.add_enabled(enabled, egui::Button::new(tr(text)).frame_when_inactive(false)).clicked();
-                if item("Rotate Left", true) {
-                    done = c.notebook.rotate_page(&page, -1, false);
-                }
-                if item("Rotate Right", true) {
-                    done = c.notebook.rotate_page(&page, 1, false);
-                }
-                if item("Add Page After", true) {
-                    c.notebook.add_page_after(Some(&page), None);
-                    done = true;
-                }
-                if item("Delete Page", c.pages.len() > 1) {
-                    done = c.notebook.delete_page(&page);
-                }
-            });
-        });
-    });
-    if done {
-        c.edited(app.time);
-        app.menu = None;
-    }
-}
-
-/// Text boxes, to be read; and what can not be shown yet.
-fn texts(app: &App, ui: &Ui) {
-    let Some(c) = &app.canvas else { return };
-    let painter = ui.ctx().layer_painter(egui::LayerId::background());
-    let k = c.view.scale / ui.ctx().pixels_per_point();
-    let origin = vec2(c.view.x, c.view.y) / ui.ctx().pixels_per_point();
-    let window = ui.ctx().content_rect();
-    for (page, f) in c.pages.iter().zip(&c.frames) {
-        let rect = Rect::from_min_size((vec2(f.x, f.y) * k + origin).to_pos2(), vec2(f.width, f.height) * k);
-        if !rect.intersects(window) {
-            continue;
-        }
-        let painter = painter.with_clip_rect(rect.intersect(window));
-        if page.background.is_some() {
-            painter.text(rect.center_top() + vec2(0.0, 14.0 * k), Align2::CENTER_CENTER, tr("The document under this page is not shown here yet."), FontId::proportional(11.0 * k), Color32::GRAY);
-        }
-        for t in &page.texts {
-            let (f, text) = (&t.frame, &t.content);
-            let family = match text.font.as_str() {
-                "serif" => crate::fonts::serif(),
-                "monospaced" => egui::FontFamily::Monospace,
-                _ if text.bold => crate::fonts::sans_bold(),
-                _ => crate::fonts::sans(),
-            };
-            let [r, g, b, a] = text.color.rgba();
-            let size = text.size as f32 / 100.0 * k;
-            let mut job = egui::text::LayoutJob::simple(text.text.clone(), FontId::new(size, family), Color32::from_rgba_unmultiplied(r, g, b, a), f.width as f32 / 100.0 * k);
-            let (align, shift) = match text.align {
-                TextAlign::Left => (egui::Align::Min, 0.0),
-                TextAlign::Center => (egui::Align::Center, 0.5),
-                TextAlign::Right => (egui::Align::Max, 1.0),
-            };
-            job.halign = align;
-            let angle = (f.angle as f32 / 100.0).to_radians();
-            let (sin, cos) = angle.sin_cos();
-            let along = f.width as f32 / 100.0 * shift;
-            let at = rect.min + vec2(f.x as f32 / 100.0 + along * cos, f.y as f32 / 100.0 + along * sin) * k;
-            painter.add(egui::epaint::TextShape::new(at, painter.layout_job(job), Color32::BLACK).with_angle(angle));
-        }
-    }
 }
