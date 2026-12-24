@@ -264,7 +264,7 @@ fn items(app: &mut App, ui: &mut Ui, wide: bool, place: Place) {
     }
     if list.is_empty() {
         let (text, note) = match (&app.library.error, &place) {
-            (Some(error), _) => (error.clone(), String::new()),
+            (Some(error), _) => (tr(error), String::new()),
             (None, Place::Recents) => (tr("No Recent Notebooks"), String::new()),
             (None, Place::Favorites) => (tr("No Favorites"), tr("Choose Add to Favorites in the menu of a notebook, or drag it onto Favorites in the sidebar.")),
             (None, Place::Folder(_)) => (tr("Empty Folder"), String::new()),
@@ -570,7 +570,7 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
                 (detail, crate::fonts::folders_bold())
             }
             Item::Notebook(e) => {
-                app.covers.show(ui.painter(), cover, e, &name, &app.jobs);
+                app.covers.show(ui.painter(), cover, e, &name, &app.jobs, &app.fonts.on_pages);
                 if e.info.favorite && kind == Kind::Normal {
                     let star = Rect::from_center_size(cover.right_bottom() - vec2(18.0, 18.0), Vec2::splat(26.0));
                     ui.painter().circle_filled(star.center(), 14.0, Color32::from_black_alpha(90));

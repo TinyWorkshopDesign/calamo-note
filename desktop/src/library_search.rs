@@ -1,9 +1,11 @@
-//! Searching all notebooks at once: their titles, text boxes and imported
-//! documents. Runs in a thread of its own; what was read is kept for the next
+//! Searching all notebooks at once: their titles, text boxes, imported documents and
+//! handwriting that was read by another device. Runs in a thread of its own; what was read is kept for the next
 //! search, and the text of documents in the cache folder of this computer, as
 //! imported files never change.
 
 use crate::search::{around, find};
+use crate::written;
+use notation_core::recognized::{self, Reading};
 use notation_core::{Notebook, vault};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -50,14 +52,21 @@ pub enum News {
     Done { generation: u64 },
 }
 
-/// What can be searched in a notebook: per page, its id and its texts.
-type Contents = Vec<(String, Vec<String>)>;
+/// What can be searched in a page.
+struct Contents {
+    texts: Vec<String>,
+    /// Lines of handwriting, each with its different readings.
+    written: Vec<Vec<Reading>>,
+}
+
+/// When a notebook was last changed, and the state of what was read in it.
+type Stamp = (u64, Vec<(String, u64)>);
 
 pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, Receiver<News>) {
     let (jobs, inbox) = channel::<Job>();
     let (outbox, news) = channel();
     std::thread::spawn(move || {
-        let mut known: HashMap<PathBuf, (u64, Contents)> = HashMap::new();
+        let mut known: HashMap<PathBuf, (Stamp, Vec<Contents>)> = HashMap::new();
         let mut documents: HashMap<String, Vec<String>> = HashMap::new();
         let mut next: Option<Job> = None;
         loop {
@@ -84,18 +93,19 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
                 if shown >= LIMIT {
                     continue;
                 }
-                let fresh = known.get(dir).is_some_and(|k| k.0 == *modified);
+                let stamp = (*modified, recognized::stamp(dir));
+                let fresh = known.get(dir).is_some_and(|k| k.0 == stamp);
                 if *secure {
-                    known.insert(dir.clone(), (*modified, Contents::new()));
+                    known.insert(dir.clone(), (stamp, Vec::new()));
                 } else if !fresh {
                     let Some(contents) = read(dir, &device, &mut documents) else { continue };
-                    known.insert(dir.clone(), (*modified, contents));
+                    known.insert(dir.clone(), (stamp, contents));
                 }
                 let contents = &known[dir].1;
                 let in_title = !find(title, &job.query).is_empty();
                 let mut matches = Vec::new();
-                'pages: for (page, (_, texts)) in contents.iter().enumerate() {
-                    for text in texts {
+                'pages: for (page, on_page) in contents.iter().enumerate() {
+                    for text in &on_page.texts {
                         for range in find(text, &job.query) {
                             if shown + matches.len() >= LIMIT {
                                 break 'pages;
@@ -103,6 +113,13 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
                             let (before, found, after) = around(text, range);
                             matches.push(Match { page, before, found, after });
                         }
+                    }
+                    let lines: Vec<Vec<&Reading>> = on_page.written.iter().map(|l| l.iter().collect()).collect();
+                    for w in written::find_written(&lines, &job.query) {
+                        if shown + matches.len() >= LIMIT {
+                            break 'pages;
+                        }
+                        matches.push(Match { page, before: w.before, found: w.found, after: w.after });
                     }
                 }
                 if in_title || !matches.is_empty() {
@@ -121,8 +138,10 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
 }
 
 /// The texts of a notebook, page by page.
-fn read(dir: &Path, device: &str, documents: &mut HashMap<String, Vec<String>>) -> Option<Contents> {
-    let info = Notebook::open(dir, device).ok()?.info();
+fn read(dir: &Path, device: &str, documents: &mut HashMap<String, Vec<String>>) -> Option<Vec<Contents>> {
+    let notebook = Notebook::open(dir, device).ok()?;
+    let info = notebook.info();
+    let read = if notebook.is_secure() { Default::default() } else { written::load(dir) };
     Some(
         info.pages
             .iter()
@@ -130,11 +149,15 @@ fn read(dir: &Path, device: &str, documents: &mut HashMap<String, Vec<String>>) 
                 let mut texts: Vec<String> = Vec::new();
                 if let Some(bg) = &p.background {
                     if let Some(pages) = document_text(dir, &bg.asset, documents) {
-                        texts.extend(pages.get(bg.page as usize).cloned());
+                        let own = pages.get(bg.page as usize).cloned().unwrap_or_default();
+                        let scan = read.scan(&bg.asset, bg.page, p.rotation / 90 % 4).filter(|r| written::is_scan(&own) && !r.text.is_empty());
+                        texts.push(scan.map_or(own, |r| r.text.clone()));
                     }
                 }
                 texts.extend(p.texts.iter().map(|t| t.content.text.clone()));
-                (p.id.clone(), texts)
+                let lines = if read.is_empty() { Vec::new() } else { written::keys(&notebook, p) };
+                let written = lines.into_iter().filter_map(|key| read.line(key)).map(|l| l.into_iter().cloned().collect()).collect();
+                Contents { texts, written }
             })
             .collect(),
     )

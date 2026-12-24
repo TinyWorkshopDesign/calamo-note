@@ -43,7 +43,7 @@ fn red() -> Color32 {
 // MARK: - Text boxes
 
 /// A text box drawn on a page at `origin` (points of the screen), `k` points per page point.
-fn draw_text(painter: &egui::Painter, t: &TextBox, origin: Pos2, k: f32, fonts: &BTreeSet<String>) {
+pub fn draw_text(painter: &egui::Painter, t: &TextBox, origin: Pos2, k: f32, fonts: &BTreeSet<String>) {
     let (f, content) = (&t.frame, &t.content);
     let width = f.width as f32 / 100.0;
     let job = texts::job(content, width, k, fonts);
