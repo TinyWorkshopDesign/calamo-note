@@ -189,6 +189,13 @@ pub fn first_page(bytes: Vec<u8>, size: (u32, u32)) -> Option<Vec<u8>> {
     Some(draw(page, 0, page.render_dimensions(), size))
 }
 
+/// A page of a document that is not kept open, turned and on its paper (see `Picture`).
+pub fn page_picture(bytes: Vec<u8>, page: u32, turns: u32, paper: (f32, f32), size: (u32, u32)) -> Option<Vec<u8>> {
+    let pdf = Pdf::new(bytes).ok()?;
+    let page = pdf.pages().get(page as usize)?;
+    Some(draw(page, turns, paper, size))
+}
+
 /// The whole text of each page of a document, for searching many notebooks.
 pub fn texts(bytes: Vec<u8>) -> Option<Vec<String>> {
     let pdf = Pdf::new(bytes).ok()?;

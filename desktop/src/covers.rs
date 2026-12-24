@@ -3,10 +3,10 @@
 
 use crate::fonts;
 use crate::gfx::{Draw, Gfx, Place};
-use crate::library::{Entry, Job, Library};
+use crate::library::{Entry, FirstPage, Job, Library};
 use egui::{Align, Color32, ColorImage, FontFamily, FontId, Galley, Painter, Pos2, Rect, TextureHandle, TextureId, Vec2, pos2, vec2};
 use notation_core::cover::{self, CoverImage, TitleArea};
-use notation_core::{Cover, Mesh};
+use notation_core::Cover;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -23,8 +23,8 @@ enum Picture {
     /// It could not be drawn.
     Missing,
     Cover { texture: TextureHandle, area: TitleArea },
-    /// Width over height of the page.
-    Page { id: TextureId, shape: f32 },
+    /// Width over height of the page; whether all that is on it was there.
+    Page { id: TextureId, shape: f32, is_complete: bool },
 }
 
 struct Item {
@@ -52,7 +52,8 @@ fn key(e: &Entry, title: &str, width: usize) -> String {
         format!("{} {} {} {} {width} {title}", e.info.id, c.design, c.color, c.label)
     } else {
         let page = e.info.pages.first();
-        format!("{} page r{} {:?} {width}", e.info.id, page.map_or(0, |p| p.revision ^ p.ink), page.map(|p| (p.template, p.stroke_count)))
+        let document = page.and_then(|p| p.background.as_ref().map(|b| format!("{}:{}:{}", b.asset, b.page, p.rotation)));
+        format!("{} page r{} {:?} {document:?} {width}", e.info.id, page.map_or(0, |p| p.revision ^ p.ink), page.map(|p| (p.template, p.stroke_count)))
     }
 }
 
@@ -70,7 +71,7 @@ impl Covers {
                 let _ = jobs.send(job);
                 Item { title, picture: Picture::Asked, fonts }
             } else {
-                let _ = jobs.send(Job::FirstPage { key, dir: e.dir.clone() });
+                let _ = jobs.send(Job::FirstPage { key, dir: e.dir.clone(), width });
                 Item { title: None, picture: Picture::Asked, fonts }
             }
         });
@@ -92,7 +93,7 @@ impl Covers {
                     t.draw(painter, rect, area);
                 }
             }
-            Picture::Page { id, shape } => {
+            Picture::Page { id, shape, .. } => {
                 let size = if rect.width() / shape <= rect.height() { vec2(rect.width(), rect.width() / shape) } else { vec2(rect.height() * shape, rect.height()) };
                 let page = Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, rect.bottom() - size.y), size);
                 painter.image(*id, page, all, Color32::WHITE);
@@ -112,15 +113,13 @@ impl Covers {
         };
     }
 
-    pub fn page_drawn(&mut self, gfx: &mut Gfx, renderer: &mut egui_wgpu::Renderer, key: &str, meshes: Option<(Mesh, Mesh, (f32, f32))>) {
+    pub fn page_drawn(&mut self, gfx: &mut Gfx, renderer: &mut egui_wgpu::Renderer, key: &str, page: Option<FirstPage>) {
         let Some(item) = self.items.get_mut(key) else { return };
-        let Some((paper, ink, page)) = meshes else {
+        let Some(page) = page else {
             item.picture = Picture::Missing;
             return;
         };
-        let width = key.rsplit(' ').next().and_then(|w| w.parse().ok()).unwrap_or(300.0f32);
-        let scale = (width / page.0).min(width * TALL / page.1);
-        let size = ((page.0 * scale).round().max(1.0) as u32, (page.1 * scale).round().max(1.0) as u32);
+        let size = page.pixels;
         let texture = gfx.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
@@ -132,14 +131,15 @@ impl Covers {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
-        let place = Place { scale, x: 0.0, y: 0.0 };
-        let draws: Vec<Draw> = [(paper, false), (ink, true)]
+        let place = Place { scale: size.0 as f32 / page.size.0, x: 0.0, y: 0.0 };
+        let document = page.document.as_ref().and_then(|d| gfx.upload_image(d, size, [0.0, 0.0, page.size.0, page.size.1]));
+        let draws: Vec<Draw> = [(gfx.upload(&page.paper), false), (document, false), (gfx.upload(&page.ink), true)]
             .into_iter()
-            .filter_map(|(m, ink)| Some(Draw { mesh: gfx.upload(&m)?, place, ink, clip: None }))
+            .filter_map(|(mesh, ink)| Some(Draw { mesh: mesh?, place, ink, clip: None }))
             .collect();
         gfx.render(&view, size, [1.0; 3], &draws, None);
         let id = renderer.register_native_texture(&gfx.device, &view, wgpu::FilterMode::Linear);
-        item.picture = Picture::Page { id, shape: page.0 / page.1 };
+        item.picture = Picture::Page { id, shape: page.size.0 / page.size.1, is_complete: page.is_complete };
     }
 
     /// Fonts were given to egui again.
@@ -154,7 +154,8 @@ impl Covers {
         let plain = |k: &str| -> String { k.split(' ').filter(|p| p.parse::<usize>().is_err()).collect::<Vec<_>>().join(" ") };
         let keys: std::collections::HashSet<String> = keys.iter().map(|k| plain(k)).collect();
         self.items.retain(|k, item| {
-            let stays = keys.contains(&plain(k));
+            // One without its document is drawn again: it may be there now.
+            let stays = keys.contains(&plain(k)) && !matches!(item.picture, Picture::Page { is_complete: false, .. });
             if let (false, Picture::Page { id, .. }) = (stays, &item.picture) {
                 renderer.free_texture(id);
             }

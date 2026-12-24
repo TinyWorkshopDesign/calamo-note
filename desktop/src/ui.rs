@@ -368,7 +368,7 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
             ] {
                 toggle(ui, on, &tr(name), &tr(note));
             }
-            ui.label(RichText::new(tr("Two-finger tap: undo · Three-finger tap: redo")).small().weak());
+            ui.add(egui::Label::new(RichText::new(tr("Two-finger tap: undo · Three-finger tap: redo")).small().weak()).halign(egui::Align::Min));
         });
     });
     if renames {
