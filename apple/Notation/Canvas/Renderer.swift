@@ -168,34 +168,28 @@ final class GPUMesh {
     }
 }
 
-/// Pipelines and render targets. Meshes are drawn with 4x MSAA; ink uses a
-/// depth test so overlapping triangles of one stroke never blend twice.
-final class Renderer {
-    let device: MTLDevice
-    let queue: MTLCommandQueue
-    let sampleCount: Int
-    private let flatPipeline: MTLRenderPipelineState
-    private let inkPipeline: MTLRenderPipelineState
-    private let quadPipeline: MTLRenderPipelineState
-    /// For textures with transparency (premultiplied).
-    private let overlayPipeline: MTLRenderPipelineState
-    private let noDepth: MTLDepthStencilState
-    private let depthLess: MTLDepthStencilState
-    /// Paper tooth heights for the pencil (see `PaperTexture`).
-    private let paper: MTLTexture
-    private var msaaTexture: MTLTexture?
-    private var depthTexture: MTLTexture?
+/// What every renderer has in common: made once, as compiling the shaders and growing the
+/// paper take a while.
+private struct Pipelines {
+    static let shared = Pipelines()
 
-    static let colorFormat = MTLPixelFormat.bgra8Unorm
-    static let depthFormat = MTLPixelFormat.depth32Float
+    let device: MTLDevice
+    let sampleCount: Int
+    let flat: MTLRenderPipelineState
+    let ink: MTLRenderPipelineState
+    let quad: MTLRenderPipelineState
+    /// For textures with transparency (premultiplied).
+    let overlay: MTLRenderPipelineState
+    let noDepth: MTLDepthStencilState
+    let depthLess: MTLDepthStencilState
+    /// Paper tooth heights for the pencil (see `PaperTexture`).
+    let paper: MTLTexture
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice(),
-              let queue = device.makeCommandQueue(),
               let library = try? device.makeLibrary(source: shaderSource, options: nil)
         else { return nil }
         self.device = device
-        self.queue = queue
         let samples = device.supportsTextureSampleCount(4) ? 4 : 1
         sampleCount = samples
 
@@ -232,8 +226,8 @@ final class Renderer {
             return try? device.makeRenderPipelineState(descriptor: d)
         }
         guard let flat = pipeline(), let ink = pipeline() else { return nil }
-        flatPipeline = flat
-        inkPipeline = ink
+        self.flat = flat
+        self.ink = ink
         let qd = MTLRenderPipelineDescriptor()
         qd.vertexFunction = library.makeFunction(name: "quad_vertex")
         qd.fragmentFunction = library.makeFunction(name: "quad_fragment")
@@ -241,7 +235,7 @@ final class Renderer {
         qd.depthAttachmentPixelFormat = Renderer.depthFormat
         qd.colorAttachments[0].pixelFormat = Renderer.colorFormat
         guard let quad = try? device.makeRenderPipelineState(descriptor: qd) else { return nil }
-        quadPipeline = quad
+        self.quad = quad
         let qa = qd.colorAttachments[0]!
         qa.isBlendingEnabled = true
         qa.sourceRGBBlendFactor = .one
@@ -249,7 +243,7 @@ final class Renderer {
         qa.sourceAlphaBlendFactor = .one
         qa.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         guard let overlay = try? device.makeRenderPipelineState(descriptor: qd) else { return nil }
-        overlayPipeline = overlay
+        self.overlay = overlay
 
         let nd = MTLDepthStencilDescriptor()
         nd.depthCompareFunction = .always
@@ -264,6 +258,39 @@ final class Renderer {
         noDepth = n
         depthLess = l
     }
+}
+
+/// Pipelines and render targets. Meshes are drawn with 4x MSAA; ink uses a
+/// depth test so overlapping triangles of one stroke never blend twice.
+final class Renderer {
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    let sampleCount: Int
+    private let flatPipeline: MTLRenderPipelineState
+    private let inkPipeline: MTLRenderPipelineState
+    private let quadPipeline: MTLRenderPipelineState
+    /// For textures with transparency (premultiplied).
+    private let overlayPipeline: MTLRenderPipelineState
+    private let noDepth: MTLDepthStencilState
+    private let depthLess: MTLDepthStencilState
+    /// Paper tooth heights for the pencil (see `PaperTexture`).
+    private let paper: MTLTexture
+    private var msaaTexture: MTLTexture?
+    private var depthTexture: MTLTexture?
+
+    static let colorFormat = MTLPixelFormat.bgra8Unorm
+    static let depthFormat = MTLPixelFormat.depth32Float
+
+    init?() {
+        // A queue of its own: the pictures of the list do not hold up the page.
+        guard let p = Pipelines.shared, let queue = p.device.makeCommandQueue() else { return nil }
+        (device, self.queue, sampleCount) = (p.device, queue, p.sampleCount)
+        (flatPipeline, inkPipeline, quadPipeline, overlayPipeline) = (p.flat, p.ink, p.quad, p.overlay)
+        (noDepth, depthLess, paper) = (p.noDepth, p.depthLess, p.paper)
+    }
+
+    /// Makes ready what the first renderer would wait for. Call off the main thread.
+    static func prepare() { _ = Pipelines.shared }
 
     private func ensureTargets(width: Int, height: Int) {
         if let t = depthTexture, t.width == width, t.height == height { return }

@@ -289,6 +289,8 @@ for Notation alone in the system settings.
 | `-showFonts YES`, `-showColors YES` | open the fonts or the colors in the options of the text |
 | `-testWrite <n>` | write in the n-th text box of the page (0: in a new one) |
 | `-testSpeed YES` | write how long the canvas takes for each movement of the mouse in `speed.txt`, in the caches folder |
+| `-testSmooth YES` | scroll, zoom and write in the open notebook, and say in `smooth.txt`, in the caches folder, how many frames a second there were |
+| `-testPassword YES\|plain` | with `-showPlace secure` and no password yet: the same while writing one, `plain` in an ordinary field first |
 | `-testMouse YES` | show the arrow as if a mouse were connected |
 | `-logPointer YES` | print what the system says about mice being connected |
 | `-testClicks YES` | click with the arrow on two text boxes, and start an area |
@@ -361,6 +363,12 @@ for Notation alone in the system settings.
 - Its simulator comes with Xcode 27.1 and later. In UI tests `XCUIDevice.shared.hinge` folds
   it. With it open, take coordinates from an element on the canvas: the frame of the app is
   not turned with the display, and touches fall outside.
+
+- Speed is measured on a real iPhone, with `-testSmooth` (`UI/SmoothTest.swift`) and a Release
+  build: the simulator hides what is slow. More than 60 frames a second take
+  `CADisableMinimumFrameDurationOnPhone` in the Info.plist. The canvas is drawn once per
+  frame, when the layer is laid out: call `renderInput()`, never `render()`, for what comes
+  many times a frame.
 
 ## Tools
 
