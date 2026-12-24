@@ -122,7 +122,7 @@ private struct ServiceSection: View {
         } header: {
             Text("Search").appFont(.subheadline)
         } footer: {
-            Text("A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Notation is closed. Secure notes stay out of it.")
+            Text("A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Notation is closed. It also keeps your notebooks the same in the second folder, if you chose one. Secure notes stay out of it.")
                 .appFont(.footnote)
         }
         // It can be allowed or turned off in the settings of the system meanwhile.

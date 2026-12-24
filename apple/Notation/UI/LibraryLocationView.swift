@@ -92,6 +92,7 @@ struct LibraryLocationView: View {
 /// The second folder where the notebooks are kept too.
 private struct LibraryCopySection: View {
     @ObservedObject private var copy = LibraryCopy.shared
+    @ObservedObject private var service = SearchService.shared
     @State private var picking = false
     @State private var picked: URL?
 
@@ -107,6 +108,12 @@ private struct LibraryCopySection: View {
                         ProgressView()
                     }
                 }
+                Toggle("Also While Notation Is Closed", isOn: Binding(get: { service.isOn }, set: { service.set($0) }))
+                if service.needsApproval {
+                    Text("The Mac asks you to allow it: turn on Notation in Login Items.")
+                    Button("Open System Settings") { service.openSystemSettings() }
+                }
+                if let error = service.error { Text(error).foregroundStyle(.red) }
                 Button("Stop Keeping Them There", role: .destructive) { copy.forget() }
             } else {
                 Button("Choose Folder…") { picking = true }
@@ -124,9 +131,12 @@ private struct LibraryCopySection: View {
         } header: {
             Text("Also in Another Folder")
         } footer: {
-            Text("Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Notation is open, or its search is always ready. Secure notes are left out.")
+            Text("Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Notation is open; also while it is closed with its service, the one that keeps search ready. Secure notes are left out.")
                 .appFont(.footnote)
         }
+        // It can be allowed or turned off in the settings of the system meanwhile.
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("NSApplicationDidBecomeActiveNotification"))) { _ in service.look() }
+        .onAppear { service.look() }
     }
 }
 #endif
