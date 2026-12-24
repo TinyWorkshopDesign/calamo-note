@@ -204,11 +204,36 @@ fn append_ops_to<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>], key:
 pub(crate) fn replace(dest: &Path, content: &mut dyn Read) -> io::Result<()> {
     let dir = dest.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid destination"))?;
     fs::create_dir_all(dir)?;
-    let part = dir.join(format!(".{}.part", dest.file_name().unwrap_or_default().to_string_lossy()));
+    // With a name Syncthing takes for one of its own and does not send: files that come
+    // and go at every change would end up as conflicts.
+    let part = dir.join(format!(".syncthing.notation-{}.tmp", dest.file_name().unwrap_or_default().to_string_lossy()));
     let mut f = File::create(&part)?;
     io::copy(content, &mut f)?;
     f.flush()?;
     f.sync_all()?;
     drop(f);
     fs::rename(&part, dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_being_replaced_is_not_sent_by_syncthing() {
+        struct Look<'a>(&'a Path, Vec<String>);
+        impl Read for Look<'_> {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                self.1 = fs::read_dir(self.0)?.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+                Ok(0)
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("notation-replace-{}", std::process::id()));
+        let mut look = Look(&dir, Vec::new());
+        replace(&dir.join("aaaa.jsonl"), &mut look).unwrap();
+        assert!(look.1.iter().any(|n| n.starts_with(".syncthing.") && n.ends_with(".tmp")));
+        assert!(look.1.iter().all(|n| device_of_log(n).is_none()));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
