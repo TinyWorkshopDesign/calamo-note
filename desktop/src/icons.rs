@@ -35,6 +35,9 @@ pub enum Icon {
     AlignCenter,
     AlignRight,
     Minus,
+    Search,
+    Up,
+    Down,
 }
 
 pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -200,6 +203,12 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(12.5, 15.5), (16.0, 19.0), (19.5, 15.5)]);
         }
         Icon::Chevron => line(&[(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)]),
+        Icon::Search => {
+            painter.circle_stroke(p(10.5, 10.5), 6.0 * k, stroke);
+            line(&[(15.0, 15.0), (20.0, 20.0)]);
+        }
+        Icon::Up => line(&[(5.5, 15.0), (12.0, 8.5), (18.5, 15.0)]),
+        Icon::Down => line(&[(5.5, 9.0), (12.0, 15.5), (18.5, 9.0)]),
     }
 }
 

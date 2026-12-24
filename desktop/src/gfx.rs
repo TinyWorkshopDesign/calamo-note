@@ -25,6 +25,8 @@ pub struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+    /// Drawn with this picture.
+    image: Option<wgpu::BindGroup>,
 }
 
 /// A mesh to draw in the next frame.
@@ -59,6 +61,9 @@ pub struct Gfx {
     pub present_adapter: wgpu::Adapter,
     flat: wgpu::RenderPipeline,
     ink: wgpu::RenderPipeline,
+    image: wgpu::RenderPipeline,
+    image_layout: wgpu::BindGroupLayout,
+    image_sampler: wgpu::Sampler,
     uniform_layout: wgpu::BindGroupLayout,
     paper: wgpu::BindGroup,
     uniforms: (wgpu::Buffer, wgpu::BindGroup),
@@ -128,13 +133,13 @@ impl Gfx {
             ..Default::default()
         });
         let blend = |src_factor| wgpu::BlendComponent { src_factor, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
-        let pipeline = |ink: bool| {
+        let pipeline = |ink: bool, image: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(if ink { "ink" } else { "flat" }),
+                label: Some(if image { "image" } else if ink { "ink" } else { "flat" }),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("mesh_vertex"),
+                    entry_point: Some(if image { "image_vertex" } else { "mesh_vertex" }),
                     compilation_options: Default::default(),
                     buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: size_of::<Vertex>() as u64,
@@ -153,7 +158,7 @@ impl Gfx {
                 multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("mesh_fragment"),
+                    entry_point: Some(if image { "image_fragment" } else { "mesh_fragment" }),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
@@ -165,7 +170,7 @@ impl Gfx {
                 cache: None,
             })
         };
-        let (flat, ink) = (pipeline(false), pipeline(true));
+        let (flat, ink, image) = (pipeline(false, false), pipeline(true, false), pipeline(false, true));
 
         let size = wgpu::Extent3d { width: PAPER_SIZE, height: PAPER_SIZE, depth_or_array_layers: 1 };
         let texture = device.create_texture_with_data(
@@ -198,10 +203,15 @@ impl Gfx {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
             ],
         });
+        let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let uniforms = uniform_buffer(&device, &uniform_layout, 64);
         let info = adapter.get_info();
         let name = format!("{} ({:?})", info.name, info.backend);
-        Ok(Gfx { device, queue, format, adapter: name, present_adapter: adapter, flat, ink, uniform_layout, paper, uniforms, targets: None })
+        Ok(Gfx { device, queue, format, adapter: name, present_adapter: adapter, flat, ink, image, image_layout: paper_layout, image_sampler, uniform_layout, paper, uniforms, targets: None })
     }
 
     /// None for an empty mesh.
@@ -216,7 +226,48 @@ impl Gfx {
             vertices: make(bytes, wgpu::BufferUsages::VERTEX),
             indices: make(bytemuck::cast_slice(&mesh.indices), wgpu::BufferUsages::INDEX),
             count: mesh.indices.len() as u32,
+            image: None,
         }))
+    }
+
+    /// A picture (RGBA, not premultiplied, `size` pixels) covering `rect` (points: x, y, width, height).
+    pub fn upload_image(&self, pixels: &[u8], size: (u32, u32), rect: [f32; 4]) -> Option<Arc<GpuMesh>> {
+        if size.0 == 0 || size.1 == 0 || pixels.len() != (size.0 * size.1 * 4) as usize {
+            return None;
+        }
+        let most = self.device.limits().max_texture_dimension_2d;
+        if size.0 > most || size.1 > most {
+            return None;
+        }
+        let texture = self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("picture"),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            pixels,
+        );
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.image_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.image_sampler) },
+            ],
+        });
+        let [x, y, w, h] = rect;
+        let corner = |px: f32, py: f32, u: f32, v: f32| Vertex { x: px, y: py, z: 0.5, color: 0, material: 0, edge: u, texture_scale: v };
+        let vertices = [corner(x, y, 0.0, 0.0), corner(x + w, y, 1.0, 0.0), corner(x + w, y + h, 1.0, 1.0), corner(x, y + h, 0.0, 1.0)];
+        let mut mesh = self.upload(&Mesh { vertices: vertices.to_vec(), indices: vec![0, 1, 2, 0, 2, 3] })?;
+        Arc::get_mut(&mut mesh)?.image = Some(group);
+        Some(mesh)
     }
 
     fn prepare(&mut self, size: (u32, u32), draws: &[Draw]) {
@@ -255,9 +306,31 @@ impl Gfx {
 
     /// Draws a frame: the meshes over `clear` (sRGB), then the interface. One of them there must be.
     pub fn render(&mut self, target: &wgpu::TextureView, size: (u32, u32), clear: [f64; 3], draws: &[Draw], overlay: Option<Overlay>) {
+        self.render_over(target, size, wgpu::Color { r: clear[0], g: clear[1], b: clear[2], a: 1.0 }, draws, overlay);
+    }
+
+    /// Meshes alone in a picture `size` pixels large, RGBA not premultiplied;
+    /// `transparent`: where nothing is drawn, else on white.
+    pub fn draw_picture(&mut self, size: (u32, u32), draws: &[Draw], transparent: bool) -> Result<Vec<u8>, String> {
+        let texture = self.picture(size);
+        let clear = if transparent { wgpu::Color::TRANSPARENT } else { wgpu::Color::WHITE };
+        self.render_over(&texture.create_view(&Default::default()), size, clear, draws, None);
+        let mut pixels = self.read(&texture)?;
+        for p in pixels.chunks_mut(4) {
+            let a = p[3] as u32;
+            if a > 0 && a < 255 {
+                for c in &mut p[..3] {
+                    *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        Ok(pixels)
+    }
+
+    fn render_over(&mut self, target: &wgpu::TextureView, size: (u32, u32), clear: wgpu::Color, draws: &[Draw], overlay: Option<Overlay>) {
         self.prepare(size, draws);
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        let clear = wgpu::LoadOp::Clear(wgpu::Color { r: clear[0], g: clear[1], b: clear[2], a: 1.0 });
+        let clear = wgpu::LoadOp::Clear(clear);
         if let Some(targets) = &self.targets {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("page"),
@@ -278,7 +351,16 @@ impl Gfx {
             for (i, d) in draws.iter().enumerate() {
                 let Some([x, y, w, h]) = pixels(d.clip, size) else { continue };
                 pass.set_scissor_rect(x, y, w, h);
-                pass.set_pipeline(if d.ink { &self.ink } else { &self.flat });
+                match &d.mesh.image {
+                    Some(group) => {
+                        pass.set_pipeline(&self.image);
+                        pass.set_bind_group(1, group, &[]);
+                    }
+                    None => {
+                        pass.set_pipeline(if d.ink { &self.ink } else { &self.flat });
+                        pass.set_bind_group(1, &self.paper, &[]);
+                    }
+                }
                 pass.set_bind_group(0, &self.uniforms.1, &[i as u32 * UNIFORM_STRIDE as u32]);
                 pass.set_vertex_buffer(0, d.mesh.vertices.slice(..));
                 pass.set_index_buffer(d.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);

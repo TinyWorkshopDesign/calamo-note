@@ -427,3 +427,38 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+/// A notebook made of the pages of a document, titled after its file. It is made
+/// in a hidden folder and moved in once complete, so that neither the list nor
+/// sync ever see half of it.
+pub fn import_pdf(root: &Path, device: &str, source: &Path, folder: &str, vault: Option<&str>) -> Result<PathBuf, String> {
+    let bytes = fs::read(source).map_err(|_| "The PDF could not be read.".to_string())?;
+    let sizes = crate::pdf::page_sizes(bytes)?;
+    let id = crate::config::uuid();
+    let work = root.join(format!(".import-{id}"));
+    let made = (|| -> Result<PathBuf, String> {
+        let title = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let designs = cover::catalog();
+        let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
+        let cover = Cover { design: design.id.into(), ..Default::default() };
+        let mut nb = make(&work, device, &id, &title, "", vault, notation_core::PageTemplate::Blank, cover).map_err(|e| e.to_string())?;
+        let blank = nb.info().pages.first().map(|p| p.id.clone());
+        let asset = format!("assets/{}.pdf", crate::config::uuid());
+        vault::add_asset(nb.dir(), &asset, source).map_err(|_| "The PDF could not be read.".to_string())?;
+        nb.insert_document_pages(None, &asset, &sizes);
+        if let Some(blank) = blank {
+            nb.delete_page(&blank);
+        }
+        if !folder.is_empty() {
+            nb.set_folder(folder);
+        }
+        nb.flush().map_err(|e| e.to_string())?;
+        let dir = nb.dir().to_path_buf();
+        drop(nb);
+        let dest = root.join(format!("{id}.{}", store::PACKAGE_EXTENSION));
+        fs::rename(dir, &dest).map_err(|e| e.to_string())?;
+        Ok(dest)
+    })();
+    let _ = fs::remove_dir_all(&work);
+    made
+}

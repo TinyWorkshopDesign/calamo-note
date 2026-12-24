@@ -56,7 +56,7 @@ mod tests {
     fn texts_are_translated() {
         let italian = read("it");
         let mut missing = Vec::new();
-        for source in [include_str!("ui.rs"), include_str!("app.rs"), include_str!("tools.rs"), include_str!("settings.rs"), include_str!("secure.rs"), include_str!("actions.rs"), include_str!("dialogs.rs"), include_str!("library_ui.rs"), include_str!("page_ui.rs")] {
+        for source in [include_str!("ui.rs"), include_str!("app.rs"), include_str!("tools.rs"), include_str!("settings.rs"), include_str!("secure.rs"), include_str!("actions.rs"), include_str!("dialogs.rs"), include_str!("library_ui.rs"), include_str!("page_ui.rs"), include_str!("search_ui.rs")] {
             for call in ["tr(\"", "tr_count(\"", "tr_args(\""] {
                 for part in source.split(call).skip(1) {
                     let text = part.split("\")").next().unwrap().split("\",").next().unwrap().replace("\\\"", "\"");
