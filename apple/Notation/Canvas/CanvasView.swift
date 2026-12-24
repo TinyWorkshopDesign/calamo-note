@@ -93,7 +93,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     static let pageGap: CGFloat = 24
     static let sideMargin: CGFloat = 24
     /// Around the pages.
-    private static let deskColor = UIColor { $0.userInterfaceStyle == .dark
+    static let deskColor = UIColor { $0.userInterfaceStyle == .dark
         ? UIColor(red: 0.13, green: 0.135, blue: 0.15, alpha: 1) : UIColor(red: 0.91, green: 0.91, blue: 0.92, alpha: 1) }
     private var clearColor = MTLClearColor()
 
@@ -735,7 +735,11 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Height covered by the bars at the top: the document starts below it and
     /// scrolls under them.
     var topInset: CGFloat = 0 {
-        didSet { if topInset != oldValue { setNeedsLayout() } }
+        didSet {
+            guard topInset != oldValue else { return }
+            setNeedsLayout()
+            showCursorAfterLayout()
+        }
     }
 
     /// Written above the first page, always at the same size.
@@ -1139,6 +1143,132 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             frame.draw(ring, scale: scale, offset: offset(cursor.page), ink: false)
         }
         frame.commit()
+        renderOverview()
+    }
+
+    // MARK: - Overview
+
+    /// Shows the pages too, on the other half of an iPhone Duo.
+    weak var overview: OverviewView? { didSet { setNeedsRender() } }
+    private lazy var overviewTexts = TextRasters(device: renderer.device)
+
+    /// Zoom and origin of the overview: as wide as the pages, around what the canvas shows.
+    private func overviewPlace(_ size: CGSize) -> (zoom: CGFloat, origin: CGPoint) {
+        let document = documentSize, z = size.width / document.width, height = document.height * z
+        let center = shownArea.midY * z
+        let y = height <= size.height ? (size.height - height) / 2 : min(0, max(size.height - height, size.height / 2 - center))
+        return (z, CGPoint(x: 0, y: y))
+    }
+
+    /// What is in view below the bars, in document points.
+    private var shownArea: CGRect {
+        let z = scrollView.zoomScale, o = viewOrigin
+        return CGRect(x: -o.x / z, y: (topInset - o.y) / z, width: bounds.width / z, height: max(1, bounds.height - topInset) / z)
+    }
+
+    func moveTo(overview p: CGPoint) {
+        guard let overview else { return }
+        let at = overviewPlace(overview.bounds.size), area = shownArea
+        let to = CGPoint(x: (p.x - at.origin.x) / at.zoom, y: (p.y - at.origin.y) / at.zoom)
+        moveView(by: CGPoint(x: to.x - area.midX, y: to.y - area.midY), animated: true)
+    }
+
+    func moveBy(overview d: CGPoint) {
+        guard let overview else { return }
+        let z = overviewPlace(overview.bounds.size).zoom
+        moveView(by: CGPoint(x: d.x / z, y: d.y / z), animated: false)
+    }
+
+    /// By document points.
+    private func moveView(by d: CGPoint, animated: Bool) {
+        guard activeTouch == nil else { return }
+        wasMoved = true
+        let z = scrollView.zoomScale, now = scrollView.contentOffset
+        scrollView.setContentOffset(reachable(CGPoint(x: now.x + d.x * z, y: now.y + d.y * z)), animated: animated)
+        setNeedsRender()
+    }
+
+    /// Zoom before the canvas became the half to write on, relative to fit-to-width.
+    private var zoomBeforeDesk: CGFloat?
+    private static let deskZoom: CGFloat = 1.6
+
+    /// The canvas is the lower half of a small laptop: closer, as the overview shows the rest.
+    func setDesk(_ on: Bool) {
+        if on, zoomBeforeDesk == nil {
+            let zoom = scrollView.zoomScale / fitZoom
+            zoomBeforeDesk = zoom
+            if zoom < Self.deskZoom {
+                let top = reachable(CGPoint(x: 0, y: -CGFloat.greatestFiniteMagnitude)).y
+                let isAtTop = scrollView.contentOffset.y - top < Self.sideMargin
+                setZoom(relative: Self.deskZoom)
+                // Where a line starts.
+                scrollView.contentOffset = reachable(CGPoint(x: -.greatestFiniteMagnitude,
+                                                             y: isAtTop ? -.greatestFiniteMagnitude : scrollView.contentOffset.y))
+            }
+        } else if !on, let zoom = zoomBeforeDesk {
+            zoomBeforeDesk = nil
+            setZoom(relative: zoom)
+            showCursorAfterLayout()
+        }
+    }
+
+    private func renderOverview() {
+        guard let overview, overview.window != nil, overview.bounds.width > 1, let session,
+              let drawable = overview.metalLayer.nextDrawable(),
+              let frame = overview.renderer?.beginFrame(drawable: drawable, clear: clearColor) else { return }
+        let size = overview.bounds.size, s = overview.metalLayer.contentsScale, place = overviewPlace(size), z = place.zoom
+        let scale = Float(z * s)
+        let visible = CGRect(x: 0, y: -place.origin.y / z, width: size.width / z, height: size.height / z)
+        let shown = pages.indices.filter { pageFrames.indices.contains($0) && pageFrames[$0].intersects(visible) }
+        for i in shown {
+            let page = pages[i], o = pageOrigin(i), paper = pageSize(i)
+            let at = PagePlacement(scale: scale, offset: SIMD2(Float((o.x * z + place.origin.x) * s), Float((o.y * z + place.origin.y) * s)))
+            frame.resetScissor()
+            if let mesh = backgroundMesh(page) { frame.draw(mesh, at: at, ink: false) }
+            for r in documentPages.rasters(for: page) {
+                let quarters = (page.background?.turns ?? r.turns) - r.turns
+                let turned = quarters == 0 ? at : at.turned(by: CGFloat(quarters) * .pi / 2,
+                                                            from: CGPoint(x: r.paper.size.width / 2, y: r.paper.size.height / 2),
+                                                            to: CGPoint(x: paper.width / 2, y: paper.height / 2))
+                frame.drawTexture(r.texture, rect: r.rect, at: turned)
+            }
+            if let mesh = searchMesh(page) { frame.draw(mesh, at: at, ink: false) }
+            frame.setScissor(x: Double(at.offset.x), y: Double(at.offset.y), width: Double(paper.width * z * s), height: Double(paper.height * z * s))
+            if pageMeshes[page.id]?.revision != page.revision {
+                pageMeshes[page.id] = (page.revision, GPUMesh(session.core.pageMesh(page.id), device: renderer.device))
+            }
+            let selection = selectionPage == i ? selectedTexts : []
+            for text in page.texts where !selection.contains(text.id) {
+                drawOverview(draggedText?.id == text.id ? draggedText! : text, in: frame, page: at)
+            }
+            if let mesh = pageMeshes[page.id]?.mesh { frame.draw(mesh, at: at, ink: true) }
+            if activePage == i, let active = activeMesh { frame.draw(active, at: at, ink: true) }
+            if selectionPage == i {
+                let t = selectionTransform
+                let moved = at.turned(by: atan2(t.b, t.a), scale: hypot(t.a, t.b), from: .zero, to: CGPoint(x: t.tx, y: t.ty))
+                for text in page.texts where selection.contains(text.id) { drawOverview(text, in: frame, page: moved) }
+                if let mesh = selectionMesh { frame.draw(mesh, at: at, ink: true) }
+            }
+        }
+        frame.resetScissor()
+        overviewTexts.keep(Set(shown.flatMap { pages[$0].texts.map(\.id) }))
+        // What the other half shows.
+        let area = shownArea.intersection(CGRect(origin: .zero, size: documentSize)).insetBy(dx: 1 / z, dy: 1 / z)
+        if !area.isEmpty {
+            let c = Self.corners(area), offset = SIMD2(Float(place.origin.x * s), Float(place.origin.y * s))
+            if let line = GPUMesh(Core.polylineMesh(c + [c[0]], width: 1.5 / z, dash: 0, gap: 0, color: 0x0A84FFB0), device: renderer.device) {
+                frame.draw(line, scale: scale, offset: offset, ink: false)
+            }
+        }
+        frame.commit()
+    }
+
+    private func drawOverview(_ text: TextBoxInfo, in frame: Renderer.Frame, page at: PagePlacement) {
+        let place = at.turned(by: text.angle, from: .zero, to: text.origin)
+        let whole = CGRect(origin: .zero, size: text.size).insetBy(dx: -text.style.size, dy: -text.style.size)
+        for r in overviewTexts.rasters(text, scale: CGFloat(hypot(place.turn.x, place.turn.y)), visible: whole, phase: nil, atRest: false) {
+            frame.drawTexture(r.texture, rect: r.rect, at: place, overlay: true)
+        }
     }
 
     /// Draws a text box. `at` is the place of its page (`turned`: not upright now).
@@ -1882,6 +2012,15 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         keyboardHeight = height
         updateInsets()
         showCursor()
+    }
+
+    /// The room for a text being written changed.
+    private func showCursorAfterLayout() {
+        guard editor != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.layoutIfNeeded()
+            self?.showCursor()
+        }
     }
 
     /// Scrolls as little as needed to have the cursor in view.

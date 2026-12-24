@@ -29,6 +29,38 @@ extension View {
     }
 }
 
+extension View {
+    /// The side of the display where the system has its bars: an iPhone Duo closed, or open on its side.
+    @ViewBuilder
+    func verticalBarEdge(_ edge: Binding<HorizontalEdge?>) -> some View {
+        if #available(iOS 27.1, *) { modifier(VerticalBarEdge(edge: edge)) } else { self }
+    }
+}
+
+@available(iOS 27.1, *)
+private struct VerticalBarEdge: ViewModifier {
+    @Binding var edge: HorizontalEdge?
+    @Environment(\.toolbarVerticalEdge) private var system
+
+    func body(content: Content) -> some View {
+        content.onChange(of: system, initial: true) { edge = system }
+    }
+}
+
+extension GeometryProxy {
+    /// The fold that divides above and below, when an iPhone Duo stands half open like a laptop.
+    var laptopFold: CGRect? {
+        guard isPhone, #available(iOS 27.1, *) else { return nil }
+        return reservedRegions(kind: .division).first { $0.isActive && $0.frame.width > $0.frame.height }?.frame
+    }
+
+    /// Where the fold that divides left and right begins, on an iPhone Duo that is half open.
+    var foldX: CGFloat? {
+        guard isPhone, #available(iOS 27.1, *) else { return nil }
+        return reservedRegions(kind: .division).first { $0.isActive && $0.frame.height > $0.frame.width }?.frame.minX
+    }
+}
+
 /// Measures shared by the bars and by the canvas under them.
 enum BarMetrics {
     static let button: CGFloat = 44
@@ -58,8 +90,8 @@ enum BarMetrics {
     }
 
     /// Room for the bars. The options open over the page, which does not move.
-    static func height(_ size: CGSize, searching: Bool) -> CGFloat {
-        top + row + title + (isCompact(size) ? row + spacing : 0) + (searching ? 56 : 0)
+    static func height(_ size: CGSize, searching: Bool, isToolsOnly: Bool = false, isToolless: Bool = false) -> CGFloat {
+        top + (isToolless ? 0 : row) + title + (isCompact(size) && !isToolsOnly ? row + spacing : 0) + (searching ? 56 : 0)
     }
 }
 
@@ -118,6 +150,8 @@ struct ToolPanel<Extras: View>: View {
     var narrow: CGFloat?
     /// How many buttons `extras` has.
     var extraCount = 1
+    /// No when they are in the bar of the system: then only the options are here.
+    var showsTools = true
     /// More buttons after the tools.
     @ViewBuilder var extras: Extras
 
@@ -154,7 +188,7 @@ struct ToolPanel<Extras: View>: View {
             // Of the widest options: the tools stay where they are when changing tool.
             // (With a wider row below, SwiftUI would size the two forever.)
             .frame(minWidth: TextOptions.width + 16)
-            if hasOptions {
+            if tools.hasOptions {
                 Divider()
                 options
             }
@@ -165,9 +199,9 @@ struct ToolPanel<Extras: View>: View {
 
     private var narrowRows: some View {
         VStack(spacing: 0) {
-            fitting(toolRow)
-            if hasOptions {
-                Divider()
+            if showsTools { fitting(toolRow) }
+            if tools.hasOptions {
+                if showsTools { Divider() }
                 fitting(options)
             }
         }
@@ -212,8 +246,6 @@ struct ToolPanel<Extras: View>: View {
         guard let narrow else { return 36 }
         return min(36, max(32, (narrow - 16 - 22 - 46) / CGFloat(tools.colors.count + tools.sizes.count)))
     }
-
-    private var hasOptions: Bool { tools.showsOptions && tools.kind != .lasso && tools.kind != .select }
 
     private var options: some View {
         HStack(spacing: 0) {
