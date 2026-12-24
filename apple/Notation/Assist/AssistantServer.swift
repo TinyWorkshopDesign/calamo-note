@@ -93,7 +93,7 @@ final class AssistantServer: ObservableObject {
 
     private static let modern = "2026-07-28"
     private static let handshake = ["2025-11-25", "2025-06-18", "2025-03-26"]
-    private static let about: [String: Any] = ["name": "notation", "title": "Notation", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"]
+    private static let about: [String: Any] = ["name": "notation", "title": "Calamo Note", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"]
     private static let instructions = """
         The person's handwritten and typed notebooks. Search first, then read the pages found. Handwriting is recognized by the \
         computer and can have mistakes: look at the picture of a page when words do not make sense, or for drawings. \

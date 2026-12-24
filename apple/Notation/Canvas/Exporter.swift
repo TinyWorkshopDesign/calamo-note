@@ -17,7 +17,7 @@ enum Exporter {
     static func pdf(_ nb: CoreNotebook, title: String, pages: [PageInfo], package: URL, dpi: CGFloat = dpi, cover: UIImage? = nil) -> Data? {
         guard let first = pages.first?.paper.size else { return nil }
         let format = UIGraphicsPDFRendererFormat()
-        format.documentInfo = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "Notation"]
+        format.documentInfo = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "Calamo Note"]
         return UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first), format: format).pdfData { ctx in
             func begin(_ size: CGSize) -> CGRect {
                 // The media box is given explicitly: a page the size of the system

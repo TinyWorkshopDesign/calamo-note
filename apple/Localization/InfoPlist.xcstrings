@@ -35,19 +35,19 @@
         }
       }
     },
-    "Notation Notebook" : {
+    "Calamo Note Notebook" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notation Notebook"
+            "value" : "Calamo Note Notebook"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quaderno di Notation"
+            "value" : "Quaderno di Calamo Note"
           }
         }
       }

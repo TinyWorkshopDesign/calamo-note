@@ -116,7 +116,7 @@ targets:
     info:
       path: QuickLook/Thumbnails-Info.plist
       properties:
-        CFBundleDisplayName: Notation Icons
+        CFBundleDisplayName: Calamo Note Icons
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -133,7 +133,7 @@ targets:
     info:
       path: QuickLook/Preview-Info.plist
       properties:
-        CFBundleDisplayName: Notation Preview
+        CFBundleDisplayName: Calamo Note Preview
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -172,7 +172,10 @@ targets:
     info:
       path: Notation/Info.plist
       properties:
-        CFBundleDisplayName: Notation
+        # Only what is read has this name: the identifiers, the folders and the files keep the
+        # first one, "notation", or the notebooks and settings of who has the app would be lost.
+        CFBundleDisplayName: Calamo Note
+        CFBundleName: Calamo Note
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -197,7 +200,7 @@ targets:
         # Beside another app on an iPhone Duo; the iPad has all of the screen.
         UIRequiresFullScreen: false
         UIRequiresFullScreen~ipad: true
-        # Local fallback: notebooks are visible in the Files app (On My iPad > Notation).
+        # Local fallback: notebooks are visible in the Files app (On My iPad > Calamo Note).
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         # iCloud Drive folder shown as "Notation" when the iCloud entitlement is enabled.
@@ -208,7 +211,7 @@ targets:
             NSUbiquitousContainerSupportedFolderLevels: Any
         # Notebooks open with a double click; PDFs with "Open With" and from the share sheet.
         CFBundleDocumentTypes:
-          - CFBundleTypeName: Notation Notebook
+          - CFBundleTypeName: Calamo Note Notebook
             CFBundleTypeRole: Editor
             LSHandlerRank: Owner
             LSTypeIsPackage: true
@@ -221,7 +224,7 @@ targets:
               - com.adobe.pdf
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: design.tinyworkshop.notation.notebook
-            UTTypeDescription: Notation Notebook
+            UTTypeDescription: Calamo Note Notebook
             UTTypeConformsTo:
               - com.apple.package
             UTTypeTagSpecification:

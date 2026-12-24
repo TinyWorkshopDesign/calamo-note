@@ -3951,12 +3951,12 @@
         }
       }
     },
-    "Programs that speak the Model Context Protocol (MCP) can search and read your notebooks and add to them, while Notation is open or its service is on. Only those on this Mac to which you give the key, that is in the configuration. An AI that runs on the internet receives what it reads; one that runs on this Mac does not send it anywhere. A new key shuts out those that have the old one." : {
+    "Programs that speak the Model Context Protocol (MCP) can search and read your notebooks and add to them, while Calamo Note is open or its service is on. Only those on this Mac to which you give the key, that is in the configuration. An AI that runs on the internet receives what it reads; one that runs on this Mac does not send it anywhere. A new key shuts out those that have the old one." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "I programmi che usano il Model Context Protocol (MCP) possono cercare e leggere nei tuoi quaderni e aggiungervi testo, mentre Notation è aperta o il suo servizio è attivo. Vale solo per quelli su questo Mac a cui dai la chiave, che è nella configurazione. Un'AI che gira su internet riceve quello che legge; una che gira su questo Mac non lo manda da nessuna parte. Una nuova chiave esclude chi ha quella vecchia."
+            "value" : "I programmi che usano il Model Context Protocol (MCP) possono cercare e leggere nei tuoi quaderni e aggiungervi testo, mentre Calamo Note è aperta o il suo servizio è attivo. Vale solo per quelli su questo Mac a cui dai la chiave, che è nella configurazione. Un'AI che gira su internet riceve quello che legge; una che gira su questo Mac non lo manda da nessuna parte. Una nuova chiave esclude chi ha quella vecchia."
           }
         }
       }
@@ -5114,12 +5114,12 @@
         }
       }
     },
-    "The Mac asks you to allow it: turn on Notation in Login Items." : {
+    "The Mac asks you to allow it: turn on Calamo Note in Login Items." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il Mac chiede il tuo consenso: attiva Notation in Elementi login."
+            "value" : "Il Mac chiede il tuo consenso: attiva Calamo Note in Elementi login."
           }
         }
       }
@@ -5134,12 +5134,12 @@
         }
       }
     },
-    "The camera is not available: %@ Camera access can be changed in Settings > Apps > Notation." : {
+    "The camera is not available: %@ Camera access can be changed in Settings > Apps > Calamo Note." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La fotocamera non è disponibile: %@ Puoi cambiare l'accesso alla fotocamera in Impostazioni > App > Notation."
+            "value" : "La fotocamera non è disponibile: %@ Puoi cambiare l'accesso alla fotocamera in Impostazioni > App > Calamo Note."
           }
         }
       }
@@ -5618,12 +5618,12 @@
         }
       }
     },
-    "Turn on Siri and Spotlight in the settings of Notation first, under Assistants." : {
+    "Turn on Siri and Spotlight in the settings of Calamo Note first, under Assistants." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prima attiva Siri e Spotlight nelle impostazioni di Notation, in Assistenti."
+            "value" : "Prima attiva Siri e Spotlight nelle impostazioni di Calamo Note, in Assistenti."
           }
         }
       }
@@ -6021,10 +6021,16 @@
     "not a notation notebook" : {
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It is not a Calamo Note notebook."
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Non è un quaderno di Notation."
+            "value" : "Non è un quaderno di Calamo Note."
           }
         }
       }
@@ -6046,7 +6052,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il quaderno è stato scritto da una versione più recente di Notation."
+            "value" : "Il quaderno è stato scritto da una versione più recente di Calamo Note."
           }
         }
       }
@@ -6231,32 +6237,32 @@
         }
       }
     },
-    "A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Notation is closed. It also keeps your notebooks the same in the second folder, if you chose one. Secure notes stay out of it." : {
+    "A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Calamo Note is closed. It also keeps your notebooks the same in the second folder, if you chose one. Secure notes stay out of it." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un piccolo servizio senza finestre si avvia con il Mac. Legge la scrittura e le scansioni che arrivano dagli altri tuoi dispositivi, così le trovi subito, e risponde alle app di AI anche quando Notation è chiusa. Tiene anche uguali i quaderni nella seconda cartella, se ne hai scelta una. Le note sicure ne restano fuori."
+            "value" : "Un piccolo servizio senza finestre si avvia con il Mac. Legge la scrittura e le scansioni che arrivano dagli altri tuoi dispositivi, così le trovi subito, e risponde alle app di AI anche quando Calamo Note è chiusa. Tiene anche uguali i quaderni nella seconda cartella, se ne hai scelta una. Le note sicure ne restano fuori."
           }
         }
       }
     },
-    "Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Notation is open; also while it is closed with its service, the one that keeps search ready. Secure notes are left out." : {
+    "Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Calamo Note is open; also while it is closed with its service, the one that keeps search ready. Secure notes are left out." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tiene gli stessi quaderni in una seconda cartella, per i dispositivi che usano un altro servizio di sincronizzazione. Quello che scrivi da una parte arriva all'altra quando questo Mac è acceso e Notation è aperta; anche quando è chiusa, con il suo servizio, lo stesso che tiene pronta la ricerca. Le note sicure restano fuori."
+            "value" : "Tiene gli stessi quaderni in una seconda cartella, per i dispositivi che usano un altro servizio di sincronizzazione. Quello che scrivi da una parte arriva all'altra quando questo Mac è acceso e Calamo Note è aperta; anche quando è chiusa, con il suo servizio, lo stesso che tiene pronta la ricerca. Le note sicure restano fuori."
           }
         }
       }
     },
-    "Also While Notation Is Closed" : {
+    "Also While Calamo Note Is Closed" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Anche quando Notation è chiusa"
+            "value" : "Anche quando Calamo Note è chiusa"
           }
         }
       }

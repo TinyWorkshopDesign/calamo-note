@@ -107,7 +107,7 @@ pub fn run(config: Config, open: Option<PathBuf>, tells_pen: bool, is_installed:
 impl Shell {
     fn make(&mut self, events: &dyn ActiveEventLoop) -> Result<Shown, String> {
         #[allow(unused_mut)]
-        let mut wanted = WindowAttributes::default().with_title("Notation").with_surface_size(LogicalSize::new(1200.0, 800.0)).with_min_surface_size(LogicalSize::new(420.0, 320.0));
+        let mut wanted = WindowAttributes::default().with_title("Calamo Note").with_surface_size(LogicalSize::new(1200.0, 800.0)).with_min_surface_size(LogicalSize::new(420.0, 320.0));
         #[cfg(target_os = "linux")]
         if winit::platform::wayland::ActiveEventLoopExtWayland::is_wayland(events) {
             wanted = wanted.with_platform_attributes(Box::new(winit::platform::wayland::WindowAttributesWayland::default().with_name(APP_ID, "")));

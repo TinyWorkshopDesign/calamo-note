@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Notation and installs it for this user: the program in ~/.local/bin, and what
+# Builds Calamo Note and installs it for this user: the program in ~/.local/bin, and what
 # the desktop needs to show it among the others. Run it again to update.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -21,7 +21,7 @@ icon="$(sed -n 's/^Icon=//p' "$data/applications/$id.desktop" 2>/dev/null | head
 cat > "$data/applications/$id.desktop" <<END
 [Desktop Entry]
 Type=Application
-Name=Notation
+Name=Calamo Note
 Comment=Handwritten notes
 Comment[it]=Appunti a mano
 Exec="$HOME/.local/bin/notation" %f
@@ -29,4 +29,4 @@ Icon=$icon
 Categories=Office;Education;
 StartupWMClass=$id
 END
-echo "Installed. Open Notation from the menu, or with ~/.local/bin/notation"
+echo "Installed. Open Calamo Note from the menu, or with ~/.local/bin/notation"
