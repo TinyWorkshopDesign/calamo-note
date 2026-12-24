@@ -131,7 +131,7 @@ private struct LibraryCopySection: View {
         } header: {
             Text("Also in Another Folder")
         } footer: {
-            Text("Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Calamo Note is open; also while it is closed with its service, the one that keeps search ready. Secure notes are left out.")
+            Text("Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Calamo Note is open; also while it is closed with its service, the one that keeps search ready. Secure notes are kept there too, encrypted.")
                 .appFont(.footnote)
         }
         // It can be allowed or turned off in the settings of the system meanwhile.

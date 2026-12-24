@@ -35,6 +35,11 @@ impl Two {
         for name in &plan.gone {
             fs::remove_dir_all(self.copy.join(name)).unwrap();
         }
+        for (root, names) in [(&self.copy, &plan.replaced), (&self.main, &plan.replaced_main)] {
+            for name in names {
+                fs::remove_dir_all(root.join(name)).unwrap();
+            }
+        }
         plan.gone
     }
 
@@ -134,20 +139,145 @@ fn a_main_folder_that_is_away_takes_nothing_out() {
     assert!(p.gone.is_empty() && p.join.len() == 3);
 }
 
+/// Makes a notebook secure in one of the folders, as the apps do.
+fn protect(root: &Path, from: &str, into: &str, vault: &str) {
+    let old = root.join(format!("{from}.notation"));
+    vault::protect(&old, &root.join(format!("{into}.notation")), into, vault).unwrap();
+    fs::remove_dir_all(old).unwrap();
+}
+
+fn names(root: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(root).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().replace(".notation", "")).collect();
+    out.sort();
+    out
+}
+
+/// No file in the folder has these words.
+fn is_nowhere(root: &Path, words: &str) -> bool {
+    fs::read_dir(root).unwrap().all(|e| {
+        let path = e.unwrap().path();
+        if path.is_dir() { is_nowhere(&path, words) } else { !String::from_utf8_lossy(&fs::read(path).unwrap()).contains(words) }
+    })
+}
+
+fn write_text(nb: &mut Notebook, words: &str) {
+    let page = nb.info().pages[0].id.clone();
+    let text = serde_json::json!({ "page": page, "x": 0, "y": 0, "width": 10000, "height": 2000, "text": words, "size": 1700, "color": "#000000ff" });
+    nb.add_text(serde_json::from_value(text).unwrap()).unwrap();
+    nb.flush().unwrap();
+}
+
 #[test]
-fn secure_notebooks_stay_where_they_are() {
+fn secure_notebooks_are_brought_encrypted_and_the_old_ones_go_at_once() {
     let t = Two::new("secure");
-    make(&t.main, "pad", "one");
+    write_text(&mut make(&t.main, "pad", "one"), "the secret words");
     make(&t.main, "pad", "two");
     t.pass(1);
     t.pass(2);
+    assert!(!is_nowhere(&t.copy, "the secret words"));
     let id = vault::create("password").unwrap();
-    vault::protect(&t.main.join("one.notation"), &t.main.join("safe.notation"), "safe", &id).unwrap();
-    fs::remove_dir_all(t.main.join("one.notation")).unwrap();
+    protect(&t.main, "one", "safe", &id);
+    // Brought first; then the one in clear is not waited for an hour.
     t.pass(10);
-    // The copy that was not encrypted goes away too.
-    assert_eq!(t.pass(10 + MISSING_MS), ["one.notation"]);
-    assert!(!t.copy.join("safe.notation").exists());
+    assert_eq!(names(&t.copy), ["one", "safe", "two"]);
+    t.pass(11);
+    assert_eq!((names(&t.copy), names(&t.main)), (vec!["safe".into(), "two".into()], vec!["safe".to_string(), "two".into()]));
+    assert!(is_nowhere(&t.copy, "the secret words"));
+    assert!(vault::vault_of(&t.copy.join("safe.notation")).unwrap() == Some(id.clone()));
+    assert_eq!(title(&t.copy, "safe"), "one");
+
+    // Written on both sides, and with another password.
+    let mut linux = Notebook::open(&t.copy.join("safe.notation"), "linux").unwrap();
+    write_text(&mut linux, "other words");
+    vault::change_password(&id, "another").unwrap();
+    assert!(vault::update_lock(&t.main.join("safe.notation")).unwrap());
+    t.pass(12);
+    t.pass(13);
+    assert!(t.is_quiet(14));
+    let revision = |root: &Path| vault::lock_revision(&root.join("safe.notation")).unwrap();
+    assert_eq!(revision(&t.main), revision(&t.copy));
+    assert_eq!(Notebook::open(&t.main.join("safe.notation"), "reader").unwrap().info().pages[0].texts.len(), 2);
+    assert!(is_nowhere(&t.main, "other words"));
+
+    // Not secure any more: the encrypted one goes too.
+    vault::unprotect(&t.main.join("safe.notation"), &t.main.join("open.notation"), "open").unwrap();
+    fs::remove_dir_all(t.main.join("safe.notation")).unwrap();
+    t.pass(20);
+    t.pass(21);
+    assert_eq!((names(&t.copy), title(&t.copy, "open")), (vec!["open".into(), "two".into()], "one".into()));
+}
+
+#[test]
+fn notebooks_made_secure_in_the_other_folder_do_not_come_back_in_clear() {
+    let t = Two::new("secure-there");
+    write_text(&mut make(&t.main, "pad", "one"), "the secret words");
+    t.pass(1);
+    t.pass(2);
+    let id = vault::create("password").unwrap();
+    protect(&t.copy, "one", "safe", &id);
+    for now in 10..13 {
+        t.pass(now);
+        assert_eq!(names(&t.copy), ["safe"]);
+    }
+    assert_eq!(names(&t.main), ["safe"]);
+    assert!(is_nowhere(&t.main, "the secret words"));
+
+    // The one in clear was removed there before the other arrived: it was put again.
+    write_text(&mut make(&t.main, "pad", "late"), "more secret words");
+    t.pass(20);
+    t.pass(21);
+    let aside = t.base.join("aside");
+    fs::create_dir(&aside).unwrap();
+    fs::rename(t.copy.join("late.notation"), aside.join("late.notation")).unwrap();
+    protect(&aside, "late", "safe2", &id);
+    t.pass(22);
+    assert_eq!(names(&t.copy), ["late", "safe"]);
+    fs::rename(aside.join("safe2.notation"), t.copy.join("safe2.notation")).unwrap();
+    for now in 23..27 {
+        t.pass(now);
+    }
+    assert_eq!((names(&t.copy), names(&t.main)), (vec!["safe".to_string(), "safe2".into()], vec!["safe".to_string(), "safe2".into()]));
+    assert!(is_nowhere(&t.copy, "more secret words") && is_nowhere(&t.main, "more secret words"));
+}
+
+#[test]
+fn nothing_that_only_the_old_one_has_is_lost() {
+    let t = Two::new("secure-late");
+    make(&t.main, "pad", "one");
+    make(&t.main, "pad", "two");
+    make(&t.main, "pad", "three");
+    t.pass(1);
+    t.pass(2);
+    let id = vault::create("password").unwrap();
+    // Written in the other folder after it was made secure.
+    let mut linux = Notebook::open(&t.copy.join("one.notation"), "linux").unwrap();
+    protect(&t.main, "one", "safe", &id);
+    write_text(&mut linux, "written late");
+    for now in 10..14 {
+        t.pass(now);
+    }
+    assert_eq!(names(&t.copy), ["one", "safe", "three", "two"]);
+    assert_eq!(Notebook::open(&t.main.join("one.notation"), "reader").unwrap().info().pages[0].texts.len(), 1);
+
+    // The new one is there only in part: without its log, then without its lock.
+    protect(&t.copy, "two", "safe2", &id);
+    for file in ["ops/pad.jsonl", "lock.json"] {
+        let (path, aside) = (t.copy.join("safe2.notation").join(file), t.base.join("part"));
+        fs::rename(&path, &aside).unwrap();
+        t.pass(20);
+        t.pass(21);
+        assert!(t.main.join("two.notation").exists(), "{file}");
+        fs::rename(&aside, &path).unwrap();
+    }
+    for now in 30..34 {
+        t.pass(now);
+    }
+    assert!(names(&t.copy) == names(&t.main) && !t.main.join("two.notation").exists() && t.main.join("safe2.notation").exists());
+
+    // One in clear never takes the place of an encrypted one, nor is joined with it.
+    fs::remove_dir_all(t.copy.join("three.notation")).unwrap();
+    vault::protect(&t.main.join("three.notation"), &t.copy.join("three.notation"), "other", &id).unwrap();
+    assert!(transfer::merge_package(&t.main.join("three.notation"), &t.copy.join("three.notation")).is_err());
 }
 
 #[test]

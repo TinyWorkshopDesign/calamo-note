@@ -31,7 +31,9 @@ pub fn merge_package(from: &Path, into: &Path) -> io::Result<()> {
         check(from, &partial)?;
         return fs::rename(&partial, into);
     }
-    if read_manifest(into)?.id != manifest.id {
+    let there = read_manifest(into)?;
+    // Nor one in clear with one that is encrypted.
+    if there.id != manifest.id || there.secure != manifest.secure {
         return Err(refused("another notebook is in its place"));
     }
     add(from, into)?;
