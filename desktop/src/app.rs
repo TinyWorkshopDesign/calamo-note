@@ -122,6 +122,18 @@ pub struct App {
     pub busy: bool,
     tasks: (Sender<Done>, Receiver<Done>),
     /// Searching all notebooks, when the field is open.
+    /// How the desktop looks, and who tells when that changes.
+    pub desktop: crate::theme::Desktop,
+    follower: Option<(Sender<()>, Receiver<crate::theme::Desktop>)>,
+    worn: Option<crate::theme::Palette>,
+    /// The icon chosen is put among those of the other apps.
+    pub gives_icon: bool,
+    icon_given: Option<(crate::app_icon::AppIcon, Option<crate::theme::Palette>)>,
+    icon_giver: Option<std::thread::JoinHandle<()>>,
+    /// Those to choose from, as last shown.
+    pub icon_pictures: crate::settings::IconPictures,
+    /// A list of fonts is open: each is written in itself.
+    pub lists_fonts: bool,
     pub finding: Option<Finding>,
     finder: (Sender<crate::library_search::Job>, Receiver<crate::library_search::News>),
     /// Files chosen in the dialogs of the system.
@@ -176,6 +188,14 @@ impl App {
         let documents = crate::pdf::start({ let wake = wake.clone(); move || wake() });
         let finder = crate::library_search::start(config.settings.device.clone(), { let wake = wake.clone(); move || wake() });
         let mut app = App {
+            desktop: Default::default(),
+            follower: None,
+            worn: None,
+            gives_icon: false,
+            icon_given: None,
+            icon_giver: None,
+            icon_pictures: Default::default(),
+            lists_fonts: false,
             finding: None,
             finder,
             files: std::sync::mpsc::channel(),
@@ -377,6 +397,9 @@ impl App {
     /// The window was left or came back: secure notes lock some time after.
     pub fn focused(&mut self, focused: bool) {
         self.left_at = if focused { None } else { Some(self.time) };
+        if let Some((ask, _)) = self.follower.as_ref().filter(|_| focused) {
+            let _ = ask.send(());
+        }
     }
 
     /// Searches again when the query changed, and takes what was found.
@@ -625,6 +648,9 @@ impl App {
     pub fn quit(&mut self) {
         self.close();
         self.save_settings();
+        if let Some(giver) = self.icon_giver.take() {
+            let _ = giver.join();
+        }
     }
 
     // MARK: - Pointers
@@ -708,9 +734,41 @@ impl App {
         self.ctx.input(|i| i.pointer.latest_pos()).is_some_and(|p| !self.is_over_interface(p))
     }
 
-    /// As the rest of the desktop.
-    pub fn set_dark(&self, dark: bool) {
-        self.ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+    /// Looks as the rest of the desktop from now on, when the settings say so.
+    pub fn follow_desktop(&mut self) {
+        let wake = self.wake.clone();
+        self.follower = Some(crate::theme::follow(move || wake()));
+    }
+
+    /// The colors and the icon that are wanted now.
+    pub fn take_look(&mut self) {
+        if let Some((_, told)) = &self.follower {
+            self.desktop = told.try_iter().last().unwrap_or(self.desktop);
+        }
+        let look = &self.config.settings.look;
+        let palette = self.desktop.palette(look.appearance);
+        if self.worn != Some(palette) {
+            crate::theme::wear(&self.ctx, palette);
+            self.worn = Some(palette);
+        }
+        // The one it was installed with stays until another is chosen.
+        let icon = look.icon;
+        let wanted = (icon, if icon.look == crate::app_icon::Look::Theme { Some(palette) } else { None });
+        if self.gives_icon && self.icon_given.as_ref() != Some(&wanted) {
+            if self.icon_given.is_some() || icon != Default::default() {
+                // Drawing it takes a moment: not while the window waits. One after the other.
+                let before = self.icon_giver.take();
+                self.icon_giver = Some(std::thread::spawn(move || {
+                    if let Some(before) = before {
+                        let _ = before.join();
+                    }
+                    if let Err(e) = crate::app_icon::put(icon, &palette) {
+                        eprintln!("The icon could not be changed: {e}");
+                    }
+                }));
+            }
+            self.icon_given = Some(wanted);
+        }
     }
 
     fn has_popup(&self) -> bool {
@@ -1010,7 +1068,7 @@ impl App {
             }
         }
         let wanted = &self.config.settings.fonts;
-        let samples = self.settings.as_ref().is_some_and(|s| s.lists_fonts());
+        let samples = self.settings.as_ref().is_some_and(|s| s.lists_fonts()) || std::mem::take(&mut self.lists_fonts);
         if samples && !self.fonts.has_samples() {
             self.fonts.add_samples();
             self.fonts_given = None;
@@ -1036,6 +1094,7 @@ impl App {
         while let Ok(chosen) = self.files.1.try_recv() {
             self.chosen_file(chosen);
         }
+        self.take_look();
         self.give_fonts();
         let mut wait = None;
         if secure::State::Unlocked == self.secure_state() {
@@ -1067,8 +1126,8 @@ impl App {
         let mut output = ctx.run_ui(input, |ui| ui::show(self, ui));
         self.save_settings();
 
-        let dark = ctx.theme() == egui::Theme::Dark;
-        let clear = if dark { [0.11, 0.11, 0.12] } else { [0.90, 0.90, 0.92] };
+        let back = crate::theme::now().back;
+        let clear = [back.r(), back.g(), back.b()].map(|c| c as f64 / 255.0);
         let draws = self.canvas.as_mut().map(|c| c.draws(&self.gfx, &self.config.settings.tools)).unwrap_or_default();
         let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
         let overlay = Overlay { renderer: &mut self.renderer, jobs: &jobs, textures: &output.textures_delta, pixels_per_point: output.pixels_per_point };

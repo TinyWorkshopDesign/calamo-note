@@ -48,7 +48,16 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
   notebooks, each result opening its page. Case and accents do not count.
 - Settings (the gear, or Ctrl+,): the folder of the notebooks, which can be copied to
   another one; the password of secure notes, the time after which they lock once the
-  window is left; the fonts of the interface and of the folders.
+  window is left; the appearance and the icon of the app; the fonts of the interface and
+  of the folders.
+- Appearance: light, dark, or as the desktop. With Omarchy, the colors are made of those
+  of the theme in use, and change with it while the app is open; elsewhere it is light or
+  dark as `gsettings` says. Pages stay the color of their paper.
+- The icon: one of seven drawings, light, dark or in the colors of the theme.
+- Fonts: about twenty, of different kinds, each written in itself. Those installed are
+  listed if they can write the languages of the app, one of each design; some that have
+  character come with the app (`fonts/`, Apache License 2.0). In a notebook, text in a
+  font another device does not have is shown there in the font of its system.
 - Secure Notes: notebooks encrypted with that password, listed while unlocked. They lock
   when one is closed or their list is left. A notebook is made secure, or not, from its
   menu.
@@ -92,6 +101,9 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 | `window.rs` | the window, and pens, fingers and keys as the system tells them |
 | `app.rs` | what is open and where pointers go: the page or the interface; each frame |
 | `canvas.rs` | an open notebook: view, writing, erasing, the lasso, saving, what to draw |
+| `theme.rs` | the colors: light, dark, or of the theme of the desktop |
+| `app_icon.rs` | the icon among those of the other apps |
+| `fonts.rs`, `fonts/` | the fonts to choose from, and those that come with the app |
 | `texts.rs` | text boxes: letters with their looks, and laying them out |
 | `page_ui.rs` | over the pages: text boxes, the bar of what is chosen, menus, All Pages, Paper |
 | `pdf.rs` | imported documents: sizes, pictures of their pages, their text (`hayro`) |
@@ -107,7 +119,7 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 | `secure.rs` | the password of secure notes, unlocking and locking |
 | `settings.rs` | the window of the settings, and the questions it asks |
 | `covers.rs` | covers in the list, with their titles |
-| `ui.rs`, `icons.rs`, `fonts.rs` | the interface, with the fonts of the system or those chosen |
+| `ui.rs`, `icons.rs` | the interface |
 | `lang.rs` | texts, from the catalog in `apple/Localization` |
 | `picture.rs` | the app without a window, for tests |
 

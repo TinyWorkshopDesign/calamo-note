@@ -13,6 +13,7 @@ use crate::app::{App, Phase};
 use crate::canvas::{Source, Touch};
 use crate::config::Config;
 use crate::gfx::Gfx;
+use crate::theme::{Desktop, Palette};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,8 @@ pub struct Options<'a> {
     pub size: (f32, f32),
     pub scale: f32,
     pub dark: bool,
+    /// Colors of a theme.
+    pub theme: Option<&'a Path>,
     pub actions: &'a str,
 }
 
@@ -38,8 +41,12 @@ pub fn take(config: Config, options: &Options) -> Result<(), String> {
     let size = ((options.size.0 * options.scale) as u32, (options.size.1 * options.scale) as u32);
     let target = gfx.picture(size);
     println!("{}", gfx.adapter);
-    let app = App::new(gfx, config, || {})?;
-    app.set_dark(options.dark);
+    let mut app = App::new(gfx, config, || {})?;
+    let theme = match options.theme {
+        Some(file) => Some(std::fs::read_to_string(file).ok().and_then(|t| Palette::read(&t)).ok_or("The theme can not be read.")?),
+        None => None,
+    };
+    app.desktop = Desktop { theme, dark: options.dark };
     let mut stage = Stage { app, target, scale: options.scale, time: 0.0 };
     if let Some(dir) = options.notebook {
         stage.app.open(dir);
