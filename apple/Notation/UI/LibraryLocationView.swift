@@ -60,7 +60,7 @@ struct LibraryLocationView: View {
         } message: { _ in
             Text("A notebook that is there already is joined with yours. Those you leave stay where they are, and are shown again when you go back there.")
         }
-        .alert(isMac ? "Keep the Notebooks on This Mac?" : "Keep the Notebooks on This iPad?", isPresented: $leaving) {
+        .alert(isMac ? "Keep the Notebooks on This Mac?" : isPhone ? "Keep the Notebooks on This iPhone?" : "Keep the Notebooks on This iPad?", isPresented: $leaving) {
             Button("Copy \(notebooks) Here") { Task { await store.useOwnFolder(takes: true) } }
             Button("Do Not Copy") { Task { await store.useOwnFolder(takes: false) } }
             Button("Cancel", role: .cancel) {}

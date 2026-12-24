@@ -17,6 +17,18 @@ extension View {
     }
 }
 
+extension View {
+    /// Size of what is in a popover. On an iPhone, where it can be a sheet, all the room there is.
+    @ViewBuilder
+    func popoverSize(width: CGFloat, height: CGFloat) -> some View {
+        if isPhone {
+            frame(idealWidth: width, maxWidth: .infinity, idealHeight: height, maxHeight: .infinity)
+        } else {
+            frame(width: width, height: height)
+        }
+    }
+}
+
 /// Measures shared by the bars and by the canvas under them.
 enum BarMetrics {
     static let button: CGFloat = 44
@@ -28,11 +40,26 @@ enum BarMetrics {
     /// Narrower windows have the tools on a line of their own.
     static let compactWidth: CGFloat = 720
 
-    static func isCompact(_ width: CGFloat) -> Bool { width < compactWidth }
+    static func isCompact(_ size: CGSize) -> Bool { size.width < compactWidth && !isShort(size) }
+
+    /// An iPhone on its side, also a closed iPhone Duo: one line, with fewer buttons, leaves
+    /// more of the page in sight.
+    static func isShort(_ size: CGSize) -> Bool { isPhone && size.height < 500 && size.width >= 560 }
+
+    /// Less than this for the tools of an iPhone: each of their two lines fits, or scrolls, by itself.
+    static let narrowTools: CGFloat = TextOptions.width + 16
+
+    /// Width for the tools when they have to be narrow, nil when there is room.
+    static func narrowTools(_ size: CGSize, buttons: Int) -> CGFloat? {
+        guard isPhone else { return nil }
+        // At the sides of the bars, 12 points; beside the tools, back and the other buttons.
+        let room = size.width - 24 - (isCompact(size) ? 0 : row + CGFloat(buttons) * button + 12 + 2 * spacing)
+        return room < narrowTools ? room : nil
+    }
 
     /// Room for the bars. The options open over the page, which does not move.
-    static func height(width: CGFloat, searching: Bool) -> CGFloat {
-        top + row + title + (isCompact(width) ? row + spacing : 0) + (searching ? 56 : 0)
+    static func height(_ size: CGSize, searching: Bool) -> CGFloat {
+        top + row + title + (isCompact(size) ? row + spacing : 0) + (searching ? 56 : 0)
     }
 }
 
@@ -70,10 +97,11 @@ struct BarLayout: Layout {
 /// Button of a bar.
 struct BarIcon: View {
     var symbol: String
+    var width = BarMetrics.button
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 19))
-            .frame(width: BarMetrics.button, height: BarMetrics.row)
+            .frame(width: width, height: BarMetrics.row)
             .contentShape(Rectangle())
     }
 }
@@ -86,6 +114,10 @@ struct ToolPanel<Extras: View>: View {
     var scale: () -> CGFloat
     /// The keyboard goes back to the text being written.
     var resumeTyping: () -> Void = {}
+    /// See `BarMetrics.narrowTools`.
+    var narrow: CGFloat?
+    /// How many buttons `extras` has.
+    var extraCount = 1
     /// More buttons after the tools.
     @ViewBuilder var extras: Extras
 
@@ -95,9 +127,15 @@ struct ToolPanel<Extras: View>: View {
 
     var body: some View {
         // Scrolls sideways when the window is too narrow for every tool.
-        ViewThatFits(in: .horizontal) {
-            rows
-            ScrollView(.horizontal, showsIndicators: false) { rows }
+        Group {
+            if let narrow {
+                narrowRows.frame(width: narrow)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    rows
+                    ScrollView(.horizontal, showsIndicators: false) { rows }
+                }
+            }
         }
         .clipShape(shape)
         .barSurface(shape)
@@ -112,43 +150,87 @@ struct ToolPanel<Extras: View>: View {
 
     private var rows: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if pointer.isConnected { arrowButton.frame(maxWidth: .infinity) }
-                ForEach(tools.slots) { slot in
-                    toolButton(slot).frame(maxWidth: .infinity)
-                }
-                rulerButton.frame(maxWidth: .infinity)
-                Divider().frame(height: 22).padding(.horizontal, 4)
-                extras.frame(maxWidth: .infinity)
-                Button { customizing = true } label: { BarIcon(symbol: "slider.horizontal.3") }
-                    .accessibilityLabel("Customize Toolbox")
-                    .frame(maxWidth: .infinity)
-            }
-            .padding(.horizontal, 8)
+            toolRow
             // Of the widest options: the tools stay where they are when changing tool.
             // (With a wider row below, SwiftUI would size the two forever.)
             .frame(minWidth: TextOptions.width + 16)
-            if tools.showsOptions, tools.kind != .lasso, tools.kind != .select {
+            if hasOptions {
                 Divider()
-                HStack(spacing: 0) {
-                    if tools.kind == .text {
-                        TextOptions(tools: tools, onClose: resumeTyping)
-                    } else {
-                        if tools.kind == .eraser { eraserMode } else { colors }
-                        Divider().padding(.horizontal, 8)
-                        sizes
-                        if tools.kind == .pen || tools.kind == .highlighter {
-                            Divider().padding(.horizontal, 8)
-                            lineMenu
-                        }
-                    }
-                }
-                .padding(.horizontal, tools.kind == .text ? 8 : 14)
-                .frame(height: BarMetrics.row)
+                options
             }
         }
         // As wide as the wider row, which the other one fills.
         .fixedSize()
+    }
+
+    private var narrowRows: some View {
+        VStack(spacing: 0) {
+            fitting(toolRow)
+            if hasOptions {
+                Divider()
+                fitting(options)
+            }
+        }
+    }
+
+    /// As wide as there is, scrolling sideways if it is wider than that.
+    private func fitting(_ row: some View) -> some View {
+        ViewThatFits(in: .horizontal) {
+            row
+            ScrollView(.horizontal, showsIndicators: false) { row }
+        }
+    }
+
+    private var toolRow: some View {
+        HStack(spacing: 0) {
+            if pointer.isConnected { arrowButton.frame(maxWidth: .infinity) }
+            ForEach(tools.slots) { slot in
+                toolButton(slot).frame(maxWidth: .infinity)
+            }
+            rulerButton.frame(maxWidth: .infinity)
+            Divider().frame(height: 22).padding(.horizontal, 4)
+            HStack(spacing: 0) { extras }.frame(maxWidth: .infinity)
+            // On an iPhone, only in the menu of every tool.
+            if narrow == nil {
+                Button { customizing = true } label: { BarIcon(symbol: "slider.horizontal.3") }
+                    .accessibilityLabel("Customize Toolbox")
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    /// Of a tool: 44 points, or a little less if they then all fit.
+    private var toolWidth: CGFloat {
+        guard let narrow else { return BarMetrics.button }
+        let count = tools.slots.count + 1 + extraCount + (pointer.isConnected ? 1 : 0)
+        return min(BarMetrics.button, max(38, (narrow - 25) / CGFloat(count)))
+    }
+
+    /// Of a color or a size, also a little less if they then all fit with the line.
+    private var swatchWidth: CGFloat {
+        guard let narrow else { return 36 }
+        return min(36, max(32, (narrow - 16 - 22 - 46) / CGFloat(tools.colors.count + tools.sizes.count)))
+    }
+
+    private var hasOptions: Bool { tools.showsOptions && tools.kind != .lasso && tools.kind != .select }
+
+    private var options: some View {
+        HStack(spacing: 0) {
+            if tools.kind == .text {
+                TextOptions(tools: tools, onClose: resumeTyping)
+            } else {
+                if tools.kind == .eraser { eraserMode } else { colors }
+                Divider().padding(.horizontal, narrow == nil ? 8 : 5)
+                sizes
+                if tools.kind == .pen || tools.kind == .highlighter {
+                    Divider().padding(.horizontal, narrow == nil ? 8 : 5)
+                    lineMenu
+                }
+            }
+        }
+        .padding(.horizontal, tools.kind == .text || narrow != nil ? 8 : 14)
+        .frame(height: BarMetrics.row)
     }
 
     /// Tap selects; tapped again, it opens or closes the options below. The bar
@@ -160,7 +242,7 @@ struct ToolPanel<Extras: View>: View {
             SlotStyleItems(tools: tools, slot: slot)
             SlotActionItems(tools: tools, slot: slot) { customizing = true }
         } label: {
-            BarIcon(symbol: slot.symbol)
+            BarIcon(symbol: slot.symbol, width: toolWidth)
                 .symbolVariant(selected ? .fill : .none)
                 .opacity(selected ? 1 : 0.6)
                 .overlay(alignment: .bottom) {
@@ -185,7 +267,7 @@ struct ToolPanel<Extras: View>: View {
     private var arrowButton: some View {
         let selected = tools.kind == .select
         return Button { tools.select(.select) } label: {
-            BarIcon(symbol: "cursorarrow")
+            BarIcon(symbol: "cursorarrow", width: toolWidth)
                 .symbolVariant(selected ? .fill : .none)
                 .opacity(selected ? 1 : 0.6)
                 .overlay(alignment: .bottom) {
@@ -199,7 +281,7 @@ struct ToolPanel<Extras: View>: View {
     /// On or off beside the selected tool, not instead of it.
     private var rulerButton: some View {
         Button { tools.showsRuler.toggle() } label: {
-            BarIcon(symbol: "ruler")
+            BarIcon(symbol: "ruler", width: toolWidth)
                 .opacity(tools.showsRuler ? 1 : 0.6)
                 .background {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -223,7 +305,7 @@ struct ToolPanel<Extras: View>: View {
                     .frame(width: 23, height: 23)
                     .padding(3.5)
                     .overlay(Circle().strokeBorder(.primary, lineWidth: selected ? 2 : 0))
-                    .frame(width: 36, height: BarMetrics.row)
+                    .frame(width: swatchWidth, height: BarMetrics.row)
                     .contentShape(Rectangle())
             }
             primaryAction: {
@@ -231,7 +313,7 @@ struct ToolPanel<Extras: View>: View {
             }
             .popover(isPresented: Binding(get: { editingColor == i }, set: { if !$0, editingColor == i { editingColor = nil } })) {
                 SwatchColorPicker(initial: rgba) { tools.setColor($0, at: i) }
-                    .frame(width: 340, height: 520)
+                    .popoverSize(width: 340, height: 520)
             }
             .accessibilityLabel("Color \(i + 1)")
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -264,7 +346,7 @@ struct ToolPanel<Extras: View>: View {
                     .overlay { Circle().fill(.primary).frame(width: dot(size), height: dot(size)) }
                     .overlay(Circle().strokeBorder(.primary, lineWidth: selected ? 1.5 : 0))
                     .frame(width: 28, height: 28)
-                    .frame(width: 36, height: BarMetrics.row)
+                    .frame(width: swatchWidth, height: BarMetrics.row)
                     .contentShape(Rectangle())
             }
             primaryAction: {

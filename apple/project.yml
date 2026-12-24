@@ -39,7 +39,7 @@ targetTemplates:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation.${target_name}
-        TARGETED_DEVICE_FAMILY: "2,6"
+        TARGETED_DEVICE_FAMILY: "1,2,6"
         SUPPORTS_MACCATALYST: YES
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         "ARCHS[sdk=macosx*]": arm64
@@ -183,12 +183,18 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        UIRequiresFullScreen: true
+        # Beside another app on an iPhone Duo; the iPad has all of the screen.
+        UIRequiresFullScreen: false
+        UIRequiresFullScreen~ipad: true
         # Local fallback: notebooks are visible in the Files app (On My iPad > Notation).
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
@@ -223,8 +229,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation
         PRODUCT_NAME: Notation
-        # iPad, and the Mac with its own controls (Mac Catalyst).
-        TARGETED_DEVICE_FAMILY: "2,6"
+        # iPhone, iPad, and the Mac with its own controls (Mac Catalyst).
+        TARGETED_DEVICE_FAMILY: "1,2,6"
         SUPPORTS_MACCATALYST: YES
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         # The Rust core is built for Apple silicon only.

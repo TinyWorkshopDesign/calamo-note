@@ -1,4 +1,4 @@
-# Notation for iPadOS
+# Notation for iPad, iPhone and Mac
 
 SwiftUI app with a Metal canvas. All ink logic (smoothing, width curve,
 tessellation, eraser, undo/redo, file format) is in the Rust core (`core/`);
@@ -264,7 +264,9 @@ for Notation alone in the system settings.
 | `-testInsert <paths>` | with `-openFirst`: add PDFs as if dropped on the first page |
 | `-openFirst YES` | open the most recent notebook at launch (creates "Sample" if none) |
 | `-selftest YES` | draw synthetic strokes (pressure 0.01-0.23, tilt, highlighter, partial erase) through the core |
-| `-fingerDraws YES` | fingers draw too (the simulator has no Pencil) |
+| `-fingerDraws YES` | fingers draw too (the simulator has no Pencil); on an iPhone they do unless it is `NO` |
+| `-testSize <w>x<h>,…` | on the simulator of an iPad: the window and the behaviour of an iPhone, one size every 8 seconds. `466x678,951x669` is an iPhone Duo being opened; `-testEdge <n>` takes some room on the right, as its system bars do |
+| `-testLandscape YES` | turn the simulator of an iPhone on its side |
 | `-selftestLasso YES` | with `-selftest`: lasso and rotate the green shapes |
 | `-sizePreview YES` | show the size preview bubble (with `-showPalette YES`) |
 | `-writingHand left` | preset the writing hand (skips the first-launch question) |
@@ -334,6 +336,22 @@ for Notation alone in the system settings.
   tap the tool again. Tap a selected color or size to change it.
 - The page number appears at the bottom for a moment when the page changes.
 - In dark mode the surroundings of the pages are dark; paper keeps its color.
+
+## iPhone
+
+- The same app. Fingers write, as most iPhones take no Pencil: one writes, two scroll,
+  zoom, and undo with a tap. A second finger soon after the first takes back the mark
+  that one left. When a Pencil writes (iPhone Duo), fingers go back to scrolling; Draw
+  with Finger, in the menu of the notebook, decides for good.
+- What depends on the room asks the window, never the model: an iPhone Duo goes from a
+  narrow display to a wide one with the notebook open. Under 720 points the tools have a
+  line of their own; where they do not fit in one piece, tools and options are as wide
+  as the window and scroll separately. The list has its sidebar where the width is regular.
+  Where the height is short there is one line, and the pages are in the menu.
+- Pages stay clear of what the system has at the sides, that can differ between them.
+- `isPhone` (`Core/Platform.swift`) is only for what depends on the device.
+- Built with Xcode 27.0 the app does not reach the edges of the iPhone Duo's display: that
+  takes the SDK of iOS 27.1 (Xcode 27.1), that has its simulator too.
 
 ## Tools
 

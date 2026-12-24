@@ -2175,6 +2175,16 @@
         }
       }
     },
+    "Hold still to straighten lines and shapes" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resta fermo per raddrizzare linee e forme"
+          }
+        }
+      }
+    },
     "Hold the Pencil still to straighten lines and shapes" : {
       "localizations" : {
         "it" : {
@@ -2498,6 +2508,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il suo quaderno va in Eliminati di recente per 30 giorni. Se lo recuperi, torna anche la cartella."
+          }
+        }
+      }
+    },
+    "Keep the Notebooks on This iPhone?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenere i quaderni su questo iPhone?"
           }
         }
       }
@@ -3375,6 +3395,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sulla copertina"
+          }
+        }
+      }
+    },
+    "On this iPhone" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su questo iPhone"
           }
         }
       }
@@ -5726,6 +5756,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Un momento…"
+          }
+        }
+      }
+    },
+    "Write with one finger, scroll and zoom with two" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrivi con un dito, scorri e ingrandisci con due"
           }
         }
       }

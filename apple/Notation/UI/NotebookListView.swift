@@ -44,6 +44,7 @@ struct NotebookListView: View {
     /// Shows another folder ("" = the main list).
     var go: (String) -> Void = { _ in }
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @AppStorage("notation.sort") private var sort = NotebookSort.modified
     /// Folder being made or changed.
     @State private var folderEdit: FolderEdit?
@@ -148,6 +149,7 @@ struct NotebookListView: View {
         }
         .navigationTitle(title)
         .barTitleFont(folder == nil || search.isActive ? .interface : .folders)
+        .navigationBarTitleDisplayMode(isPhone ? .inline : .automatic)
         .navigationBarBackButtonHidden(selection != nil)
         .toolbar {
             if selection == nil { tools } else { selectionTools }
@@ -301,7 +303,7 @@ struct NotebookListView: View {
                         .padding(.horizontal, 28)
                         .padding(.top, 18)
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16)], alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: isPhone ? 440 : 320), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(folders) { folderCard($0) }
                 }
                 .padding(.horizontal, 28)
@@ -338,7 +340,7 @@ struct NotebookListView: View {
             VStack(alignment: .leading, spacing: 14) {
                 if !folders.isEmpty {
                     resultsTitle(loc("Folders"))
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16)], alignment: .leading, spacing: 16) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: isPhone ? 440 : 320), spacing: 16)], alignment: .leading, spacing: 16) {
                         ForEach(folders) { folderCard($0) }
                     }
                     .padding(.bottom, 14)
@@ -457,37 +459,43 @@ struct NotebookListView: View {
         .padding(.bottom, 12)
     }
 
+    @ViewBuilder
     private func barItem(_ name: String, icon: String) -> some View {
-        Label(name, systemImage: icon)
-            .appFont(.body)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 14)
-            .frame(minHeight: 50)
+        if isPhone, sizeClass == .compact {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 18)).frame(height: 22)
+                Text(name).appFont(.caption1).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(width: 78, height: 54)
             .contentShape(Rectangle())
+        } else {
+            Label(name, systemImage: icon)
+                .appFont(.body)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 14)
+                .frame(minHeight: 50)
+                .contentShape(Rectangle())
+        }
     }
 
     @ToolbarContentBuilder
     private var tools: some ToolbarContent {
-        if place == .main {
-            ToolbarItem(placement: .primaryAction) {
-                Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-            }
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Button { selection = [] } label: { Label("Select", systemImage: "checkmark.circle") }
-                .disabled(search.isActive || notebooks.isEmpty && folders.isEmpty)
-        }
-        if place != .recents {
+        if isPhone, sizeClass == .compact {
+            // One button for all of them leaves room for the title.
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker("Sort By", selection: $sort) {
-                        ForEach(NotebookSort.allCases) { Text($0.name).tag($0) }
-                    }
+                    selectButton
+                    if place != .recents { sortMenu }
+                    if place == .main { settingsButton }
                 } label: {
-                    Label("Sort", systemImage: "arrow.up.arrow.down")
+                    Label("More", systemImage: "ellipsis")
                 }
             }
+        } else {
+            if place == .main { ToolbarItem(placement: .primaryAction) { settingsButton } }
+            ToolbarItem(placement: .primaryAction) { selectButton }
+            if place != .recents { ToolbarItem(placement: .primaryAction) { sortMenu } }
         }
         if !isMixed {
             ToolbarItem(placement: .primaryAction) {
@@ -521,6 +529,25 @@ struct NotebookListView: View {
                 }
                 .disabled(store.location == nil)
             }
+        }
+    }
+
+    private var settingsButton: some View {
+        Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+    }
+
+    private var selectButton: some View {
+        Button { selection = [] } label: { Label("Select", systemImage: "checkmark.circle") }
+            .disabled(search.isActive || notebooks.isEmpty && folders.isEmpty)
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: $sort) {
+                ForEach(NotebookSort.allCases) { Text($0.name).tag($0) }
+            }
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
         }
     }
 
@@ -608,7 +635,7 @@ private extension View {
 }
 
 struct NotebookCard: View {
-    static let columns = [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 28)]
+    static let columns = [GridItem(.adaptive(minimum: isPhone ? 140 : 170, maximum: 220), spacing: isPhone ? 20 : 28)]
 
     var notebook: NotebookSummary
     /// Under the title, instead of pages and date.
