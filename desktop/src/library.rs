@@ -66,8 +66,8 @@ pub enum Job {
     Secure,
     /// Draws a cover this wide, with room for a title of that size (fractions of the cover).
     Cover { key: String, cover: Cover, notebook: String, width: usize, title: Option<(f32, f32)> },
-    /// Makes the meshes of the first page.
-    FirstPage { key: String, dir: PathBuf },
+    /// Draws what is on the first page, for a card this wide (pixels).
+    FirstPage { key: String, dir: PathBuf, width: usize },
 }
 
 pub enum News {
@@ -75,8 +75,37 @@ pub enum News {
     /// A notebook changed on disk: its folder.
     Changed(PathBuf),
     Cover { key: String, image: Option<CoverImage> },
-    /// Paper and ink, and the size of the page.
-    FirstPage { key: String, meshes: Option<(Mesh, Mesh, (f32, f32))> },
+    FirstPage { key: String, page: Option<FirstPage> },
+}
+
+/// What is on the first page of a notebook, from the paper up.
+pub struct FirstPage {
+    /// Points.
+    pub size: (f32, f32),
+    /// Of its picture, that fits in a card.
+    pub pixels: (u32, u32),
+    pub paper: Mesh,
+    /// The page of an imported document (RGBA, not premultiplied).
+    pub document: Option<Vec<u8>>,
+    pub ink: Mesh,
+    /// False while the document is not there: another device is still sending it.
+    pub is_complete: bool,
+}
+
+/// Reads the first page of a notebook, to be shown `width` pixels wide at most.
+fn first_page(dir: &Path, device: &str, width: usize) -> Option<FirstPage> {
+    let mut nb = Notebook::open(dir, device).ok()?;
+    let page = nb.info().pages.into_iter().next()?;
+    let size = (page.paper.width, page.paper.height);
+    let width = width.max(1) as f32;
+    let scale = (width / size.0).min(width * crate::covers::TALL / size.1);
+    let pixels = ((size.0 * scale).round().max(1.0) as u32, (size.1 * scale).round().max(1.0) as u32);
+    let document = page.background.as_ref().and_then(|b| {
+        let bytes = vault::read_asset(dir, &b.asset).ok()?;
+        crate::pdf::page_picture(bytes, b.page, page.rotation / 90 % 4, size, pixels)
+    });
+    let is_complete = document.is_some() || page.background.is_none();
+    Some(FirstPage { size, pixels, paper: mesh::paper_mesh(page.template, &page.paper), document, ink: nb.page_mesh(&page.id), is_complete })
 }
 
 /// Starts the thread that reads. `wake` is called when there are news.
@@ -102,6 +131,11 @@ fn look_at_package(dir: &Path) -> Look {
             out.push((name.into(), m.len(), m.modified().ok()));
         }
     }
+    // Documents come after the pages they are on. Hidden ones are on their way here.
+    let documents = fs::read_dir(dir.join(store::ASSETS_DIR)).into_iter().flatten().flatten();
+    let mut documents: Look = documents.filter_map(|e| Some((e.file_name().into_string().ok()?, e.metadata().ok()?.len(), None))).filter(|d| !d.0.starts_with('.')).collect();
+    documents.sort();
+    out.extend(documents);
     out
 }
 
@@ -152,13 +186,9 @@ fn work(device: &str, todo: &Receiver<Job>, tell: impl Fn(News)) {
             Ok(Job::Cover { key, cover, notebook, width, title }) => {
                 tell(News::Cover { key, image: cover::render(&cover, cover::seed_of(&notebook), width, title) });
             }
-            Ok(Job::FirstPage { key, dir }) => {
-                let meshes = Notebook::open(&dir, device).ok().and_then(|mut nb| {
-                    let page = nb.info().pages.into_iter().next()?;
-                    let size = (page.paper.width, page.paper.height);
-                    Some((mesh::paper_mesh(page.template, &page.paper), nb.page_mesh(&page.id), size))
-                });
-                tell(News::FirstPage { key, meshes });
+            Ok(Job::FirstPage { key, dir, width }) => {
+                let page = first_page(&dir, device, width);
+                tell(News::FirstPage { key, page });
             }
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -522,5 +552,46 @@ mod tests {
         here.set_title("Too late");
         assert!(here.flush().is_err() && here.has_pending() && !dir.exists(), "half a notebook is not made again");
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_first_page_has_its_document() {
+        let root = std::env::temp_dir().join(format!("notation-first-page-{}", crate::config::random_hex(6)));
+        let mut nb = create(&root, "here", "Imported", "", None).unwrap();
+        let dir = nb.dir().to_path_buf();
+        assert!(first_page(&dir, "here", 100).is_some_and(|p| p.is_complete && p.document.is_none()));
+        // A page of 200 by 100 points, black on its left half.
+        let mut document = krilla::Document::new();
+        let mut page = document.start_page_with(krilla::page::PageSettings::from_wh(200.0, 100.0).unwrap());
+        let mut path = krilla::geom::PathBuilder::new();
+        path.push_rect(krilla::geom::Rect::from_xywh(0.0, 0.0, 100.0, 100.0).unwrap());
+        page.surface().draw_path(&path.finish().unwrap());
+        page.finish();
+        let source = root.join("source.pdf");
+        fs::write(&source, document.finish().unwrap()).unwrap();
+        let first = nb.info().pages[0].id.clone();
+        nb.insert_document_pages(None, "assets/a.pdf", &[(200.0, 100.0)]);
+        nb.delete_page(&first);
+        nb.flush().unwrap();
+        // The pages came before the document.
+        let mut r = Reader { root: root.clone(), folders: Vec::new(), packages: HashMap::new() };
+        r.read("here", true);
+        assert!(first_page(&dir, "here", 100).is_some_and(|p| !p.is_complete));
+        vault::add_asset(&dir, "assets/a.pdf", &source).unwrap();
+        assert_eq!(r.read("here", false).1, [dir.clone()]);
+        let p = first_page(&dir, "here", 100).unwrap();
+        assert_eq!((p.pixels, p.is_complete), ((100, 50), true));
+        let alpha = |x: usize, y: usize| p.document.as_ref().unwrap()[(y * 100 + x) * 4 + 3];
+        assert_eq!((alpha(25, 25), alpha(75, 25)), (255, 0));
+        // Turned, the left half is above.
+        let page = nb.info().pages[0].id.clone();
+        nb.rotate_page(&page, 1, false);
+        nb.flush().unwrap();
+        let p = first_page(&dir, "here", 100).unwrap();
+        let (w, h) = (p.pixels.0 as usize, p.pixels.1 as usize);
+        let alpha = |x: usize, y: usize| p.document.as_ref().unwrap()[(y * w + x) * 4 + 3];
+        assert!(h > w);
+        assert_eq!((alpha(w / 2, h / 4), alpha(w / 2, h * 3 / 4)), (255, 0));
+        fs::remove_dir_all(root).unwrap();
     }
 }

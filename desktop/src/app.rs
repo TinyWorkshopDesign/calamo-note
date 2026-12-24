@@ -1043,7 +1043,7 @@ impl App {
                     }
                 }
                 News::Cover { key, image } => self.covers.drawn(&self.ctx, &key, image),
-                News::FirstPage { key, meshes } => self.covers.page_drawn(&mut self.gfx, &mut self.renderer, &key, meshes),
+                News::FirstPage { key, page } => self.covers.page_drawn(&mut self.gfx, &mut self.renderer, &key, page),
             }
         }
         while let Ok(root) = self.chosen.1.try_recv() {
