@@ -17,7 +17,7 @@ use crate::text::TextBox;
 use crate::vault;
 use crate::writing::{self, InkLine};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -106,8 +106,6 @@ pub struct Notebook {
     key: Option<vault::Key>,
     /// Every known op, sorted by (lamport, device).
     ops: Vec<Op>,
-    /// Number of ops read so far from each device log (logs are append-only).
-    known: HashMap<String, usize>,
     doc: Document,
     clock: u64,
     pending: Vec<Op>,
@@ -195,7 +193,7 @@ impl Notebook {
         let key = vault::notebook_key(dir, &manifest)?;
         let mut nb = Notebook::empty(dir, device, manifest);
         nb.key = key;
-        nb.reload_inner(true)?;
+        nb.reload()?;
         Ok(nb)
     }
 
@@ -206,7 +204,6 @@ impl Notebook {
             manifest,
             key: None,
             ops: Vec::new(),
-            known: HashMap::new(),
             doc: Document::default(),
             clock: 0,
             pending: Vec::new(),
@@ -232,27 +229,16 @@ impl Notebook {
         self.revision
     }
 
-    /// Reads the other devices' logs and merges new operations.
+    /// Reads the logs and merges the operations not known yet, wherever they are in
+    /// them: joining two copies can add some in the middle, and to this device's log too.
     /// Returns true if anything changed.
     pub fn reload(&mut self) -> io::Result<bool> {
-        self.reload_inner(false)
-    }
-
-    fn reload_inner(&mut self, include_own: bool) -> io::Result<bool> {
         let logs = store::read_logs_with(&self.dir, self.key.as_ref())?;
-        let mut added = false;
-        for (device, ops) in logs {
-            if device == self.device && !include_own {
-                continue;
-            }
-            let known = self.known.get(&device).copied().unwrap_or(0);
-            if ops.len() > known {
-                self.ops.extend_from_slice(&ops[known..]);
-                self.known.insert(device, ops.len());
-                added = true;
-            }
-        }
+        let known: HashSet<(u64, &str)> = self.ops.iter().map(|op| (op.lamport, op.device.as_str())).collect();
+        let new: Vec<Op> = logs.into_iter().flat_map(|(_, ops)| ops).filter(|op| !known.contains(&(op.lamport, op.device.as_str()))).collect();
+        let added = !new.is_empty();
         if added {
+            self.ops.extend(new);
             self.ops.sort_by(|a, b| a.cmp_order(b));
             self.ops.dedup_by(|a, b| a.lamport == b.lamport && a.device == b.device);
             self.clock = self.clock.max(self.ops.iter().map(|o| o.lamport).max().unwrap_or(0));
@@ -264,6 +250,14 @@ impl Notebook {
 
     /// Appends local operations not yet written to this device's log.
     pub fn flush(&mut self) -> io::Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        // Removed by another device, or on a disk that went away: a log alone in a new
+        // folder would not be a notebook, and would be sent to every device.
+        if !self.dir.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "this notebook is not in its folder any more"));
+        }
         store::append_ops_with(&self.dir, &self.device, &self.pending, self.key.as_ref())?;
         self.pending.clear();
         Ok(())
@@ -282,7 +276,6 @@ impl Notebook {
         let op = Op { lamport: self.clock, device: self.device.clone(), time: now_ms(), changes };
         self.doc.apply(&op);
         self.ops.push(op.clone());
-        *self.known.entry(self.device.clone()).or_insert(0) += 1;
         self.pending.push(op);
         self.revision += 1;
     }

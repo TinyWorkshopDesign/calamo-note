@@ -85,12 +85,14 @@
 		56158494AEE864C2BDFA1E40 /* Renderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A2D064E9D00406CE8FE5B9 /* Renderer.swift */; };
 		5A9E106F3E0FC2CC874C6148 /* PdfAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327C07274A4E78950812FDB0 /* PdfAssets.swift */; };
 		5AF6F2FE6A4E4E48B48DE7AF /* PagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFF46604E40027B5AD2FB8 /* PagesView.swift */; };
+		5B39A304B9A10911D880EC34 /* LibraryCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C79E084AF6D57516F3B08437 /* LibraryCopy.swift */; };
 		5CAA48B6E6E0E0F044546F87 /* FolderViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FB9441D620119489A53E9A4 /* FolderViews.swift */; };
 		5CADF98B3525DAE09D594EBD /* PaperTexture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEF7F845010D03EEB1AE02C /* PaperTexture.swift */; };
 		5E027A91DFC435613A27AF28 /* SecureNotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80CA991E96C2D030E821712A /* SecureNotesView.swift */; };
 		622418EC6CD1943F5FC790CD /* TextFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEB9D67661C21EEF69C89183 /* TextFormatting.swift */; };
 		6255D76A58663DCD93DD0F76 /* AssistantServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C05FBB0BB1AF654BB8C4B7B /* AssistantServer.swift */; };
 		62919315C8F5457FD8003796 /* SpotlightIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFDC6AE8FD5C398579ED545 /* SpotlightIndex.swift */; };
+		6C36E060FB7C64591468CB51 /* LibraryCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C79E084AF6D57516F3B08437 /* LibraryCopy.swift */; };
 		6E732997217BEFBD62409830 /* RulerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD5BBFC5E88BB80A2DF450E /* RulerView.swift */; };
 		75100506D56EE54453C1D5EC /* PaperTexture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEF7F845010D03EEB1AE02C /* PaperTexture.swift */; };
 		76FDCA41788C4A41A0F51D7D /* NotebookSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FCBA249C5077FF7F6F7522F /* NotebookSession.swift */; };
@@ -304,6 +306,7 @@
 		C0373DE696050CFFA9D926A0 /* NotationPreview.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotationPreview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0FFF46604E40027B5AD2FB8 /* PagesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PagesView.swift; sourceTree = "<group>"; };
 		C2792B653500DC5EBB775F9B /* TextBoxEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextBoxEditor.swift; sourceTree = "<group>"; };
+		C79E084AF6D57516F3B08437 /* LibraryCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCopy.swift; sourceTree = "<group>"; };
 		D14C68DB9A827E7391CC53DA /* LibrarySidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySidebar.swift; sourceTree = "<group>"; };
 		D1B6A1229449F8349B66956F /* NotebookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookStore.swift; sourceTree = "<group>"; };
 		D20F3826748C1D084495558F /* Thumbnails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thumbnails.swift; sourceTree = "<group>"; };
@@ -399,6 +402,7 @@
 				95E38AEC54F2EAE5F38E1F8A /* FolderLibrary.swift */,
 				680895585AF71AB274872D08 /* Handwriting.swift */,
 				5BE409FE899D327134473C9F /* LeavingWatch.swift */,
+				C79E084AF6D57516F3B08437 /* LibraryCopy.swift */,
 				F28986FFE9E135EEE9595295 /* LibraryFolder.swift */,
 				BAFFED6D959EDA5899E80514 /* LibrarySearch.swift */,
 				8FCBA249C5077FF7F6F7522F /* NotebookSession.swift */,
@@ -737,6 +741,7 @@
 				5CAA48B6E6E0E0F044546F87 /* FolderViews.swift in Sources */,
 				B7236124C6510FD546F4F159 /* Handwriting.swift in Sources */,
 				FD94726C9D85E87A64B5346F /* LeavingWatch.swift in Sources */,
+				6C36E060FB7C64591468CB51 /* LibraryCopy.swift in Sources */,
 				CAB7F2A9B4A0A7D2F160ADFA /* LibraryFolder.swift in Sources */,
 				BC70B9ED6F71DC34D4F0A1F2 /* LibraryLocationView.swift in Sources */,
 				836055CF5AB39318758D7E8E /* LibraryResults.swift in Sources */,
@@ -788,6 +793,7 @@
 				202507F48DB21F2AFB29AE0A /* FileDrop.swift in Sources */,
 				21FE858B74FE181E88175901 /* FolderLibrary.swift in Sources */,
 				AD1C458F7C0B8C5996BC815B /* Handwriting.swift in Sources */,
+				5B39A304B9A10911D880EC34 /* LibraryCopy.swift in Sources */,
 				2624B020A774943CC609630B /* LibraryFolder.swift in Sources */,
 				3C1B8ECD80690FB2E0E63995 /* LibrarySearch.swift in Sources */,
 				52B2DB59EB473F6D1FAECE51 /* NotebookSession.swift in Sources */,
