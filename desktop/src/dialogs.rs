@@ -1,0 +1,575 @@
+//! What is asked over the list of notebooks: titles, covers, folders, and before what
+//! can not be undone.
+
+use crate::app::{App, Place};
+use crate::folders::{self, COLORS, SYMBOLS};
+use crate::fonts;
+use crate::icons;
+use crate::lang::{tr, tr_args, tr_count};
+use crate::library::Entry;
+use crate::secure::State;
+use crate::settings::sheet_frame;
+use crate::ui::ACCENT;
+use egui::{Align, Color32, Layout, Margin, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
+use notation_core::cover::{self, Cover};
+use notation_core::{PageTemplate, notebook::NotebookInfo};
+use std::path::PathBuf;
+
+/// Of the page, with its name in the catalog of texts.
+pub const TEMPLATES: [(PageTemplate, &str); 6] = [
+    (PageTemplate::Blank, "Blank"),
+    (PageTemplate::Lined, "Lined"),
+    (PageTemplate::Grid, "Grid"),
+    (PageTemplate::Dotted, "Dotted"),
+    (PageTemplate::Genkoyoshi, "Genkō Yōshi"),
+    (PageTemplate::Vertical, "Vertical Lines"),
+];
+
+/// Ways of showing the title on a cover, as named in files and in the catalog of texts.
+pub const LABELS: [(&str, &str); 6] = [("label", "Label"), ("plate", "Framed Plate"), ("slip", "Vertical Slip"), ("band", "Band"), ("plain", "On the Cover"), ("none", "None")];
+const ROUND: &str = "-round";
+
+/// Groups of covers, with their names.
+pub const TABS: [(&str, &str); 4] = [("simple", "Simple"), ("paper", "Papers"), ("pattern", "Patterns"), ("", "Other")];
+
+pub enum Dialog {
+    Rename { dir: PathBuf, text: String },
+    Cover { entry: Entry, draft: Cover, tab: &'static str },
+    NewNotebook { title: String, template: PageTemplate, cover: Cover, tab: &'static str },
+    /// Makes a folder (`path` None) or changes one; `items` of the selection go into a new one.
+    Folder { path: Option<String>, name: String, parent: String, color: String, symbol: String, items: Vec<String>, at_top: bool },
+    DeleteFolders { paths: Vec<String>, notebooks: Vec<PathBuf> },
+    /// Notebooks about to be made secure, once there is a password and it is unlocked.
+    Protect(Vec<PathBuf>),
+    Unprotect(PathBuf),
+    /// Deleted for good: secure ones, or those in Recently Deleted.
+    Remove { dirs: Vec<PathBuf>, secure: bool },
+}
+
+impl Dialog {
+    pub fn new_folder(parent: &str, items: Vec<String>, at_top: bool) -> Dialog {
+        Dialog::Folder { path: None, name: String::new(), parent: parent.into(), color: String::new(), symbol: String::new(), items, at_top }
+    }
+}
+
+fn red() -> Color32 {
+    Color32::from_rgb(0xE5, 0x3B, 0x35)
+}
+
+/// A title, Cancel on the left and the action on the right. True: the action.
+fn header(ui: &mut Ui, title: &str, action: &str, enabled: bool, cancel: &mut bool) -> bool {
+    let mut done = false;
+    ui.horizontal(|ui| {
+        if ui.button(tr("Cancel")).clicked() {
+            *cancel = true;
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let button = egui::Button::new(RichText::new(action).color(Color32::WHITE)).fill(ACCENT);
+            done = ui.add_enabled(enabled, button).clicked();
+            ui.centered_and_justified(|ui| ui.label(RichText::new(title).family(fonts::bold())));
+        });
+    });
+    ui.add_space(10.0);
+    done
+}
+
+/// A question with buttons, one under the other; the index of the one clicked.
+fn ask(ctx: &egui::Context, title: &str, message: &str, buttons: &[(&str, bool)]) -> Option<Option<usize>> {
+    let mut answer = None;
+    let modal = egui::Modal::new(egui::Id::unique("question")).frame(sheet_frame(ctx)).show(ctx, |ui| {
+        ui.set_width(360.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(title).family(fonts::bold()).size(17.0));
+            ui.add_space(6.0);
+            ui.label(RichText::new(message).small());
+            ui.add_space(12.0);
+        });
+        ui.with_layout(Layout::top_down_justified(Align::Center), |ui| {
+            for (i, (name, destructive)) in buttons.iter().enumerate() {
+                let text = RichText::new(*name).color(if *destructive { red() } else { ui.visuals().text_color() });
+                if ui.button(text).clicked() {
+                    answer = Some(Some(i));
+                }
+            }
+            if ui.button(tr("Cancel")).clicked() {
+                answer = Some(None);
+            }
+        });
+    });
+    answer.or(modal.should_close().then_some(None))
+}
+
+pub fn show(app: &mut App, ctx: &egui::Context) {
+    let Some(mut dialog) = app.dialog.take() else { return };
+    let keep = match &mut dialog {
+        Dialog::Rename { dir, text } => rename(app, ctx, dir, text),
+        Dialog::Cover { entry, draft, tab } => cover_sheet(app, ctx, entry, draft, tab),
+        Dialog::NewNotebook { title, template, cover, tab } => new_notebook(app, ctx, title, template, cover, tab),
+        Dialog::Folder { path, name, parent, color, symbol, items, at_top } => folder_sheet(app, ctx, path, name, parent, color, symbol, items, *at_top),
+        Dialog::DeleteFolders { paths, notebooks } => delete_folders(app, ctx, paths, notebooks),
+        Dialog::Protect(dirs) => protect(app, ctx, dirs),
+        Dialog::Unprotect(dir) => unprotect(app, ctx, dir),
+        Dialog::Remove { dirs, secure } => remove(app, ctx, dirs, *secure),
+    };
+    // One of them can have asked for another.
+    if keep && app.dialog.is_none() {
+        app.dialog = Some(dialog);
+    }
+}
+
+fn title_of(app: &App, dir: &PathBuf) -> String {
+    let l = &app.library;
+    l.notebooks.iter().chain(&l.secure).chain(&l.deleted).find(|e| &e.dir == dir).map(crate::ui::title).unwrap_or_default()
+}
+
+// MARK: - Notebooks
+
+fn rename(app: &mut App, ctx: &egui::Context, dir: &PathBuf, text: &mut String) -> bool {
+    let (mut cancel, mut done) = (false, false);
+    let modal = egui::Modal::new(egui::Id::unique("rename")).frame(sheet_frame(ctx)).show(ctx, |ui| {
+        ui.set_width(360.0);
+        done = header(ui, &tr("Rename Notebook"), &tr("Rename"), true, &mut cancel);
+        let field = ui.add(egui::TextEdit::singleline(text).hint_text(tr("Title")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
+        // Asked before focusing it again, which would forget it.
+        done |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if !done && !field.has_focus() && ui.ctx().memory(|m| m.focused().is_none()) {
+            field.request_focus();
+        }
+    });
+    if done {
+        app.rename(dir, text);
+    }
+    !(done || cancel || modal.should_close())
+}
+
+fn cover_sheet(app: &mut App, ctx: &egui::Context, entry: &Entry, draft: &mut Cover, tab: &mut &'static str) -> bool {
+    let (mut cancel, mut done) = (false, false);
+    let title = crate::ui::title(entry);
+    let modal = egui::Modal::new(egui::Id::unique("cover")).frame(sheet_frame(ctx)).show(ctx, |ui| {
+        ui.set_width(520.0_f32.min(ctx.content_rect().width() - 40.0));
+        done = header(ui, &tr("Cover"), &tr("Done"), true, &mut cancel);
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(150.0, 150.0 * crate::covers::TALL), Sense::hover());
+            preview(app, ui, rect, entry, draft, &title);
+        });
+        ui.add_space(10.0);
+        cover_chooser(app, ui, draft, tab, &title, entry);
+    });
+    if done && *draft != entry.info.cover {
+        app.set_cover(&entry.dir, draft.clone());
+    }
+    !(done || cancel || modal.should_close())
+}
+
+/// A cover drawn for the list, but with another design.
+fn preview(app: &mut App, ui: &Ui, rect: Rect, entry: &Entry, cover: &Cover, title: &str) {
+    let mut shown = entry.clone();
+    shown.info.cover = cover.clone();
+    let jobs = app.jobs.clone();
+    app.covers.show(ui.painter(), rect, &shown, title, &jobs);
+}
+
+/// A notebook that is not there yet, for its covers to be drawn.
+fn sample(title: &str) -> Entry {
+    let info = NotebookInfo {
+        id: "new".into(),
+        title: title.into(),
+        folder: String::new(),
+        cover: Cover::default(),
+        created: 0,
+        modified: 0,
+        deleted: 0,
+        expires: 0,
+        favorite: false,
+        pages: Vec::new(),
+        can_undo: false,
+        can_redo: false,
+        revision: 0,
+    };
+    Entry { dir: PathBuf::new(), info }
+}
+
+/// Design, color and title of a cover.
+fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'static str, title: &str, entry: &Entry) {
+    let catalog = cover::catalog();
+    let design = catalog.iter().find(|d| d.id == draft.design);
+    if tab.is_empty() && design.is_some() {
+        *tab = design.map_or("", |d| d.group);
+    }
+    ui.horizontal(|ui| {
+        for (group, name) in TABS {
+            let selected = *tab == group || group.is_empty() && !TABS[..3].iter().any(|t| t.0 == *tab);
+            if ui.selectable_label(selected, tr(name)).clicked() {
+                *tab = if group.is_empty() { "other" } else { group };
+            }
+        }
+    });
+    ui.add_space(6.0);
+    egui::ScrollArea::horizontal().id_salt("covers").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let width = 72.0;
+            let cell = |ui: &mut Ui, name: &str, selected: bool| {
+                let (rect, response) = ui.allocate_exact_size(vec2(width + 8.0, width * crate::covers::TALL + 30.0), Sense::click());
+                let art = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(width, width * crate::covers::TALL));
+                if selected {
+                    ui.painter().rect_stroke(art.expand(3.0), 6.0, (3.0, ACCENT), egui::StrokeKind::Outside);
+                }
+                crate::ui::line(ui, pos2(rect.left() + 2.0, art.bottom() + 8.0), width + 4.0, name, egui::FontId::proportional(11.0), ui.visuals().text_color());
+                (art, response)
+            };
+            if TABS[..3].iter().any(|t| t.0 == *tab) {
+                for d in catalog.iter().filter(|d| d.group == *tab) {
+                    let selected = d.id == draft.design;
+                    // Simple designs share their colors: the chosen one is kept.
+                    let color = d.variants.iter().find(|v| format!("#{:06x}", v.color) == draft.color).or(d.variants.first()).map(|v| format!("#{:06x}", v.color)).unwrap_or_default();
+                    let cover = if selected { draft.clone() } else { Cover { design: d.id.into(), color, ..Default::default() } };
+                    let (art, response) = cell(ui, &tr(d.name), selected);
+                    preview(app, ui, art, entry, &cover, title);
+                    if response.clicked() && !selected {
+                        *draft = cover;
+                    }
+                }
+            } else {
+                let selected = draft.design.is_empty();
+                let (art, response) = cell(ui, &tr("First Page"), selected);
+                ui.painter().rect_filled(art, 4.0, Color32::WHITE);
+                ui.painter().rect_stroke(art, 4.0, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Inside);
+                template_drawing(ui, art.shrink(4.0), entry.info.pages.first().map_or(PageTemplate::Lined, |p| p.template));
+                if response.clicked() {
+                    *draft = Cover::default();
+                }
+            }
+        });
+    });
+    if let Some(d) = catalog.iter().find(|d| d.id == draft.design).filter(|d| d.variants.len() > 1) {
+        ui.horizontal_wrapped(|ui| {
+            let current = d.variants.iter().position(|v| format!("#{:06x}", v.color) == draft.color).unwrap_or(0);
+            for (i, v) in d.variants.iter().enumerate() {
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                let c = Color32::from_rgb((v.color >> 16) as u8, (v.color >> 8) as u8, v.color as u8);
+                ui.painter().circle(rect.center(), 13.0, c, (1.0, Color32::from_black_alpha(40)));
+                if i == current {
+                    ui.painter().circle_stroke(rect.center(), 16.5, (2.5, ACCENT));
+                }
+                if response.on_hover_text(tr(v.name)).clicked() {
+                    draft.color = format!("#{:06x}", v.color);
+                }
+            }
+        });
+    }
+    if !draft.design.is_empty() {
+        let round = draft.label.ends_with(ROUND);
+        let name = draft.label.strip_suffix(ROUND).unwrap_or(&draft.label).to_owned();
+        let label = LABELS.iter().find(|l| l.0 == name).or_else(|| design.and_then(|d| LABELS.iter().find(|l| l.0 == d.label))).unwrap_or(&LABELS[0]).0;
+        let has_corners = matches!(label, "label" | "plate" | "slip");
+        let mut chosen = label;
+        let mut rounded = round;
+        ui.horizontal(|ui| {
+            ui.label(tr("Title"));
+            egui::ComboBox::from_id_salt("label").selected_text(tr(LABELS.iter().find(|l| l.0 == label).map_or("Label", |l| l.1))).show_ui(ui, |ui| {
+                for (id, name) in LABELS {
+                    ui.selectable_value(&mut chosen, id, tr(name));
+                }
+            });
+            if has_corners {
+                ui.checkbox(&mut rounded, tr("Rounded Corners"));
+            }
+        });
+        if (chosen, rounded) != (label, round) {
+            let corners = rounded && matches!(chosen, "label" | "plate" | "slip");
+            draft.label = format!("{chosen}{}", if corners { ROUND } else { "" });
+        }
+    }
+}
+
+/// A small drawing of the paper of a page.
+pub fn template_drawing(ui: &Ui, r: Rect, template: PageTemplate) {
+    let p = ui.painter();
+    let s = r.width() / 595.0;
+    let line = Color32::from_rgb(0xC4, 0xD1, 0xDB);
+    let stroke = (1.0_f32.max(0.6 * s), line);
+    match template {
+        PageTemplate::Blank => {}
+        PageTemplate::Lined => {
+            let mut y = r.top() + 78.0 * s;
+            while y < r.bottom() - 26.0 * s {
+                p.hline(r.x_range(), y, stroke);
+                y += 26.0 * s;
+            }
+        }
+        PageTemplate::Grid => {
+            let mut x = r.left() + 7.5 * s;
+            while x < r.right() {
+                p.vline(x, r.y_range(), stroke);
+                x += 20.0 * s;
+            }
+            let mut y = r.top() + s;
+            while y < r.bottom() {
+                p.hline(r.x_range(), y, stroke);
+                y += 20.0 * s;
+            }
+        }
+        PageTemplate::Dotted => {
+            let mut y = r.top() + 11.0 * s;
+            while y < r.bottom() {
+                let mut x = r.left() + 17.5 * s;
+                while x < r.right() {
+                    p.circle_filled(pos2(x, y), 0.8_f32.max(0.9 * s), Color32::from_gray(150));
+                    x += 20.0 * s;
+                }
+                y += 20.0 * s;
+            }
+        }
+        PageTemplate::Genkoyoshi | PageTemplate::Vertical => {
+            let ink = (1.0, Color32::from_rgb(0xD6, 0xA1, 0x8C));
+            let inner = r.shrink(r.width() * 0.08);
+            p.rect_stroke(inner, 0.0, ink, egui::StrokeKind::Middle);
+            let columns = if template == PageTemplate::Genkoyoshi { 10 } else { 8 };
+            for i in 1..columns {
+                p.vline(inner.left() + inner.width() * i as f32 / columns as f32, inner.y_range(), ink);
+            }
+            if template == PageTemplate::Genkoyoshi {
+                for i in 1..20 {
+                    p.hline(inner.x_range(), inner.top() + inner.height() * i as f32 / 20.0, (0.6, ink.1));
+                }
+            }
+        }
+    }
+}
+
+fn new_notebook(app: &mut App, ctx: &egui::Context, title: &mut String, template: &mut PageTemplate, draft: &mut Cover, tab: &mut &'static str) -> bool {
+    let (mut cancel, mut done) = (false, false);
+    let shown = if title.trim().is_empty() { tr("Untitled") } else { title.trim().to_owned() };
+    let entry = sample(&shown);
+    let modal = egui::Modal::new(egui::Id::unique("new notebook")).frame(sheet_frame(ctx)).show(ctx, |ui| {
+        ui.set_width(540.0_f32.min(ctx.content_rect().width() - 40.0));
+        done = header(ui, &tr(if app.place == Place::Secure { "New Secure Notebook" } else { "New Notebook" }), &tr("Create"), true, &mut cancel);
+        let field = ui.add(egui::TextEdit::singleline(title).hint_text(tr("Title")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
+        done |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if !done && ui.ctx().memory(|m| m.focused().is_none()) {
+            field.request_focus();
+        }
+        ui.add_space(10.0);
+        ui.label(RichText::new(tr("Cover")).small().weak());
+        cover_chooser(app, ui, draft, tab, &shown, &entry);
+        ui.add_space(10.0);
+        ui.label(RichText::new(tr("Paper")).small().weak());
+        egui::ScrollArea::horizontal().id_salt("papers").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (t, name) in TEMPLATES {
+                    let (rect, response) = ui.allocate_exact_size(vec2(78.0, 128.0), Sense::click());
+                    let page = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(70.0, 99.0));
+                    ui.painter().rect_filled(page, 3.0, Color32::WHITE);
+                    template_drawing(ui, page, t);
+                    let selected = *template == t;
+                    ui.painter().rect_stroke(page, 4.0, if selected { (3.0, ACCENT) } else { (1.0, Color32::from_gray(190)) }, egui::StrokeKind::Outside);
+                    ui.painter().text(pos2(rect.center().x, page.bottom() + 14.0), egui::Align2::CENTER_CENTER, tr(name), egui::FontId::proportional(11.0), ui.visuals().text_color());
+                    if response.clicked() {
+                        *template = t;
+                    }
+                }
+            });
+        });
+    });
+    if done {
+        let (title, template, cover) = (title.clone(), *template, draft.clone());
+        app.make_notebook(&title, template, cover);
+    }
+    !(done || cancel || modal.should_close())
+}
+
+// MARK: - Folders
+
+/// A folder in its color, with its symbol on it.
+pub fn folder_icon(ui: &Ui, rect: Rect, color: &str, symbol: &str) {
+    let c = crate::ui::color_of(color);
+    icons::folder(ui.painter(), rect, c);
+    if !symbol.is_empty() {
+        let s = rect.width() * 0.42;
+        icons::symbol(ui.painter(), Rect::from_center_size(rect.center() + vec2(0.0, rect.width() * 0.1), Vec2::splat(s)), symbol, Color32::WHITE);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn folder_sheet(
+    app: &mut App, ctx: &egui::Context, path: &Option<String>, name: &mut String, parent: &mut String, color: &mut String, symbol: &mut String,
+    items: &[String], at_top: bool,
+) -> bool {
+    let (mut cancel, mut done) = (false, false);
+    let target = folders::join(parent, &folders::clean(name));
+    let existing = app.folders().named(&target, path.as_deref()).map(|f| folders::name(&f.path).to_owned());
+    // One with others inside stays at the top.
+    let places: Vec<String> = if at_top || path.as_ref().is_some_and(|p| !app.folders().inside(p).is_empty()) {
+        Vec::new()
+    } else {
+        app.folders().inside("").into_iter().filter(|f| Some(&f.path) != path.as_ref()).map(|f| f.path.clone()).collect()
+    };
+    let modal = egui::Modal::new(egui::Id::unique("folder")).frame(sheet_frame(ctx)).show(ctx, |ui| {
+        ui.set_width(440.0_f32.min(ctx.content_rect().width() - 40.0));
+        let title = tr(if path.is_none() { "New Folder" } else { "Folder" });
+        done = header(ui, &title, &tr(if path.is_none() { "Create" } else { "Done" }), !folders::clean(name).is_empty(), &mut cancel);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(72.0, 60.0), Sense::hover());
+            folder_icon(ui, rect, color, symbol);
+            ui.add_space(10.0);
+            let field = ui.add(egui::TextEdit::singleline(name).hint_text(tr("Name")).font(egui::FontId::new(18.0, fonts::folders())).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
+            done |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !folders::clean(name).is_empty();
+            if !done && path.is_none() && ui.ctx().memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+        });
+        if let (Some(e), false) = (&existing, name.is_empty()) {
+            let text = if path.is_none() { tr_args("\"%@\" already exists.", &[e]) } else { tr_args("\"%@\" already exists: the two will become one.", &[e]) };
+            ui.label(RichText::new(text).small().weak());
+        }
+        if !places.is_empty() {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(tr("Inside"));
+                let shown = if parent.is_empty() { tr("No Folder") } else { parent.clone() };
+                egui::ComboBox::from_id_salt("inside").selected_text(shown).show_ui(ui, |ui| {
+                    ui.selectable_value(parent, String::new(), tr("No Folder"));
+                    for p in &places {
+                        ui.selectable_value(parent, p.clone(), p);
+                    }
+                });
+            });
+        }
+        ui.add_space(10.0);
+        ui.label(RichText::new(tr("Color")).small().weak());
+        ui.horizontal_wrapped(|ui| {
+            for (hex, n) in COLORS {
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
+                ui.painter().circle_filled(rect.center(), 15.0, crate::ui::color_of(hex));
+                if *color == hex {
+                    ui.painter().circle_stroke(rect.center(), 18.0, (2.0, ui.visuals().text_color()));
+                }
+                if response.on_hover_text(tr(n)).clicked() {
+                    *color = hex.into();
+                }
+            }
+        });
+        ui.add_space(10.0);
+        ui.label(RichText::new(tr("Symbol")).small().weak());
+        ui.horizontal_wrapped(|ui| {
+            for (id, n) in [("", "No symbol")].into_iter().chain(SYMBOLS) {
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
+                let selected = *symbol == id;
+                let fill = if selected { crate::ui::color_of(color) } else { ui.visuals().faint_bg_color.gamma_multiply(2.5) };
+                ui.painter().rect_filled(rect.shrink(2.0), 10.0, fill);
+                let ink = if selected { Color32::WHITE } else { ui.visuals().text_color() };
+                let r = Rect::from_center_size(rect.center(), Vec2::splat(22.0));
+                if id.is_empty() { icons::folder_outline(ui.painter(), r, ink) } else { icons::symbol(ui.painter(), r, id, ink) }
+                if response.on_hover_text(tr(n)).clicked() {
+                    *symbol = id.into();
+                }
+            }
+        });
+    });
+    if done {
+        match path {
+            Some(p) => app.change_folder(p, name, parent, color, symbol),
+            None => app.add_folder(name, parent, color, symbol, items),
+        }
+    }
+    !(done || cancel || modal.should_close())
+}
+
+fn delete_folders(app: &mut App, ctx: &egui::Context, paths: &[String], notebooks: &[PathBuf]) -> bool {
+    let f = app.folders();
+    let one = paths.len() == 1 && notebooks.is_empty();
+    let count = notebooks.len() + paths.iter().map(|p| f.count(p, &app.library.notebooks)).sum::<usize>();
+    let inside = if paths.iter().all(|p| f.inside(p).is_empty()) { String::new() } else { tr("The folders inside are deleted too.") + " " };
+    let title = if one {
+        tr_args("Delete the folder \"%@\"?", &[folders::name(&paths[0])])
+    } else if notebooks.is_empty() {
+        tr_count("Delete %lld folders?", paths.len())
+    } else {
+        tr_count("Delete the %lld selected items?", paths.len() + notebooks.len())
+    };
+    let message = inside
+        + &match (one, count) {
+            (true, 0) => tr("There are no notebooks in it."),
+            (true, 1) => tr("Its notebook goes to Recently Deleted for 30 days. Recovering it brings the folder back."),
+            (true, n) => tr_count("Its %lld notebooks go to Recently Deleted for 30 days. Recovering them brings the folder back.", n),
+            (false, 0) => tr("There are no notebooks in them."),
+            (false, 1) => tr("One notebook goes to Recently Deleted for 30 days. Recovering it brings its folder back."),
+            (false, n) => tr_count("%lld notebooks go to Recently Deleted for 30 days. Recovering them brings their folders back.", n),
+        };
+    let button = tr(if one { "Delete Folder" } else { "Delete" });
+    match ask(ctx, &title, &message, &[(&button, true)]) {
+        Some(Some(_)) => {
+            app.delete_folders(paths);
+            if !notebooks.is_empty() {
+                app.delete(notebooks);
+            }
+            app.selection = None;
+            false
+        }
+        Some(None) => false,
+        None => true,
+    }
+}
+
+// MARK: - Secure notebooks
+
+fn protect(app: &mut App, ctx: &egui::Context, dirs: &[PathBuf]) -> bool {
+    // A password first, or the notes unlocked; asked once, a cancel ends it.
+    let asked = egui::Id::unique("secure asked");
+    if app.secure_state() == State::Unlocked {
+        ctx.memory_mut(|m| m.data.remove::<bool>(asked));
+    } else {
+        if app.password_sheet.is_some() || app.unlock_sheet || app.busy {
+            return true;
+        }
+        if ctx.memory_mut(|m| m.data.remove_temp::<bool>(asked)).is_some() {
+            return false;
+        }
+        ctx.memory_mut(|m| m.data.insert_temp(asked, true));
+        app.form = Default::default();
+        if app.secure_state() == State::None { app.password_sheet = Some(false) } else { app.unlock_sheet = true }
+        return true;
+    }
+    let title = if dirs.len() == 1 { tr_args("Make \"%@\" secure?", &[&title_of(app, &dirs[0])]) } else { tr_count("Make %lld notebooks secure?", dirs.len()) };
+    let message = tr(if dirs.len() == 1 {
+        "Encrypted, only you can open it in Secure Notes, and searches no longer find it."
+    } else {
+        "Encrypted, only you can open them in Secure Notes, and searches no longer find them."
+    }) + " "
+        + &tr("The service that syncs your notebooks can keep the old version, not encrypted, among the files it lets you recover: usually for 30 days.");
+    match ask(ctx, &title, &message, &[(&tr("Make Secure"), false)]) {
+        Some(Some(_)) => {
+            app.protect(dirs.to_vec(), true);
+            app.selection = None;
+            false
+        }
+        Some(None) => false,
+        None => true,
+    }
+}
+
+fn unprotect(app: &mut App, ctx: &egui::Context, dir: &PathBuf) -> bool {
+    let title = tr_args("Remove the protection of \"%@\"?", &[&title_of(app, dir)]);
+    let message = tr("It goes back among the other notebooks, not encrypted: whoever can open the folder of your notebooks can read it.");
+    match ask(ctx, &title, &message, &[(&tr("Remove Protection"), false)]) {
+        Some(Some(_)) => {
+            app.protect(vec![dir.clone()], false);
+            false
+        }
+        Some(None) => false,
+        None => true,
+    }
+}
+
+fn remove(app: &mut App, ctx: &egui::Context, dirs: &[PathBuf], secure: bool) -> bool {
+    let title = if dirs.len() == 1 { tr_args("Delete \"%@\" for good?", &[&title_of(app, &dirs[0])]) } else { tr_count("Delete %lld notebooks for good?", dirs.len()) };
+    let message = tr(if secure { "Secure notebooks do not go to Recently Deleted. This can not be undone." } else { "This can not be undone." });
+    match ask(ctx, &title, &message, &[(&tr("Delete"), true)]) {
+        Some(Some(_)) => {
+            app.remove(dirs);
+            false
+        }
+        Some(None) => false,
+        None => true,
+    }
+}
