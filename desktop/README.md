@@ -14,22 +14,31 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 
 ## What it does
 
-- Shows the notebooks of a folder, in folders and with their covers. The folder is
-  chosen the first time, and can be the one other devices use, kept in sync by any
-  service that syncs files. It is looked at every 2 seconds.
+- Shows the notebooks of a folder, with their covers. The folder is chosen the first
+  time, and can be the one other devices use, kept in sync by any service that syncs
+  files. It is looked at every 2 seconds.
+- The sidebar: all notebooks (with the folders last used), Recents, Favorites, the
+  folders (two levels, each with its color and symbol, closed or open), Secure Notes and
+  Recently Deleted. On a narrow window the same places are in a menu.
+- Notebooks: made with a title, a cover and a paper; renamed, given another cover, added
+  to favorites, moved to a folder, made secure, deleted. Deleted ones stay 30 days in
+  Recently Deleted, where they are recovered (with their folder) or removed for good.
+  Their menu opens with the right button; Select chooses several at once.
+- Folders: made, inside one another, renamed, colored, moved, deleted with what is in them.
+- Sorting by last change, creation or title.
 - Opens notebooks, draws paper, ink and text boxes; writes with the four pens, the
   pencil and the highlighter; erases parts of strokes or whole ones; undoes and redoes;
-  adds, turns and deletes pages; makes notebooks and renames them.
+  adds, turns and deletes pages.
 - Settings (the gear, or Ctrl+,): the folder of the notebooks, which can be copied to
   another one; the password of secure notes, the time after which they lock once the
   window is left; the fonts of the interface and of the folders.
 - Secure Notes: notebooks encrypted with that password, listed while unlocked. They lock
-  when one is closed or their list is left.
+  when one is closed or their list is left. A notebook is made secure, or not, from its
+  menu.
 - The menu of a notebook (⋯): shape recognition, the tip under the pointer, writing with
   one finger (two then scroll and zoom), back to the last pen after erasing.
-- Not yet: imported documents (PDF), writing text boxes, the lasso, making notebooks
-  secure or not, search and assistants, moving and deleting notebooks, choosing covers
-  and papers, photo covers.
+- Not yet: imported documents (PDF), writing text boxes, the lasso, search and
+  assistants, dragging notebooks onto folders, photo covers, another paper for a page.
 
 | | |
 | --- | --- |
@@ -42,6 +51,8 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 | Ctrl +, Ctrl −, Ctrl 0 | zoom, whole width |
 | P, B, H, E | pen, pencil, highlighter, eraser |
 | Page Up, Page Down, Home, End, arrows | move |
+| Ctrl+N | new notebook, in the place shown |
+| Escape | in the list, stops choosing several |
 | Ctrl+W | back to the list |
 | Ctrl+, | settings |
 
@@ -59,6 +70,10 @@ computer writes: it must not be copied to another one.
 | `canvas.rs` | an open notebook: view, writing, erasing, saving, what to draw |
 | `gfx.rs`, `ink.wgsl` | meshes of the core drawn with wgpu |
 | `library.rs` | a thread that reads the folder and draws covers; copying it elsewhere |
+| `folders.rs` | folders: names, levels, and what changing or deleting one does |
+| `actions.rs` | what is done to notebooks and folders from the list, recents |
+| `library_ui.rs` | the list: sidebar, places, cards, their menus, choosing several |
+| `dialogs.rs` | sheets over the list: new notebook, cover, folder, questions |
 | `secure.rs` | the password of secure notes, unlocking and locking |
 | `settings.rs` | the window of the settings, and the questions it asks |
 | `covers.rs` | covers in the list, with their titles |
@@ -75,7 +90,7 @@ computer writes: it must not be copied to another one.
 prints the graphics card in use, and everything the pen and the touch screen say.
 
     notation --config /tmp/settings --library /tmp/notebooks --picture out.png \
-      --do "key Ctrl+N; pen 300,300,0.1 600,340,0.9; eraser 450,250 450,400"
+      --do "key Ctrl+N; key Enter; pen 300,300,0.1 600,340,0.9; eraser 450,250 450,400"
 
 draws the app in a file after doing that, without a window: see `picture.rs`. Use another
 `--config` for tests, so that they do not touch the real settings. It works on a Mac

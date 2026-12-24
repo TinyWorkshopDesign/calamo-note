@@ -193,7 +193,7 @@ fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
     open && !(modal.should_close() && !others)
 }
 
-fn sheet_frame(ctx: &egui::Context) -> Frame {
+pub fn sheet_frame(ctx: &egui::Context) -> Frame {
     let v = ctx.global_style().visuals.clone();
     Frame::new().fill(v.window_fill).stroke(v.window_stroke).corner_radius(18).inner_margin(Margin::same(16)).shadow(egui::Shadow {
         offset: [0, 8],

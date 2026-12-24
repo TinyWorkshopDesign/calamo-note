@@ -17,6 +17,37 @@ pub struct Settings {
     pub drawing: Drawing,
     pub fonts: Fonts,
     pub secure: Secure,
+    pub list: List,
+}
+
+/// Order of the notebooks in the list; folders are always by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Sort {
+    #[default]
+    Modified,
+    Created,
+    Title,
+}
+
+/// With their names in the catalog of texts.
+pub const SORTS: [(Sort, &str); 3] = [(Sort::Modified, "Last Modified"), (Sort::Created, "Date Created"), (Sort::Title, "Title")];
+
+/// How the library was left, and what this computer remembers of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct List {
+    pub sort: Sort,
+    /// When notebooks were last opened here, by the name of their package (seconds).
+    pub opened: std::collections::BTreeMap<String, f64>,
+    /// When folders were shown, made or given something, by their path.
+    pub opened_folders: std::collections::BTreeMap<String, f64>,
+    /// When this computer first saw a deleted notebook expired, by its id.
+    pub expired: std::collections::BTreeMap<String, f64>,
+    /// Folders of the sidebar shown without those inside.
+    pub closed: Vec<String>,
+    /// Of the cover proposed for the next notebook.
+    pub next_cover: usize,
 }
 
 /// How pens, the mouse and fingers write: the Drawing menu of a notebook.
