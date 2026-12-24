@@ -62,7 +62,12 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
   when one is closed or their list is left. A notebook is made secure, or not, from its
   menu.
 - The menu of a notebook (⋯): shape recognition, the tip under the pointer, writing with
-  one finger (two then scroll and zoom), back to the last pen after erasing.
+  one finger (two then scroll and zoom, and a second one soon after the first takes back
+  what that one did), back to the last pen after erasing.
+- Narrow and short windows: under 500 points the tools have a line of their own, and lines
+  that do not fit scroll sideways; the list has what is used less in one menu; menus and
+  sheets scroll, with their buttons always in sight. When the window changes size the page
+  stays where it was, and the cursor of a text being written stays in sight.
 - Not yet: handwriting in search (it needs text recognition), assistants, files
   dropped on the window, dragging notebooks onto folders, photo covers, lists in text
   boxes, the system clipboard.
@@ -71,7 +76,7 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 | --- | --- |
 | Pen | writes; its other end, or its point with a button held, erases |
 | Mouse | writes; the middle button drags the page, the right one opens its menu |
-| Fingers | one moves the page, two zoom. Ignored while the pen is near |
+| Fingers | one moves the page, two zoom. A tap of two undoes, of three redoes; with the text tool, a tap of one writes there. Ignored while the pen is near |
 | Wheel, touchpad | scroll; with Ctrl, or two fingers apart, zoom |
 | Held still at the end of a stroke | makes it a clean shape |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
