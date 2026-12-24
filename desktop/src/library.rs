@@ -4,7 +4,7 @@
 use notation_core::cover::{self, CoverImage};
 use notation_core::library::{self, LibraryChange};
 use notation_core::notebook::NotebookInfo;
-use notation_core::{Cover, Mesh, Notebook, mesh, store, transfer, vault};
+use notation_core::{Cover, Mesh, Notebook, mesh, recognized, store, transfer, vault};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -97,6 +97,7 @@ type Look = Vec<(String, u64, Option<SystemTime>)>;
 /// The files of a package come in any order, the manifest also after the logs.
 fn look_at_package(dir: &Path) -> Look {
     let mut out = look(&dir.join(store::OPS_DIR));
+    out.extend(look(&dir.join(recognized::RECOGNIZED_DIR)));
     for name in [store::MANIFEST_FILE, vault::LOCK_FILE] {
         if let Ok(m) = fs::metadata(dir.join(name)) {
             out.push((name.into(), m.len(), m.modified().ok()));

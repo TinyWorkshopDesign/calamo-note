@@ -259,6 +259,12 @@ enum Core {
         nt_package_merge(from.path, into.path) ? nil : CoreError.last().localizedDescription
     }
 
+    /// Adds text recognized in a notebook to the log of a device (`recognized.rs`). How
+    /// much of it was new, -1: error; with `onlyLook` nothing is written.
+    static func addRecognized(_ json: String, to package: URL, device: String, onlyLook: Bool) -> Int32 {
+        nt_recognized_add(package.path, device, json, onlyLook)
+    }
+
     /// Title, pages and dates of a notebook package without keeping it open.
     static func summary(at url: URL) -> NotebookInfo? {
         decodeInfo(takeString(nt_notebook_summary_json(url.path)))
