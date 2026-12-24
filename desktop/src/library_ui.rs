@@ -57,7 +57,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let fill = ui.visuals().panel_fill;
         egui::Panel::bottom("selection").frame(Frame::new().fill(fill).inner_margin(Margin::symmetric(24, 10))).show(ui, |ui| selection_bar(app, ui));
     }
-    egui::CentralPanel::default().frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(Margin::symmetric(24, 16))).show(ui, |ui| match app.place.clone() {
+    egui::CentralPanel::default().frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(Margin::symmetric(if wide { 24 } else { 16 }, 16))).show(ui, |ui| match app.place.clone() {
         Place::Secure => secure_notes(app, ui, wide),
         Place::Deleted => deleted(app, ui, wide),
         place => items(app, ui, wide, place),
@@ -77,7 +77,21 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
 fn heading(ui: &mut Ui, text: &str, folder: bool) {
     let family = if folder { crate::fonts::folders_bold() } else { crate::fonts::bold() };
-    ui.label(RichText::new(text).heading().family(family));
+    title_label(ui, RichText::new(text).heading().family(family));
+}
+
+/// A title, cut where the buttons on its right begin.
+fn title_label(ui: &mut Ui, text: RichText) {
+    let room = (ui.available_width() - ui.ctx().data(|d| d.get_temp::<f32>(tools_width())).unwrap_or(0.0) - 8.0).max(24.0);
+    ui.scope(|ui| {
+        ui.set_max_width(room);
+        ui.add(egui::Label::new(text).truncate());
+    });
+}
+
+/// Where the width of those buttons is kept from one frame to the next.
+fn tools_width() -> egui::Id {
+    egui::Id::unique("list tools width")
 }
 
 fn settings_button(app: &mut App, ui: &mut Ui) {
@@ -118,9 +132,37 @@ fn places_button(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// How the notebooks are sorted.
+fn sort_choices(app: &mut App, ui: &mut Ui) {
+    ui.label(RichText::new(tr("Sort By")).small().weak());
+    for (s, name) in SORTS {
+        if ui.selectable_label(app.config.settings.list.sort == s, tr(name)).clicked() {
+            app.config.settings.list.sort = s;
+        }
+    }
+}
+
+/// In a narrow window one button for what is used less leaves room for the title.
+fn more_button(app: &mut App, ui: &mut Ui, selects: bool, sorts: bool) {
+    let button = icon_button(ui, Icon::Ellipsis, &tr("More"), true, false);
+    egui::Popup::menu(&button).gap(8.0).show(|ui| {
+        ui.set_min_width(200.0);
+        if selects && ui.add(egui::Button::new(tr("Select")).frame_when_inactive(false)).clicked() {
+            app.selection = Some(Default::default());
+        }
+        if ui.add(egui::Button::new(tr("Settings")).frame_when_inactive(false)).clicked() {
+            app.settings = Some(settings::View::default());
+        }
+        if sorts {
+            ui.separator();
+            sort_choices(app, ui);
+        }
+    });
+}
+
 /// The tools on the right of the title: settings, adding, sorting and choosing.
 fn tools(app: &mut App, ui: &mut Ui, wide: bool, keys: &[String], adds: bool, extra: impl FnOnce(&mut App, &mut Ui)) {
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    let all = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if let Some(selection) = &mut app.selection {
             if ui.button(RichText::new(tr("Done")).strong()).clicked() {
                 app.selection = None;
@@ -129,25 +171,24 @@ fn tools(app: &mut App, ui: &mut Ui, wide: bool, keys: &[String], adds: bool, ex
             }
             return;
         }
-        settings_button(app, ui);
-        if !wide {
+        if wide {
+            settings_button(app, ui);
+        } else {
+            more_button(app, ui, !keys.is_empty(), adds);
             places_button(app, ui);
         }
-        if !keys.is_empty() && icon_button(ui, Icon::Select, &tr("Select"), true, false).clicked() {
+        if wide && !keys.is_empty() && icon_button(ui, Icon::Select, &tr("Select"), true, false).clicked() {
             app.selection = Some(Default::default());
         }
         extra(app, ui);
         if adds {
-            let sort = icon_button(ui, Icon::Sort, &tr("Sort By"), true, false);
-            egui::Popup::menu(&sort).gap(8.0).show(|ui| {
-                ui.set_min_width(180.0);
-                ui.label(RichText::new(tr("Sort By")).small().weak());
-                for (s, name) in SORTS {
-                    if ui.selectable_label(app.config.settings.list.sort == s, tr(name)).clicked() {
-                        app.config.settings.list.sort = s;
-                    }
-                }
-            });
+            if wide {
+                let sort = icon_button(ui, Icon::Sort, &tr("Sort By"), true, false);
+                egui::Popup::menu(&sort).gap(8.0).show(|ui| {
+                    ui.set_min_width(180.0);
+                    sort_choices(app, ui);
+                });
+            }
             let add = icon_button(ui, Icon::Plus, &tr("New Notebook"), true, false);
             let mut new_notebook = false;
             egui::Popup::menu(&add).gap(8.0).show(|ui| {
@@ -168,6 +209,16 @@ fn tools(app: &mut App, ui: &mut Ui, wide: bool, keys: &[String], adds: bool, ex
             }
         }
     });
+    keep_width(ui, all.response.rect.width());
+}
+
+/// The title is cut in the next frame if it has to be.
+fn keep_width(ui: &Ui, width: f32) {
+    let was = ui.ctx().data_mut(|d| d.get_temp::<f32>(tools_width()));
+    if was != Some(width) {
+        ui.ctx().data_mut(|d| d.insert_temp(tools_width(), width));
+        ui.ctx().request_repaint();
+    }
 }
 
 // MARK: - Places
@@ -312,7 +363,7 @@ fn breadcrumb(app: &mut App, ui: &mut Ui, path: &str) {
         let last = i + 1 == steps.len();
         let text = RichText::new(folders::name(step)).heading().family(crate::fonts::folders_bold());
         if last {
-            ui.label(text);
+            title_label(ui, text);
         } else {
             if ui.add(egui::Button::new(text.color(accent())).frame(false)).clicked() {
                 go = Some(step.clone());
@@ -335,7 +386,7 @@ fn empty(ui: &mut Ui, loading: bool, text: &str, note: &str) {
         ui.label(RichText::new(text).size(20.0).family(crate::fonts::bold()).weak());
         if !note.is_empty() {
             ui.add_space(4.0);
-            ui.set_max_width(420.0);
+            ui.set_max_width(420.0_f32.min(ui.available_width()));
             ui.label(RichText::new(note).weak());
         }
     });
@@ -377,7 +428,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
     let state = app.secure_state();
     ui.horizontal(|ui| {
         heading(ui, &tr("Secure Notes"), false);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let all = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             settings_button(app, ui);
             if !wide {
                 places_button(app, ui);
@@ -391,6 +442,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
                 }
             }
         });
+        keep_width(ui, all.response.rect.width());
     });
     ui.add_space(10.0);
     match state {
@@ -402,7 +454,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
                 ui.add_space(8.0);
                 ui.label(RichText::new(tr("No Secure Notes")).size(20.0).family(crate::fonts::bold()));
                 ui.add_space(4.0);
-                ui.set_max_width(420.0);
+                ui.set_max_width(420.0_f32.min(ui.available_width()));
                 ui.label(RichText::new(tr("Notebooks you keep here are encrypted with a password of your choice. They open with it, and no search finds them.")).weak());
                 ui.add_space(14.0);
                 if ui.add(egui::Button::new(RichText::new(tr("Choose a Password…")).color(on_accent())).fill(accent())).clicked() {
@@ -414,7 +466,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
         State::Locked => {
             ui.add_space(ui.available_height() * 0.12);
             ui.vertical_centered(|ui| {
-                ui.set_max_width(420.0);
+                ui.set_max_width(420.0_f32.min(ui.available_width()));
                 settings::unlock_form(app, ui);
             });
         }
@@ -443,7 +495,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
                     ui.add_space(8.0);
                     ui.label(RichText::new(tr("No Secure Notes")).size(20.0).family(crate::fonts::bold()));
                     ui.add_space(4.0);
-                    ui.set_max_width(420.0);
+                    ui.set_max_width(420.0_f32.min(ui.available_width()));
                     ui.label(RichText::new(tr("Create a notebook here, or choose Make Secure in the menu of one you have.")).weak());
                     ui.add_space(14.0);
                     if ui.add(egui::Button::new(RichText::new(tr("New Secure Notebook")).color(on_accent())).fill(accent())).clicked() {
@@ -464,7 +516,8 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
 // MARK: - Cards
 
 fn grid(app: &mut App, ui: &mut Ui, items: &[Item], kind: Kind) {
-    let gap = 26.0;
+    // In a narrow window two covers fit side by side.
+    let gap = if ui.available_width() < 400.0 { 14.0 } else { 26.0 };
     let columns = (((ui.available_width() + gap) / (CARD + gap)) as usize).max(1);
     for row in items.chunks(columns) {
         ui.horizontal_top(|ui| {
@@ -711,55 +764,66 @@ fn selection_bar(app: &mut App, ui: &mut Ui) {
     let keys: Vec<String> = app.selection.iter().flatten().cloned().collect();
     let dirs: Vec<PathBuf> = keys.iter().filter(|k| !k.starts_with("folder:")).map(PathBuf::from).collect();
     let paths: Vec<String> = keys.iter().filter_map(|k| k.strip_prefix("folder:")).map(str::to_owned).collect();
-    ui.horizontal(|ui| {
-        let count = match keys.len() {
-            0 => tr("Select Items"),
-            1 => tr("1 Selected"),
-            n => tr_count("%lld Selected", n),
-        };
-        ui.label(RichText::new(count).strong());
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_enabled_ui(!keys.is_empty(), |ui| {
-                if app.place == Place::Deleted {
-                    if destructive(ui, &tr("Delete Now…")) {
-                        app.dialog = Some(Dialog::Remove { dirs: dirs.clone(), secure: false });
-                        app.selection = None;
-                    }
-                    if item(ui, &tr("Recover")) {
-                        app.recover(&dirs);
-                        app.selection = None;
-                    }
-                    return;
+    let count = match keys.len() {
+        0 => tr("Select Items"),
+        1 => tr("1 Selected"),
+        n => tr_count("%lld Selected", n),
+    };
+    let count = RichText::new(count).strong();
+    let buttons = |ui: &mut Ui| {
+        ui.add_enabled_ui(!keys.is_empty(), |ui| {
+            if app.place == Place::Deleted {
+                if destructive(ui, &tr("Delete Now…")) {
+                    app.dialog = Some(Dialog::Remove { dirs: dirs.clone(), secure: false });
+                    app.selection = None;
                 }
-                if destructive(ui, &tr("Delete")) {
-                    if paths.is_empty() {
-                        app.delete(&dirs);
-                        app.selection = None;
-                    } else {
-                        app.dialog = Some(Dialog::DeleteFolders { paths: paths.clone(), notebooks: dirs.clone() });
-                    }
+                if item(ui, &tr("Recover")) {
+                    app.recover(&dirs);
+                    app.selection = None;
                 }
+                return;
+            }
+            if destructive(ui, &tr("Delete")) {
                 if paths.is_empty() {
-                    if item(ui, &tr("Make Secure…")) {
-                        app.dialog = Some(Dialog::Protect(dirs.clone()));
-                    }
-                    let all_favorite = app.library.notebooks.iter().filter(|e| dirs.contains(&e.dir)).all(|e| e.info.favorite);
-                    let name = if all_favorite { tr("Remove from Favorites") } else { tr("Favorite") };
-                    if item(ui, &name) {
-                        app.set_favorite(&dirs, !all_favorite);
-                        app.selection = None;
-                    }
+                    app.delete(&dirs);
+                    app.selection = None;
+                } else {
+                    app.dialog = Some(Dialog::DeleteFolders { paths: paths.clone(), notebooks: dirs.clone() });
                 }
-                // In a list of notebooks from any folder, "No Folder" is always offered.
-                let now = match &app.place {
-                    Place::Main => String::new(),
-                    Place::Folder(p) => p.clone(),
-                    _ => "\0".into(),
-                };
-                ui.scope(|ui| move_menu(app, ui, &keys, &now));
-            });
+            }
+            if paths.is_empty() {
+                if item(ui, &tr("Make Secure…")) {
+                    app.dialog = Some(Dialog::Protect(dirs.clone()));
+                }
+                let all_favorite = app.library.notebooks.iter().filter(|e| dirs.contains(&e.dir)).all(|e| e.info.favorite);
+                let name = if all_favorite { tr("Remove from Favorites") } else { tr("Favorite") };
+                if item(ui, &name) {
+                    app.set_favorite(&dirs, !all_favorite);
+                    app.selection = None;
+                }
+            }
+            // In a list of notebooks from any folder, "No Folder" is always offered.
+            let now = match &app.place {
+                Place::Main => String::new(),
+                Place::Folder(p) => p.clone(),
+                _ => "\0".into(),
+            };
+            if ui.layout().main_wrap {
+                ui.end_row();
+            }
+            ui.scope(|ui| move_menu(app, ui, &keys, &now));
         });
-    });
+    };
+    if ui.available_width() < 560.0 {
+        // Under the count, on as many lines as they take.
+        ui.label(count);
+        ui.horizontal_wrapped(buttons);
+    } else {
+        ui.horizontal(|ui| {
+            ui.label(count);
+            ui.with_layout(Layout::right_to_left(Align::Center), buttons);
+        });
+    }
 }
 
 // MARK: - Sidebar

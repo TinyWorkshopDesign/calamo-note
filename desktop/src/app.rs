@@ -1115,7 +1115,7 @@ impl App {
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(pixels);
         if let Some(c) = &mut self.canvas {
-            c.top = self.bar_height * pixels;
+            c.set_top(self.bar_height * pixels);
             c.drawing = self.config.settings.drawing.clone();
             c.resize((size.0 as f32, size.1 as f32), pixels);
             if let Some(w) = c.tick(time) {
