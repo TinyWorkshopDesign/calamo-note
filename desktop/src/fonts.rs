@@ -74,12 +74,86 @@ const EASTERN: [&str; 8] = [
 ];
 const EASTERN_SERIF: [&str; 5] = ["Noto Serif CJK JP", "Noto Serif JP", "Source Han Serif JP", "IPAMincho", "Hiragino Mincho ProN"];
 
-/// Families that read well in short labels, from plain to handwritten: those of them
-/// that are installed are offered first.
-const SUGGESTED: [&str; 20] = [
-    "Inter", "Cantarell", "Noto Sans", "Ubuntu", "Fira Sans", "Source Sans 3", "Open Sans", "IBM Plex Sans", "Lato", "Roboto",
-    "Noto Serif", "Merriweather", "Source Serif 4", "EB Garamond", "Libertinus Serif", "IBM Plex Serif", "Courier Prime", "Comic Neue", "Caveat", "Patrick Hand",
+/// Letters a font needs to be offered: those for other scripts lack some.
+const NEEDED: &str = "AZaz09àèéìòùçñöüÀÈÉ";
+
+/// Fonts that come with the app, as few systems have any that are not much alike. All
+/// under the Apache License 2.0 (`fonts/LICENSE.txt`).
+const OWN: [&[u8]; 15] = [
+    include_bytes!("../fonts/RobotoSlab.ttf"),
+    include_bytes!("../fonts/SpecialElite-Regular.ttf"),
+    include_bytes!("../fonts/ComingSoon-Regular.ttf"),
+    include_bytes!("../fonts/Schoolbell-Regular.ttf"),
+    include_bytes!("../fonts/JustAnotherHand-Regular.ttf"),
+    include_bytes!("../fonts/PermanentMarker-Regular.ttf"),
+    include_bytes!("../fonts/HomemadeApple-Regular.ttf"),
+    include_bytes!("../fonts/Calligraffitti-Regular.ttf"),
+    include_bytes!("../fonts/Satisfy-Regular.ttf"),
+    include_bytes!("../fonts/Yellowtail-Regular.ttf"),
+    include_bytes!("../fonts/Aclonica-Regular.ttf"),
+    include_bytes!("../fonts/Chewy-Regular.ttf"),
+    include_bytes!("../fonts/MaidenOrange-Regular.ttf"),
+    include_bytes!("../fonts/Syncopate-Regular.ttf"),
+    include_bytes!("../fonts/Ultra-Regular.ttf"),
 ];
+
+/// Kinds of fonts, as they are listed; also their names in the catalog of texts.
+pub const KINDS: [&str; 5] = ["Sans Serif", "Serif", "Monospaced", "Handwriting", "Decorative"];
+
+/// Those of `OWN` and others whose files do not say it, or say it wrong.
+const KNOWN: [(&str, usize); 32] = [
+    ("Roboto Slab", 1), ("Special Elite", 2),
+    ("Coming Soon", 3), ("Schoolbell", 3), ("Just Another Hand", 3), ("Permanent Marker", 3), ("Homemade Apple", 3), ("Calligraffitti", 3), ("Satisfy", 3), ("Yellowtail", 3),
+    ("Aclonica", 4), ("Chewy", 4), ("Maiden Orange", 4), ("Syncopate", 4), ("Ultra", 4),
+    ("Caveat", 3), ("Patrick Hand", 3), ("Comic Neue", 3), ("Comic Relief", 3), ("Comic Sans", 3), ("Dancing Script", 3), ("Pacifico", 3), ("Kalam", 3), ("Indie Flower", 3),
+    ("Shadows Into Light", 3), ("Architects Daughter", 3), ("Gochi Hand", 3), ("Great Vibes", 3), ("Lobster", 4), ("Bebas", 4), ("Righteous", 4), ("Press Start", 4),
+];
+
+/// Words that tell fonts of one design apart: they look alike in a list.
+const VARIANTS: [&str; 35] = [
+    "Display", "Text", "Caption", "Subhead", "Headline", "Micro", "UI", "Condensed", "SemiCondensed", "ExtraCondensed", "Narrow", "Expanded", "Thin", "ExtraLight", "Light", "Medium",
+    "SemiBold", "Semibold", "Bold", "ExtraBold", "Black", "Heavy", "SC", "Duo", "Duospace", "Quattro", "S", "V", "NL", "Nerd", "Font", "Propo", "Variable", "VF", "Mono",
+];
+
+/// The name of the design: `iA Writer` for `iA Writer Duo S`. Those of one kind are
+/// compared, so what makes them of that kind does not count.
+fn design(family: &str) -> String {
+    let mut words: Vec<&str> = family.split_whitespace().collect();
+    while words.len() > 1 && VARIANTS.contains(words.last().unwrap()) {
+        words.pop();
+    }
+    words.join(" ")
+}
+
+/// Which of `KINDS` a font is, by its name and what its file says.
+fn kind(family: &str, monospaced: bool, file: Option<&ttf_parser::Face>) -> usize {
+    if let Some((_, kind)) = KNOWN.iter().find(|k| family.starts_with(k.0)) {
+        return *kind;
+    }
+    let has = |parts: &[&str]| parts.iter().any(|p| family.contains(p));
+    if monospaced || has(&["Mono", "Code", "Typewriter", "Courier", "Duo"]) {
+        return 2;
+    }
+    if has(&["Handwriting", "Script", "Hand", "Brush", "Marker"]) {
+        return 3;
+    }
+    if has(&["Sans", "Gothic", "Grotesk", "Grotesque"]) {
+        return 0;
+    }
+    if has(&["Serif", "Slab", "Garamond", "Baskerville", "Bodoni", "Caslon", "Times", "Georgia", "Roman", "Antiqua"]) {
+        return 1;
+    }
+    // Class of the family and PANOSE.
+    let os2 = file.and_then(|f| f.raw_face().table(ttf_parser::Tag::from_bytes(b"OS/2"))).filter(|t| t.len() >= 42);
+    let Some(t) = os2 else { return 0 };
+    match (t[32], t[33], t[30]) {
+        (3, ..) | (0, _, 10) => 3,
+        (4, ..) | (0, _, 9) => 4,
+        (2, 2..=10, _) => 1,
+        (2, 0 | 1, 1..=5 | 7) | (0, _, 1..=5 | 7) => 1,
+        _ => 0,
+    }
+}
 
 /// The design of the system for `""`, `serif` and `monospaced`.
 pub const DESIGNS: [(&str, &str); 3] = [("", "System"), ("serif", "System Serif"), ("monospaced", "System Monospaced")];
@@ -95,9 +169,8 @@ pub struct FontBook {
     eastern: Option<fontdb::ID>,
     eastern_serif: Option<fontdb::ID>,
     data: BTreeMap<String, Arc<FontData>>,
-    /// Every family, by name, without those made of pictures.
-    pub families: Vec<String>,
-    pub suggested: Vec<String>,
+    /// See `groups`.
+    groups: Option<Vec<(&'static str, Vec<String>)>>,
     samples: bool,
     faces: HashMap<(String, u16), Option<fontdb::ID>>,
     /// Families of text on pages, given to egui.
@@ -121,6 +194,9 @@ impl FontBook {
     pub fn new() -> Option<FontBook> {
         let mut db = Database::new();
         db.load_system_fonts();
+        for font in OWN {
+            db.load_font_source(Source::Binary(Arc::new(font)));
+        }
         let find = |db: &Database, families: &[Family], weight| db.query(&Query { families, weight, ..Default::default() });
         // Any upright font, if those asked for are not there.
         let any = db.faces().find(|f| f.style == fontdb::Style::Normal && f.weight == Weight::NORMAL).map(|f| f.id);
@@ -133,15 +209,6 @@ impl FontBook {
         let named = |db: &Database, names: &[&str]| names.iter().find_map(|n| find(db, &[Family::Name(n)], Weight::NORMAL));
         let eastern = named(&db, &EASTERN);
         let eastern_serif = named(&db, &EASTERN_SERIF).or(eastern);
-        let pictures = ["Emoji", "Symbol", "Dingbats", "Braille", "Ornaments", "Icons", "Awesome", "Nerd Font"];
-        let mut families: Vec<String> = db
-            .faces()
-            .filter_map(|f| f.families.first().map(|n| n.0.clone()))
-            .filter(|n| !n.starts_with('.') && !pictures.iter().any(|p| n.contains(p)))
-            .collect();
-        families.sort_by_key(|n| n.to_lowercase());
-        families.dedup();
-        let suggested = SUGGESTED.iter().filter(|s| families.iter().any(|f| f == *s)).map(|s| s.to_string()).collect();
         Some(FontBook {
             db,
             sans,
@@ -153,19 +220,74 @@ impl FontBook {
             eastern,
             eastern_serif,
             data: BTreeMap::new(),
-            families,
-            suggested,
+            groups: None,
             samples: false,
             faces: HashMap::new(),
             on_pages: Default::default(),
         })
     }
 
+    /// The fonts to choose from, by kind: those that can write the languages of the app,
+    /// one of each design. Left out are those for other scripts only, which this system
+    /// uses anyway where they are needed, and those made of pictures.
+    pub fn groups(&mut self) -> &[(&'static str, Vec<String>)] {
+        if self.groups.is_none() {
+            // Listed first, as the designs of the system.
+            let mut designs: std::collections::HashSet<(usize, String)> = [self.sans, self.serif, self.mono]
+                .iter()
+                .enumerate()
+                .filter_map(|(kind, id)| Some((kind, design(&self.db.face(*id)?.families.first()?.0))))
+                .collect();
+            let mut families: Vec<String> = self.db.faces().filter_map(|f| f.families.first().map(|n| n.0.clone())).collect();
+            // Of those of one design, the one with the shortest name.
+            families.sort_by_key(|n| (n.len(), n.to_lowercase()));
+            families.dedup();
+            let mut groups: Vec<(&'static str, Vec<String>)> = KINDS.iter().map(|k| (*k, Vec::new())).collect();
+            for family in families {
+                let pictures = ["Emoji", "Symbol", "Dingbats", "Braille", "Ornaments", "Icons", "Awesome"];
+                // Their letters are those of other fonts.
+                if family.starts_with('.') || family.contains(" CJK ") || pictures.iter().any(|p| family.contains(p)) {
+                    continue;
+                }
+                let Some(id) = self.face(&family, Weight::NORMAL) else { continue };
+                let monospaced = self.db.face(id).is_some_and(|f| f.monospaced);
+                let found = self.db.with_face_data(id, |data, index| {
+                    let file = ttf_parser::Face::parse(data, index).ok()?;
+                    NEEDED.chars().all(|c| file.glyph_index(c).is_some()).then(|| kind(&family, monospaced, Some(&file)))
+                });
+                if let Some(kind) = found.flatten() {
+                    if designs.insert((kind, design(&family))) {
+                        groups[kind].1.push(family);
+                    }
+                }
+            }
+            groups.iter_mut().for_each(|g| g.1.sort_by_key(|n| n.to_lowercase()));
+            // Those least like the usual ones first.
+            groups.sort_by_key(|g| ["Handwriting", "Decorative", "Serif", "Sans Serif"].iter().position(|k| *k == g.0).unwrap_or(usize::MAX));
+            groups.retain(|g| !g.1.is_empty());
+            self.groups = Some(groups);
+        }
+        self.groups.as_deref().unwrap_or_default()
+    }
+
+    /// Whether it is among those of `groups`.
+    pub fn lists(&self, family: &str) -> bool {
+        self.groups.iter().flatten().any(|g| g.1.iter().any(|f| f == family))
+    }
+
     /// The upright face of a family nearest to a weight.
     fn face(&mut self, family: &str, weight: Weight) -> Option<fontdb::ID> {
         let db = &self.db;
         *self.faces.entry((family.to_owned(), weight.0)).or_insert_with(|| {
-            db.query(&Query { families: &[Family::Name(family)], weight, ..Default::default() })
+            let id = db.query(&Query { families: &[Family::Name(family)], weight, ..Default::default() })?;
+            // Some files say the same weight of the regular and of the bold: their names do not.
+            let found = db.face(id)?;
+            let is_heavy = |name: &str| name.contains("Bold") || name.contains("Black");
+            if weight != Weight::NORMAL || !is_heavy(&found.post_script_name) {
+                return Some(id);
+            }
+            let plain = db.faces().find(|f| f.style == found.style && f.weight == found.weight && !is_heavy(&f.post_script_name) && f.families.iter().any(|n| n.0 == family));
+            Some(plain.map_or(id, |f| f.id))
         })
     }
 
@@ -191,7 +313,7 @@ impl FontBook {
         Some(name)
     }
 
-    /// Also writes every family in itself from now on, for the list of fonts.
+    /// Also writes every family listed in itself from now on, for the list of fonts.
     pub fn add_samples(&mut self) {
         self.samples = true;
     }
@@ -255,7 +377,8 @@ impl FontBook {
             out.push((page_family(&family, true), vec![strong, Some(self.strong), self.eastern]));
         }
         if self.samples {
-            for family in self.families.clone() {
+            let families: Vec<String> = self.groups().iter().flat_map(|g| g.1.clone()).collect();
+            for family in families {
                 let face = self.face(&family, Weight::NORMAL);
                 out.push((sample(&family), vec![face, Some(self.sans), self.eastern]));
             }
@@ -290,4 +413,41 @@ fn data(db: &mut Database, id: fontdb::ID) -> Option<FontData> {
     let mut data = FontData::from_static(bytes);
     data.index = index;
     Some(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variants_are_one_design() {
+        assert_eq!(design("iA Writer Duo S"), "iA Writer");
+        assert_eq!(design("Noto Serif Display"), "Noto Serif");
+        assert_eq!(design("Black"), "Black");
+        assert_ne!(design("Noto Sans"), design("Noto Serif"));
+    }
+
+    #[test]
+    fn kinds_are_told_apart() {
+        for (name, kind_of) in [("Noto Sans", 0), ("Noto Serif", 1), ("Liberation Mono", 2), ("Caveat", 3), ("Ultra", 4), ("Something", 0)] {
+            assert_eq!(kind(name, false, None), kind_of, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_list_is_short_and_varied() {
+        let Some(mut book) = FontBook::new() else { return };
+        let groups = book.groups().to_vec();
+        for (name, some) in [("Handwriting", 8), ("Decorative", 5)] {
+            assert!(groups.iter().find(|g| g.0 == name).is_some_and(|g| g.1.len() >= some), "{name}");
+        }
+        for g in &groups {
+            println!("{}: {}", g.0, g.1.join(", "));
+        }
+        let all: Vec<&String> = groups.iter().flat_map(|g| &g.1).collect();
+        for other in ["Arabic", "Hebrew", "Syriac", "Thaana", "CJK", "Thai", "Emoji"] {
+            assert!(!all.iter().any(|f| f.contains(other)), "{other}");
+        }
+        assert!(book.lists("Satisfy") && !book.lists("Nobody has this"));
+    }
 }

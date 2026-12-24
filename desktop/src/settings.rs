@@ -7,7 +7,9 @@ use crate::fonts::{self, DESIGNS};
 use crate::icons::{self, Icon};
 use crate::lang::{tr, tr_args, tr_count};
 use crate::secure::{SHORTEST, State};
-use crate::ui::{ACCENT, icon_button, typed_path};
+use crate::theme::{self, APPEARANCES, Appearance, accent, on_accent};
+use crate::app_icon::{AppIcon, DRAWINGS, LOOKS};
+use crate::ui::{icon_button, typed_path};
 use egui::{Align, Align2, Color32, FontFamily, FontId, Frame, Layout, Margin, Rect, Response, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,6 +18,7 @@ pub enum Screen {
     Secure,
     InterfaceFont,
     FolderFont,
+    Icon,
 }
 
 /// What the window shows: the list of settings, or one of them on top.
@@ -87,8 +90,7 @@ fn section(ui: &mut Ui, header: Option<&str>, footer: Option<&str>, add: impl Fn
         ui.add_space(4.0);
         ui.label(RichText::new(h).small().weak());
     }
-    let fill = ui.visuals().faint_bg_color.gamma_multiply(if ui.visuals().dark_mode { 3.0 } else { 1.6 });
-    Frame::new().fill(fill).corner_radius(12).inner_margin(Margin::symmetric(6, 4)).show(ui, |ui| {
+    Frame::new().fill(theme::now().card).corner_radius(12).inner_margin(Margin::symmetric(6, 4)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.with_layout(Layout::top_down_justified(Align::Min), add);
     });
@@ -129,7 +131,7 @@ fn choice_row(ui: &mut Ui, name: &str, family: FontFamily, selected: bool) -> bo
     let galley = ui.painter().layout_job(job);
     ui.painter().galley(pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, text);
     if selected {
-        icons::draw(ui.painter(), Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), Vec2::splat(18.0)), Icon::Check, ACCENT);
+        icons::draw(ui.painter(), Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), Vec2::splat(18.0)), Icon::Check, accent());
     }
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, name));
     response.clicked()
@@ -137,7 +139,7 @@ fn choice_row(ui: &mut Ui, name: &str, family: FontFamily, selected: bool) -> bo
 
 /// A button as wide as the card, in the color of actions.
 fn action(ui: &mut Ui, name: &str, enabled: bool) -> bool {
-    let button = egui::Button::new(RichText::new(name).color(if enabled { ACCENT } else { ui.visuals().weak_text_color() })).frame_when_inactive(false);
+    let button = egui::Button::new(RichText::new(name).color(if enabled { accent() } else { ui.visuals().weak_text_color() })).frame_when_inactive(false);
     ui.add_enabled(enabled, button.min_size(vec2(0.0, 38.0))).clicked()
 }
 
@@ -146,7 +148,7 @@ fn password_field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
 }
 
 fn primary(ui: &mut Ui, name: &str, enabled: bool) -> bool {
-    let button = egui::Button::new(RichText::new(name).color(Color32::WHITE)).fill(ACCENT);
+    let button = egui::Button::new(RichText::new(name).color(on_accent())).fill(accent());
     ui.add_enabled(enabled, button).clicked()
 }
 
@@ -164,6 +166,7 @@ fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
             Some(Screen::Secure) => tr("Secure Notes"),
             Some(Screen::InterfaceFont) => tr("Interface Font"),
             Some(Screen::FolderFont) => tr("Folder Font"),
+            Some(Screen::Icon) => tr("App Icon"),
         };
         ui.horizontal(|ui| {
             ui.set_height(38.0);
@@ -175,7 +178,7 @@ fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
             let rest = ui.available_rect_before_wrap();
             ui.painter().text(rest.center() - vec2((rest.left() - ui.min_rect().left()) / 2.0, 0.0), Align2::CENTER_CENTER, &title, FontId::new(16.0, fonts::bold()), ui.visuals().text_color());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_enabled(!busy, egui::Button::new(RichText::new(tr("Done")).family(fonts::bold()).color(ACCENT)).frame_when_inactive(false)).clicked() {
+                if ui.add_enabled(!busy, egui::Button::new(RichText::new(tr("Done")).family(fonts::bold()).color(accent())).frame_when_inactive(false)).clicked() {
                     open = false;
                 }
             });
@@ -187,6 +190,7 @@ fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
             Some(Screen::Secure) => secure_screen(app, ui),
             Some(Screen::InterfaceFont) => font_list(app, ui, view, false),
             Some(Screen::FolderFont) => font_list(app, ui, view, true),
+            Some(Screen::Icon) => icon_list(app, ui),
         });
     });
     let others = app.password_sheet.is_some() || app.unlock_sheet || app.moving_to.is_some() || app.copying.is_some();
@@ -218,6 +222,18 @@ fn main(app: &mut App, ui: &mut Ui, view: &mut View) {
             view.stack.push(Screen::Secure);
         }
     });
+    let has_theme = app.desktop.theme.is_some();
+    let footer = tr(if has_theme { "As the desktop, with the colors of the Omarchy theme in use." } else { "As the desktop, light or dark." });
+    let footer = (app.config.settings.look.appearance == Appearance::Desktop).then_some(footer.as_str());
+    section(ui, Some(&tr("Appearance")), footer, |ui| {
+        let look = &mut app.config.settings.look;
+        segments(ui, &APPEARANCES, &mut look.appearance);
+        let icon = look.icon;
+        let name = DRAWINGS.iter().find(|d| d.0 == icon.drawing).map_or_else(String::new, |d| tr(d.1));
+        if row(ui, &tr("App Icon"), &name, FontFamily::Proportional, true).clicked() {
+            view.stack.push(Screen::Icon);
+        }
+    });
     let f = app.config.settings.fonts.clone();
     section(ui, Some(&tr("Fonts")), Some(&tr("Titles on covers have their own.")), |ui| {
         sample(ui);
@@ -228,6 +244,77 @@ fn main(app: &mut App, ui: &mut Ui, view: &mut View) {
             view.stack.push(Screen::FolderFont);
         }
     });
+}
+
+/// One of a few, side by side.
+fn segments<T: Copy + PartialEq>(ui: &mut Ui, all: &[(T, &str)], chosen: &mut T) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+    let track = rect.shrink2(vec2(4.0, 5.0));
+    ui.painter().rect_filled(track, 9.0, theme::now().button);
+    let width = track.width() / all.len() as f32;
+    for (i, (value, name)) in all.iter().enumerate() {
+        let part = Rect::from_min_size(track.min + vec2(width * i as f32, 0.0), vec2(width, track.height()));
+        let response = ui.interact(part, ui.scope_id().with(name), Sense::click());
+        let on = *chosen == *value;
+        if on {
+            ui.painter().rect_filled(part.shrink(2.0), 7.0, accent());
+        } else if response.hovered() {
+            ui.painter().rect_filled(part.shrink(2.0), 7.0, theme::now().hover);
+        }
+        let name = tr(name);
+        ui.painter().text(part.center(), Align2::CENTER_CENTER, &name, FontId::proportional(14.0), if on { on_accent() } else { ui.visuals().text_color() });
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, &name));
+        if response.clicked() {
+            *chosen = *value;
+        }
+    }
+}
+
+/// The icons as they were last drawn, with what they were drawn for.
+#[derive(Default)]
+pub struct IconPictures {
+    of: Option<(crate::app_icon::Look, theme::Palette)>,
+    all: Vec<egui::TextureHandle>,
+}
+
+/// The drawings of the icon, in the look chosen.
+fn icon_list(app: &mut App, ui: &mut Ui) {
+    let colors = theme::now();
+    let icon = &mut app.config.settings.look.icon;
+    section(ui, None, None, |ui| segments(ui, &LOOKS, &mut icon.look));
+    const SIDE: usize = 256;
+    if app.icon_pictures.of != Some((icon.look, colors)) {
+        let draw = |(drawing, name): &(_, &str)| {
+            let pixels = crate::app_icon::picture(AppIcon { drawing: *drawing, look: icon.look }, SIDE, &colors).unwrap_or_else(|| vec![0; SIDE * SIDE * 4]);
+            ui.ctx().load_texture(*name, egui::ColorImage::from_rgba_unmultiplied([SIDE, SIDE], &pixels), egui::TextureOptions::LINEAR)
+        };
+        app.icon_pictures = IconPictures { of: Some((icon.look, colors)), all: DRAWINGS.iter().map(draw).collect() };
+    }
+    let columns = ((ui.available_width() / 130.0) as usize).clamp(2, 4);
+    let cell = vec2(ui.available_width() / columns as f32, 142.0);
+    ui.spacing_mut().item_spacing = Vec2::ZERO;
+    for (row, line) in DRAWINGS.chunks(columns).enumerate() {
+        ui.horizontal(|ui| {
+            for (i, (drawing, name)) in line.iter().enumerate() {
+                let (rect, response) = ui.allocate_exact_size(cell, Sense::click());
+                let on = icon.drawing == *drawing;
+                let picture = Rect::from_center_size(rect.center_top() + vec2(0.0, 56.0), Vec2::splat(92.0));
+                if on || response.hovered() {
+                    let color = if on { accent() } else { theme::now().border };
+                    ui.painter().rect_stroke(picture.expand(5.0), 25.0, (3.0, color), egui::StrokeKind::Middle);
+                }
+                let texture = &app.icon_pictures.all[row * columns + i];
+                ui.painter().image(texture.id(), picture, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let name = tr(name);
+                let family = if on { fonts::bold() } else { FontFamily::Proportional };
+                ui.painter().text(rect.center_top() + vec2(0.0, 120.0), Align2::CENTER_CENTER, &name, FontId::new(13.0, family), ui.visuals().text_color());
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, &name));
+                if response.clicked() {
+                    icon.drawing = *drawing;
+                }
+            }
+        });
+    }
 }
 
 /// A folder as it looks in the list.
@@ -250,9 +337,9 @@ fn folder(app: &mut App, ui: &mut Ui, view: &mut View) {
             let name = if root.is_dir() { config::short(&root) } else { tr_args("%@ (not available)", &[&config::short(&root)]) };
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
             let text = ui.visuals().text_color();
-            icons::folder(ui.painter(), Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0)), ACCENT);
+            icons::folder(ui.painter(), Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0)), accent());
             ui.painter().text(pos2(rect.left() + 40.0, rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(15.0), text);
-            icons::draw(ui.painter(), Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), Vec2::splat(18.0)), Icon::Check, ACCENT);
+            icons::draw(ui.painter(), Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), Vec2::splat(18.0)), Icon::Check, accent());
         }
         if cfg!(target_os = "linux") && action(ui, &tr("Choose Another Folder…"), !busy) {
             crate::ui::pick_folder(app, ui);
@@ -388,7 +475,7 @@ pub fn unlock_form(app: &mut App, ui: &mut Ui) {
         if let Some(problem) = &app.form.problem {
             ui.label(RichText::new(problem).color(red()));
         }
-        if count == 0 && ui.add(egui::Button::new(RichText::new(tr("Choose Another Password")).small().color(ACCENT)).frame(false)).clicked() {
+        if count == 0 && ui.add(egui::Button::new(RichText::new(tr("Choose Another Password")).small().color(accent())).frame(false)).clicked() {
             app.forget_unused_vault();
         }
         ui.add_space(14.0);
@@ -482,7 +569,7 @@ enum Item {
     Font(String),
 }
 
-/// Every typeface, each written in itself.
+/// The typefaces to choose from, each written in itself.
 fn font_list(app: &mut App, ui: &mut Ui, view: &mut View, for_folders: bool) {
     ui.add(egui::TextEdit::singleline(&mut view.query).hint_text(tr("Search Fonts")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
     ui.add_space(8.0);
@@ -499,16 +586,23 @@ fn font_list(app: &mut App, ui: &mut Ui, view: &mut View, for_folders: bool) {
             items.extend(list.into_iter().map(|f| Item::Font(f.clone())));
         }
     };
-    let book = &app.fonts;
-    group("Suggested", book.suggested.iter().filter(|f| fits(f)).collect());
-    group("All Fonts", book.families.iter().filter(|f| fits(f) && !book.suggested.contains(f)).collect());
+    for (kind, families) in app.fonts.groups() {
+        group(kind, families.iter().filter(|f| fits(f)).collect());
+    }
+    // One chosen elsewhere, or before the list was made shorter.
+    let now = &app.config.settings.fonts;
+    let now = if for_folders { &now.folders } else { &now.interface };
+    if query.is_empty() && *now != SAME_AS_INTERFACE && !DESIGNS.iter().any(|d| d.0 == now) && !app.fonts.lists(now) {
+        items.insert(0, Item::Font(now.clone()));
+    }
     let ready = app.fonts.has_samples();
+    let book = &app.fonts;
     let fonts = &mut app.config.settings.fonts;
     let selected = if for_folders { &mut fonts.folders } else { &mut fonts.interface };
     let family = |choice: &str| match choice {
         _ if !ready => FontFamily::Proportional,
-        SAME_AS_INTERFACE => FontFamily::Proportional,
-        c => fonts::sample(c),
+        c if DESIGNS.iter().any(|d| d.0 == c) || book.lists(c) => fonts::sample(c),
+        _ => FontFamily::Proportional,
     };
     egui::ScrollArea::vertical().id_salt("fonts").max_height(ui.available_height().max(300.0)).auto_shrink([false, true]).show_rows(ui, 36.0, items.len(), |ui, range| {
         ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {

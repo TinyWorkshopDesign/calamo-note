@@ -73,7 +73,8 @@ mod tests {
         missing.extend(names.filter(|n| !italian.contains_key(*n)).map(str::to_owned));
         let lists = crate::dialogs::TEMPLATES.iter().map(|t| t.1).chain(crate::dialogs::LABELS.iter().map(|l| l.1)).chain(crate::dialogs::TABS.iter().map(|t| t.1));
         let lists = lists.chain(crate::folders::SYMBOLS.iter().map(|s| s.1)).chain(crate::folders::COLORS.iter().map(|c| c.1)).chain(crate::config::SORTS.iter().map(|s| s.1));
-        let lists = lists.chain(crate::tools::TEXT_COLORS.iter().map(|c| c.1)).chain(crate::page_ui::NAMES.iter().copied());
+        let lists = lists.chain(crate::tools::TEXT_COLORS.iter().map(|c| c.1)).chain(crate::page_ui::NAMES.iter().copied()).chain(crate::fonts::KINDS);
+        let lists = lists.chain(crate::theme::APPEARANCES.iter().map(|a| a.1)).chain(crate::app_icon::DRAWINGS.iter().map(|d| d.1)).chain(crate::app_icon::LOOKS.iter().map(|l| l.1));
         missing.extend(lists.filter(|n| !italian.contains_key(*n)).map(str::to_owned));
         missing.extend(crate::tools::PENS.iter().filter(|p| !italian.contains_key(p.1)).map(|p| p.1.to_owned()));
         assert!(missing.is_empty(), "not in the catalog: {missing:?}");
