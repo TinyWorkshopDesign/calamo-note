@@ -392,16 +392,6 @@
         }
       }
     },
-    "A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Notation is closed. Secure notes stay out of it." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Un piccolo servizio senza finestre si avvia con il Mac. Legge la scrittura e le scansioni che arrivano dagli altri tuoi dispositivi, così le trovi subito, e risponde alle app di AI anche quando Notation è chiusa. Le note sicure ne restano fuori."
-          }
-        }
-      }
-    },
     "AI Apps on This Mac" : {
       "localizations" : {
         "it" : {
@@ -6026,22 +6016,42 @@
         }
       }
     },
-    "Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Notation is open, or its search is always ready. Secure notes are left out." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tiene gli stessi quaderni in una seconda cartella, per i dispositivi che usano un altro servizio di sincronizzazione. Quello che scrivi da una parte arriva all'altra quando questo Mac è acceso e Notation è aperto, o la sua ricerca è sempre pronta. Le note sicure restano fuori."
-          }
-        }
-      }
-    },
     "All notebooks but the secure ones are copied there, and those that are there are added here. A notebook removed here goes to the Trash there, an hour later." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tutti i quaderni, tranne quelli sicuri, vengono copiati lì, e quelli che sono lì vengono aggiunti qui. Un quaderno rimosso qui finisce nel Cestino lì, dopo un'ora."
+          }
+        }
+      }
+    },
+    "A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Notation is closed. It also keeps your notebooks the same in the second folder, if you chose one. Secure notes stay out of it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un piccolo servizio senza finestre si avvia con il Mac. Legge la scrittura e le scansioni che arrivano dagli altri tuoi dispositivi, così le trovi subito, e risponde alle app di AI anche quando Notation è chiusa. Tiene anche uguali i quaderni nella seconda cartella, se ne hai scelta una. Le note sicure ne restano fuori."
+          }
+        }
+      }
+    },
+    "Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Notation is open; also while it is closed with its service, the one that keeps search ready. Secure notes are left out." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiene gli stessi quaderni in una seconda cartella, per i dispositivi che usano un altro servizio di sincronizzazione. Quello che scrivi da una parte arriva all'altra quando questo Mac è acceso e Notation è aperta; anche quando è chiusa, con il suo servizio, lo stesso che tiene pronta la ricerca. Le note sicure restano fuori."
+          }
+        }
+      }
+    },
+    "Also While Notation Is Closed" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anche quando Notation è chiusa"
           }
         }
       }

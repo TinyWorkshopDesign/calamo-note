@@ -5,7 +5,8 @@ import NotationCoreFFI
 
 /// Keeps the notebooks of the library also in a second folder, in both directions: so
 /// devices reached by different sync services share them through this Mac. The rules are
-/// in the core (`bridge.rs`). Both the app and its service do it, one at a time.
+/// in the core (`bridge.rs`). The service does it when it is on, also with the app closed
+/// (`SearchService`); without it, or if it does not answer, the app while it is open.
 @MainActor
 final class LibraryCopy: ObservableObject {
     static let shared = LibraryCopy()
@@ -27,11 +28,33 @@ final class LibraryCopy: ObservableObject {
 
     struct Failure { var seen: String, why: String }
 
+    /// How it goes for the service, which has no windows to say it.
+    private struct Report {
+        var folder: String, isUpToDate: Bool, error: String?, date: Date
+
+        private static let key = "notation.libraryCopy.report"
+        private static var written: Report?
+
+        /// Nil if the service said nothing for a while.
+        static var last: Report? {
+            guard let d = UserDefaults.standard.dictionary(forKey: key), let date = d["date"] as? Date, abs(date.timeIntervalSinceNow) < 60 else { return nil }
+            return Report(folder: d["folder"] as? String ?? "", isUpToDate: d["isUpToDate"] as? Bool ?? false, error: d["error"] as? String, date: date)
+        }
+
+        @MainActor func save() {
+            if let old = Self.written, old.folder == folder, old.isUpToDate == isUpToDate, old.error == error, date.timeIntervalSince(old.date) < 20 { return }
+            Self.written = self
+            var d: [String: Any] = ["folder": folder, "isUpToDate": isUpToDate, "date": date]
+            d["error"] = error
+            UserDefaults.standard.set(d, forKey: Self.key)
+        }
+    }
+
     private init() { name = folder?.name }
 
     func start() {
         guard timer == nil, folder != nil else { return }
-        let timer = Timer.scheduledTimer(withTimeInterval: isService ? 10 : 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        let timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
         timer.tolerance = 2
         self.timer = timer
         look()
@@ -76,6 +99,10 @@ final class LibraryCopy: ObservableObject {
     private func look() {
         let store = NotebookStore.shared
         guard !isWorking, let folder, let main = store.rootURL, store.moving == nil else { return }
+        if !isService, SearchService.shared.isOn, !SearchService.shared.needsApproval, let report = Report.last, report.folder == folder.name {
+            (isUpToDate, error) = (report.isUpToDate, report.error)
+            return
+        }
         isWorking = true
         // Kept until the end: it is what lets the app in the folders.
         let (scope, known, failed) = (store.access, access, failed)
@@ -87,6 +114,7 @@ final class LibraryCopy: ObservableObject {
                 // Another folder was chosen meanwhile.
                 guard self.folder?.isSame(as: folder) == true, store.rootURL == main else { return }
                 self.access = copy
+                defer { if isService { Report(folder: folder.name, isUpToDate: self.isUpToDate, error: self.error, date: .now).save() } }
                 guard copy != nil else {
                     self.isUpToDate = false
                     self.error = loc("The folder is not available now.")
