@@ -28,6 +28,22 @@ struct NotebookView: View {
     @State private var showingPaper = false
     @State private var exporting = false
     @State private var shareItem: ShareItem?
+    /// The side where the system has its bars, on an iPhone Duo.
+    @State private var barEdge: HorizontalEdge?
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    /// On an iPhone Duo what is not a tool goes in the bar of the system: at the side of the
+    /// display, or beside the time, where there is room that the page can not have.
+    private var usesSystemBar: Bool {
+        guard isPhone, #available(iOS 27.1, *) else { return false }
+        return barEdge != nil || (widthClass == .regular && heightClass == .regular)
+    }
+
+    /// Closed and upright, there is room for the tools too in the bar at the side: the page
+    /// has all of the height.
+    private var hasToolsAtSide: Bool { usesSystemBar && barEdge != nil && widthClass == .compact && heightClass == .regular }
+    @State private var customizing = false
 
     init(session: NotebookSession, onClose: @escaping () -> Void) {
         self.session = session
@@ -46,9 +62,97 @@ struct NotebookView: View {
     }
 
     var body: some View {
+        if isPhone {
+            // Always there, so that opening an iPhone Duo leaves the canvas as it is.
+            NavigationStack {
+                screen
+                    .toolbar { if usesSystemBar { systemBar } }
+                    .toolbar(usesSystemBar ? .visible : .hidden, for: .navigationBar)
+                    .toolbarBackground(.hidden, for: .navigationBar)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .verticalBarEdge($barEdge)
+            }
+        } else {
+            screen
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var systemBar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button(action: onClose) { Label("Notebooks", systemImage: "arrow.left") }
+        }
+        if hasToolsAtSide { sideTools } else { sideActions }
+    }
+
+    /// The tools, one under the other; what is used less is in the menu.
+    @ToolbarContentBuilder
+    private var sideTools: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            ForEach(tools.slots) { slot in
+                // Tapped again, it opens or closes the options, over the page.
+                Toggle(isOn: Binding(get: { slot.id == tools.selectedID }, set: { _ in
+                    if slot.id == tools.selectedID { tools.showsOptions.toggle() } else { tools.select(id: slot.id) }
+                })) {
+                    Label(slot.title, systemImage: slot.symbol)
+                }
+            }
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { session.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                .disabled(!session.info.canUndo)
+            Menu {
+                Section {
+                    Button { session.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+                        .disabled(!session.info.canRedo)
+                    if pages.contains(where: \.hasSearchableText) {
+                        Button { searching ? endSearch() : beginSearch() } label: { Label("Search", systemImage: "magnifyingglass") }
+                    }
+                    Button { showingPages = true } label: { Label("All Pages", systemImage: "square.on.square") }
+                    Menu { insertItems } label: { Label("Insert", systemImage: "plus.circle") }
+                }
+                Section {
+                    Toggle(isOn: $tools.showsRuler) { Label("Ruler", systemImage: "ruler") }
+                    Menu { SlotStyleItems(tools: tools, slot: tools.current) } label: { Label(tools.current.title, systemImage: tools.current.symbol) }
+                    Button { customizing = true } label: { Label("Customize Toolbox", systemImage: "slider.horizontal.3") }
+                }
+                moreItems(withPages: false)
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var sideActions: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { session.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                .disabled(!session.info.canUndo)
+            Button { session.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+                .disabled(!session.info.canRedo)
+            if pages.contains(where: \.hasSearchableText) {
+                Button { searching ? endSearch() : beginSearch() } label: { Label("Search", systemImage: "magnifyingglass") }
+            }
+            Button { showingPages = true } label: { Label("All Pages", systemImage: "square.on.square") }
+            Menu { moreItems(withPages: false) } label: { Label("More", systemImage: "ellipsis") }
+        }
+    }
+
+    private var screen: some View {
         GeometryReader { geo in
-            let inset = geo.safeAreaInsets.top + BarMetrics.height(geo.size, searching: searching)
+            // Half open like a laptop: the page above, the canvas to write on below; when a text is
+            // written the keyboard goes there, and the canvas above.
+            let fold = geo.laptopFold, isDesk = fold != nil && !canvas.isWriting
+            let inset = (isDesk ? 0 : geo.safeAreaInsets.top) + BarMetrics.height(geo.size, searching: searching, isToolsOnly: usesSystemBar, isToolless: hasToolsAtSide)
             ZStack(alignment: .top) {
+                if let fold {
+                    Color(uiColor: CanvasView.deskColor).ignoresSafeArea()
+                    if isDesk {
+                        Overview(controller: canvas)
+                            .frame(height: max(1, fold.minY))
+                            .frame(maxHeight: .infinity, alignment: .top)
+                    }
+                }
                 CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset, title: title,
                                     titleFont: fonts.interface.font(size: 24, weight: .heavy), showsRuler: tools.showsRuler,
                                     shownPage: $shownPage, scrollRequest: $scrollRequest,
@@ -56,16 +160,25 @@ struct NotebookView: View {
                     .onDrop(of: FileDrop.pages, delegate: PageDrop(page: { canvas.canvas?.page(near: $0) }, target: $dropPage, insert: insertDropped))
                     .overlay { SelectionMenu(controller: canvas, tools: tools, top: inset) }
                     .overlay { floatingPalette }
+                    .padding(.top, isDesk ? geo.safeAreaInsets.top + (fold?.maxY ?? 0) : 0)
+                    .frame(maxHeight: isDesk ? nil : fold.map { geo.safeAreaInsets.top + $0.minY }, alignment: .top)
+                    .frame(maxHeight: .infinity, alignment: .top)
                     .ignoresSafeArea()
+                    .onChange(of: isDesk, initial: true) {
+                        // After the canvas has its new size.
+                        DispatchQueue.main.async { canvas.canvas?.setDesk(isDesk) }
+                    }
                 VStack(spacing: BarMetrics.spacing) {
-                    bars(geo.size)
+                    if hasToolsAtSide {
+                        if tools.hasOptions { toolsOnly(geo, isDesk: false) }
+                    } else if usesSystemBar { toolsOnly(geo, isDesk: isDesk) } else { bars(geo.size) }
                     if searching {
                         SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } },
                                   startsTyping: search.query.isEmpty, onClose: endSearch)
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, BarMetrics.top)
+                .padding(.top, BarMetrics.top + (isDesk ? fold?.maxY ?? 0 : 0))
             }
             .overlay(alignment: .bottom) {
                 PageIndicator(page: shownPage, count: pages.count) { showingPages = true }
@@ -272,6 +385,7 @@ struct NotebookView: View {
                 PaperSettingsView(session: session, pageID: page.id)
             }
         }
+        .sheet(isPresented: $customizing) { ToolboxEditor(tools: tools) }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
@@ -428,6 +542,23 @@ struct NotebookView: View {
     }
     private var currentPage: PageInfo? { pages.indices.contains(shownPage) ? pages[shownPage] : pages.last }
 
+    /// The tools alone, when the rest is in the bar of the system. Half open, they stay on one
+    /// side of the fold.
+    private func toolsOnly(_ geo: GeometryProxy, isDesk: Bool) -> some View {
+        let room = geo.size.width - 24, half = geo.foldX.map { $0 - 12 }
+        let width = half ?? room
+        return HStack(alignment: .top, spacing: BarMetrics.spacing) {
+            ToolPanel(tools: tools, scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() },
+                      narrow: width < BarMetrics.narrowTools ? width : nil, showsTools: !hasToolsAtSide) { insertMenu }
+            // Near the hand: the bar of the system is on the other half.
+            if isDesk { undoButtons.padding(.horizontal, 6).barSurface(Capsule()) }
+        }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .tint(.primary)
+            .frame(maxWidth: .infinity, alignment: half == nil ? .center : .leading)
+    }
+
     private func bars(_ size: CGSize) -> some View {
         let canSearch = pages.contains(where: \.hasSearchableText), isShort = BarMetrics.isShort(size)
         let narrow = BarMetrics.narrowTools(size, buttons: isShort ? 3 : canSearch ? 6 : 5)
@@ -447,12 +578,7 @@ struct NotebookView: View {
 
             HStack(spacing: 0) {
                 if canSearch, !searchesInTools { searchButton }
-                Button { session.undo() } label: { BarIcon(symbol: "arrow.uturn.backward").opacity(session.info.canUndo ? 1 : 0.3) }
-                    .disabled(!session.info.canUndo)
-                    .accessibilityLabel("Undo")
-                Button { session.redo() } label: { BarIcon(symbol: "arrow.uturn.forward").opacity(session.info.canRedo ? 1 : 0.3) }
-                    .disabled(!session.info.canRedo)
-                    .accessibilityLabel("Redo")
+                undoButtons
                 moreMenu(withPages: isShort)
                 if !isShort {
                     Button(action: addPage) { BarIcon(symbol: "doc.badge.plus") }
@@ -469,6 +595,17 @@ struct NotebookView: View {
         .tint(.primary)
     }
 
+    private var undoButtons: some View {
+        HStack(spacing: 0) {
+            Button { session.undo() } label: { BarIcon(symbol: "arrow.uturn.backward").opacity(session.info.canUndo ? 1 : 0.3) }
+                .disabled(!session.info.canUndo)
+                .accessibilityLabel("Undo")
+            Button { session.redo() } label: { BarIcon(symbol: "arrow.uturn.forward").opacity(session.info.canRedo ? 1 : 0.3) }
+                .disabled(!session.info.canRedo)
+                .accessibilityLabel("Redo")
+        }
+    }
+
     private var searchButton: some View {
         Button { searching ? endSearch() : beginSearch() } label: { BarIcon(symbol: "magnifyingglass") }
             .accessibilityLabel("Search")
@@ -479,26 +616,27 @@ struct NotebookView: View {
     }
 
     private var insertMenu: some View {
-        Menu {
-            Button(action: addPage) {
-                Label("Add Page After", systemImage: "doc.badge.plus")
-            }
-            Button {
-                importingPDF = true
-            } label: {
-                Label("Insert PDF…", systemImage: "doc.richtext")
-            }
-            if DocumentCamera.isSupported {
-                Button {
-                    scanning = true
-                } label: {
-                    Label("Scan Pages…", systemImage: "doc.viewfinder")
-                }
-            }
-        } label: {
-            BarIcon(symbol: "plus.circle")
+        Menu { insertItems } label: { BarIcon(symbol: "plus.circle") }
+            .accessibilityLabel("Insert")
+    }
+
+    @ViewBuilder
+    private var insertItems: some View {
+        Button(action: addPage) {
+            Label("Add Page After", systemImage: "doc.badge.plus")
         }
-        .accessibilityLabel("Insert")
+        Button {
+            importingPDF = true
+        } label: {
+            Label("Insert PDF…", systemImage: "doc.richtext")
+        }
+        if DocumentCamera.isSupported {
+            Button {
+                scanning = true
+            } label: {
+                Label("Scan Pages…", systemImage: "doc.viewfinder")
+            }
+        }
     }
 
     @ViewBuilder
@@ -528,53 +666,54 @@ struct NotebookView: View {
 
     /// `withPages`: also the pages, that have no button of their own.
     private func moreMenu(withPages: Bool) -> some View {
-        Menu {
-            if withPages {
-                Button { showingPages = true } label: { Label("All Pages", systemImage: "square.on.square") }
-            }
-            if let page = currentPage {
-                Section("Page \(shownPage + 1) of \(pages.count)") {
-                    Picker(selection: Binding(get: { page.template }, set: { session.setTemplate($0, page: page.id) })) {
-                        ForEach(PageTemplate.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+        Menu { moreItems(withPages: withPages) } label: { BarIcon(symbol: "ellipsis.circle") }
+            .accessibilityLabel("More")
+    }
+
+    @ViewBuilder
+    private func moreItems(withPages: Bool) -> some View {
+        if withPages {
+            Button { showingPages = true } label: { Label("All Pages", systemImage: "square.on.square") }
+        }
+        if let page = currentPage {
+            Section("Page \(shownPage + 1) of \(pages.count)") {
+                Picker(selection: Binding(get: { page.template }, set: { session.setTemplate($0, page: page.id) })) {
+                    ForEach(PageTemplate.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                } label: {
+                    Label("Template", systemImage: "squareshape.split.3x3")
+                }
+                .pickerStyle(.menu)
+                Button {
+                    showingPaper = true
+                } label: {
+                    Label("Paper…", systemImage: "doc.badge.gearshape")
+                }
+                if page.background != nil {
+                    Menu {
+                        RotateMenuItems(session: session, page: page)
                     } label: {
-                        Label("Template", systemImage: "squareshape.split.3x3")
+                        Label("Rotate", systemImage: "rotate.right")
                     }
-                    .pickerStyle(.menu)
-                    Button {
-                        showingPaper = true
+                }
+                Button {
+                    if let i = session.duplicatePage(page.id) { scrollRequest = ScrollRequest(page: i) }
+                } label: {
+                    Label("Duplicate Page", systemImage: "plus.square.on.square")
+                }
+                if pages.count > 1 {
+                    Button(role: .destructive) {
+                        session.deletePage(page.id)
                     } label: {
-                        Label("Paper…", systemImage: "doc.badge.gearshape")
-                    }
-                    if page.background != nil {
-                        Menu {
-                            RotateMenuItems(session: session, page: page)
-                        } label: {
-                            Label("Rotate", systemImage: "rotate.right")
-                        }
-                    }
-                    Button {
-                        if let i = session.duplicatePage(page.id) { scrollRequest = ScrollRequest(page: i) }
-                    } label: {
-                        Label("Duplicate Page", systemImage: "plus.square.on.square")
-                    }
-                    if pages.count > 1 {
-                        Button(role: .destructive) {
-                            session.deletePage(page.id)
-                        } label: {
-                            Label("Delete Page", systemImage: "trash")
-                        }
+                        Label("Delete Page", systemImage: "trash")
                     }
                 }
             }
-            Section("Notebook") {
-                Button(action: rename) { Label("Rename…", systemImage: "character.cursor.ibeam") }
-                exportItems
-            }
-            Section { PencilSettingsMenu() }
-        } label: {
-            BarIcon(symbol: "ellipsis.circle")
         }
-        .accessibilityLabel("More")
+        Section("Notebook") {
+            Button(action: rename) { Label("Rename…", systemImage: "character.cursor.ibeam") }
+            exportItems
+        }
+        Section { PencilSettingsMenu() }
     }
 }
 
@@ -881,11 +1020,13 @@ struct CanvasRepresentable: UIViewRepresentable {
 
         func canvasViewDidBeginText(_ canvas: CanvasView) {
             if parent.tools.kind == .text { parent.tools.showsOptions = true }
+            parent.controller.isWriting = true
         }
 
         func canvasViewWillSelectWithArrow(_ canvas: CanvasView) { parent.tools.select(.select) }
 
         func canvasViewDidEndText(_ canvas: CanvasView) {
+            parent.controller.isWriting = false
             parent.tools.showsOptions = false
             guard selectsAfterText else { return }
             selectsAfterText = false
@@ -959,6 +1100,8 @@ final class CanvasController: ObservableObject {
     @Published var selectionFrame: CGRect?
     /// Where to offer Paste (canvas coordinates).
     @Published var pasteOffer: CGPoint?
+    /// A text box is being written.
+    @Published var isWriting = false
 }
 
 /// Floating actions above a lasso selection, or a Paste button after a tap.

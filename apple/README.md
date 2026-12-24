@@ -29,6 +29,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/ScanText.swift` | on-device text recognition of scanned pages and its cache |
 | `Notation/Canvas/DocumentPages.swift` | textures of imported pages on the canvas: what to rasterize, when, and what to drop |
 | `Notation/Canvas/CanvasView.swift` | pages in a `UIScrollView` (fingers pan/pinch), Pencil input (coalesced + predicted touches), eraser, Pencil double tap |
+| `Notation/Canvas/OverviewView.swift` | the page above the fold of an iPhone Duo half open like a laptop |
 | `Notation/Canvas/TextBoxes.swift`, `Notation/Canvas/TextBoxEditor.swift` | typed text: layout, textures on the canvas, writing |
 | `Notation/Canvas/RulerView.swift` | the ruler over the page: moving, turning, marks, edges that ink follows |
 | `Notation/UI/NotebookBar.swift` | the bars floating over an open notebook |
@@ -42,7 +43,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 
 ## Build
 
-Requirements: Xcode 27, Rust with targets `aarch64-apple-ios` and
+Requirements: Xcode 27.1 or later, Rust with targets `aarch64-apple-ios` and
 `aarch64-apple-ios-sim` (`rustup target add aarch64-apple-ios aarch64-apple-ios-sim`),
 and `xcodegen` when `project.yml` changes (the generated project is committed).
 
@@ -350,8 +351,16 @@ for Notation alone in the system settings.
   Where the height is short there is one line, and the pages are in the menu.
 - Pages stay clear of what the system has at the sides, that can differ between them.
 - `isPhone` (`Core/Platform.swift`) is only for what depends on the device.
-- Built with Xcode 27.0 the app does not reach the edges of the iPhone Duo's display: that
-  takes the SDK of iOS 27.1 (Xcode 27.1), that has its simulator too.
+- The iPhone Duo keeps its own bars in a strip at one side. Commands go there as items of
+  the system's toolbar, so the page has the whole height. Closed and upright, the strip has
+  the tools too: tap the one in use for its options.
+- Half open like a laptop, the iPhone Duo has the page above the fold and a closer view of
+  it below, to write on. A frame above shows which part that is: tap or drag to move it.
+  While a text is written the canvas goes above and the keyboard below. Half open like a
+  book, the bars keep off the fold.
+- Its simulator comes with Xcode 27.1 and later. In UI tests `XCUIDevice.shared.hinge` folds
+  it. With it open, take coordinates from an element on the canvas: the frame of the app is
+  not turned with the display, and touches fall outside.
 
 ## Tools
 

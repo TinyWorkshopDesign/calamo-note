@@ -148,6 +148,7 @@
 		E7EF20874893F38229E95B34 /* CoreNotebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35EA22A962D693827412C5F0 /* CoreNotebook.swift */; };
 		E83ECEDE5A21A75E2D48B0F2 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 56FFCC0CA8281F5EF9D480CB /* Localizable.xcstrings */; };
 		EA4B4670C46ABEEC978CFA48 /* PdfAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327C07274A4E78950812FDB0 /* PdfAssets.swift */; };
+		ED605087B442C1F676BA2FE8 /* OverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4102C6B259231C3E51C3D8C /* OverviewView.swift */; };
 		EE8CF6ADA5513D6F13816309 /* design.tinyworkshop.notation.search.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = 1E654007D8542F2DDB2D4043 /* design.tinyworkshop.notation.search.plist */; platformFilters = (maccatalyst, ); };
 		EE9C3C046897359B060AF831 /* AppFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = 809991C3AA94023C183E9184 /* AppFont.swift */; };
 		EEB7EB15EEACDB474C861F99 /* ToolState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8C00953DD724DB11850BA3 /* ToolState.swift */; };
@@ -302,6 +303,7 @@
 		AB5F3209331BC80AE0FCACF0 /* Covers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Covers.swift; sourceTree = "<group>"; };
 		AB92F37C6D4ADEF33348B378 /* SiriIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriIntents.swift; sourceTree = "<group>"; };
 		AEA12865454F054710743D59 /* LibraryResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryResults.swift; sourceTree = "<group>"; };
+		B4102C6B259231C3E51C3D8C /* OverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewView.swift; sourceTree = "<group>"; };
 		BAFFED6D959EDA5899E80514 /* LibrarySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySearch.swift; sourceTree = "<group>"; };
 		C0373DE696050CFFA9D926A0 /* NotationPreview.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotationPreview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0FFF46604E40027B5AD2FB8 /* PagesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PagesView.swift; sourceTree = "<group>"; };
@@ -344,6 +346,7 @@
 				AB5F3209331BC80AE0FCACF0 /* Covers.swift */,
 				4EC26550A1F6A7D4B6F16F24 /* DocumentPages.swift */,
 				38931A5D4BF324735E12D52F /* Exporter.swift */,
+				B4102C6B259231C3E51C3D8C /* OverviewView.swift */,
 				EBEF7F845010D03EEB1AE02C /* PaperTexture.swift */,
 				61A2D064E9D00406CE8FE5B9 /* Renderer.swift */,
 				9BD5BBFC5E88BB80A2DF450E /* RulerView.swift */,
@@ -752,6 +755,7 @@
 				76FDCA41788C4A41A0F51D7D /* NotebookSession.swift in Sources */,
 				0E4E981EB1F8D36FC2306C82 /* NotebookStore.swift in Sources */,
 				413751E6D897A5B2D8875B31 /* NotebookView.swift in Sources */,
+				ED605087B442C1F676BA2FE8 /* OverviewView.swift in Sources */,
 				5AF6F2FE6A4E4E48B48DE7AF /* PagesView.swift in Sources */,
 				75100506D56EE54453C1D5EC /* PaperTexture.swift in Sources */,
 				9B08517A7AB5955037B4AF16 /* PdfAssets.swift in Sources */,

@@ -194,6 +194,9 @@ final class ToolState: ObservableObject {
 
     private func slot(_ id: UUID?) -> ToolSlot? { id == Self.arrow.id ? Self.arrow : slots.first { $0.id == id } }
 
+    /// The options of the tool are open, and it has some.
+    var hasOptions: Bool { showsOptions && kind != .lasso && kind != .select }
+
     func select(id: UUID) {
         guard id != selectedID, let slot = slot(id) else { return }
         previousID = selectedID
