@@ -300,6 +300,18 @@ separately: they are not joined and both stay as they are.
 A package on its way to a new place is written as `.<name>.partial` and renamed when
 complete. Hidden files are not part of a notebook.
 
+### Two folders kept the same
+
+Devices reached by different sync services can share notebooks through one that sees the
+folders of both (`core/notation-core/src/bridge.rs`). It joins each notebook in both
+directions, as above, whenever a file changes. Every log keeps one writer: where it is
+written, the other folder never has more of it.
+
+One folder is the main one. A notebook that was in both and is missing from the main one
+for an hour is taken out of the other, unless it was written in there meanwhile: then it
+comes back. One missing from the other is put there again. Nothing is taken out while the
+main folder has no notebooks at all. Secure notebooks are not brought to the other folder.
+
 ## Compatibility rules
 
 - New change types may be added in a later minor revision; older readers skip

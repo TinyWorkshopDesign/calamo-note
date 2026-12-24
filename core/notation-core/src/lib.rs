@@ -4,6 +4,7 @@
 //! Platform independent; the Apple app uses it through `notation-ffi`, and
 //! `desktop/` draws the same meshes with wgpu.
 
+pub mod bridge;
 pub mod cover;
 pub mod document;
 pub mod erase;

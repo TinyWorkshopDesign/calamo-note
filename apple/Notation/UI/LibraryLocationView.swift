@@ -29,6 +29,9 @@ struct LibraryLocationView: View {
                 Text("Choose the same folder on your other devices, in iCloud Drive or in another place that is kept in sync, to have the same notebooks on all of them.")
                     .appFont(.footnote)
             }
+            #if targetEnvironment(macCatalyst)
+            LibraryCopySection()
+            #endif
             if let moving = store.moving {
                 Section {
                     ProgressView(value: Double(moving.done), total: Double(max(moving.count, 1))) {
@@ -84,3 +87,46 @@ struct LibraryLocationView: View {
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// The second folder where the notebooks are kept too.
+private struct LibraryCopySection: View {
+    @ObservedObject private var copy = LibraryCopy.shared
+    @State private var picking = false
+    @State private var picked: URL?
+
+    var body: some View {
+        Section {
+            if let name = copy.name {
+                HStack {
+                    Label(name, systemImage: "folder")
+                    Spacer()
+                    if copy.isUpToDate {
+                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                    } else if copy.error == nil {
+                        ProgressView()
+                    }
+                }
+                Button("Stop Keeping Them There", role: .destructive) { copy.forget() }
+            } else {
+                Button("Choose Folder…") { picking = true }
+                    .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+                        if case .success(let url) = result { picked = url }
+                    }
+                    .alert("Keep the Notebooks Also in “\(picked?.lastPathComponent ?? "")”?", isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } }), presenting: picked) { url in
+                        Button("Keep Them There Too") { Task { await copy.use(url) } }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { _ in
+                        Text("All notebooks but the secure ones are copied there, and those that are there are added here. A notebook removed here goes to the Trash there, an hour later.")
+                    }
+            }
+            if let error = copy.error { Text(error).foregroundStyle(.red) }
+        } header: {
+            Text("Also in Another Folder")
+        } footer: {
+            Text("Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Notation is open, or its search is always ready. Secure notes are left out.")
+                .appFont(.footnote)
+        }
+    }
+}
+#endif

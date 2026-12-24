@@ -5965,6 +5965,86 @@
           }
         }
       }
+    },
+    "Also in Another Folder" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anche in un'altra cartella"
+          }
+        }
+      }
+    },
+    "Stop Keeping Them There" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non tenerli più anche lì"
+          }
+        }
+      }
+    },
+    "Keep Them There Too" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tienili anche lì"
+          }
+        }
+      }
+    },
+    "Keep the Notebooks Also in “%@”?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenere i quaderni anche in “%@”?"
+          }
+        }
+      }
+    },
+    "The folder is not available now." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cartella non è disponibile in questo momento."
+          }
+        }
+      }
+    },
+    "Choose a folder that is not the one of the notebooks, nor inside it or around it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli una cartella che non sia quella dei quaderni, né dentro di essa, né una che la contiene."
+          }
+        }
+      }
+    },
+    "Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Notation is open, or its search is always ready. Secure notes are left out." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiene gli stessi quaderni in una seconda cartella, per i dispositivi che usano un altro servizio di sincronizzazione. Quello che scrivi da una parte arriva all'altra quando questo Mac è acceso e Notation è aperto, o la sua ricerca è sempre pronta. Le note sicure restano fuori."
+          }
+        }
+      }
+    },
+    "All notebooks but the secure ones are copied there, and those that are there are added here. A notebook removed here goes to the Trash there, an hour later." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutti i quaderni, tranne quelli sicuri, vengono copiati lì, e quelli che sono lì vengono aggiunti qui. Un quaderno rimosso qui finisce nel Cestino lì, dopo un'ora."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -46,7 +46,7 @@ fn same_place(a: &Path, b: &Path) -> bool {
 }
 
 /// Relative paths of the files in a package, without those of the system.
-fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     fn visit(dir: &Path, at: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
         for entry in fs::read_dir(dir.join(at))? {
             let entry = entry?;
@@ -101,7 +101,7 @@ fn lamport(line: &[u8]) -> Option<u64> {
 /// The log `into` with the lines only `from` has at its end; None if it has them all.
 /// Both are of one device, which numbers its operations: two different ones with the
 /// same number mean that it wrote in both places, and they can not be told apart.
-fn join_logs(from: &[u8], into: &[u8]) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn join_logs(from: &[u8], into: &[u8]) -> io::Result<Option<Vec<u8>>> {
     let (new, old) = (lines(from), lines(into));
     let known: HashSet<&[u8]> = old.iter().copied().collect();
     let missing: Vec<&[u8]> = new.into_iter().filter(|l| !known.contains(l)).collect();
@@ -118,6 +118,11 @@ fn join_logs(from: &[u8], into: &[u8]) -> io::Result<Option<Vec<u8>>> {
         out.push(b'\n');
     }
     Ok(Some(out))
+}
+
+/// Whether everything in the package `from` is also in `into`.
+pub(crate) fn has_all(from: &Path, into: &Path) -> bool {
+    into.exists() && check(from, into).is_ok()
 }
 
 /// Ok if everything in `from` is in `into`.

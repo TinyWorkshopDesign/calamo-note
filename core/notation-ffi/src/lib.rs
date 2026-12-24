@@ -15,7 +15,7 @@ use notation_core::library;
 use notation_core::vault;
 use zeroize::Zeroize;
 use notation_core::mesh::{self, Mesh, Vertex};
-use notation_core::{TextBox, Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
+use notation_core::{bridge, TextBox, Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
@@ -381,6 +381,38 @@ pub unsafe extern "C" fn nt_package_merge(from: *const c_char, into: *const c_ch
         set_error(e);
     }
     result.is_ok()
+}
+
+// MARK: - Two folders kept the same
+
+/// What to do so that the notebooks of `copy` are those of `main`, as JSON.
+#[no_mangle]
+pub unsafe extern "C" fn nt_bridge_plan_json(main: *const c_char, copy: *const c_char, state: *const c_char) -> *mut c_char {
+    let (Some(main), Some(copy), Some(state)) = (str_arg(main), str_arg(copy), str_arg(state)) else { return ptr::null_mut() };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    out_result(bridge::plan(Path::new(main), Path::new(copy), Path::new(state), now).and_then(|p| Ok(serde_json::to_string(&p)?)))
+}
+
+/// 1 if there is something to bring back, 0 if not, -1 on error.
+#[no_mangle]
+pub unsafe extern "C" fn nt_bridge_bring(main: *const c_char, copy: *const c_char, name: *const c_char) -> i32 {
+    let (Some(main), Some(copy), Some(name)) = (str_arg(main), str_arg(copy), str_arg(name)) else { return -1 };
+    bridge::bring(Path::new(main), Path::new(copy), name).map_err(set_error).map_or(-1, i32::from)
+}
+
+/// `changed`: one of those to join in the plan.
+#[no_mangle]
+pub unsafe extern "C" fn nt_bridge_joined(main: *const c_char, copy: *const c_char, state: *const c_char, changed: *const c_char) -> bool {
+    let (Some(main), Some(copy), Some(state), Some(changed)) = (str_arg(main), str_arg(copy), str_arg(state), str_arg(changed)) else { return false };
+    let changed = serde_json::from_str(changed).map_err(std::io::Error::from);
+    is_done(changed.and_then(|c| bridge::joined(Path::new(main), Path::new(copy), Path::new(state), &c)))
+}
+
+/// 1 if there were folders to add (with `only_look` they are not), 0 if not, -1 on error.
+#[no_mangle]
+pub unsafe extern "C" fn nt_bridge_library(from: *const c_char, into: *const c_char, only_look: bool) -> i32 {
+    let (Some(from), Some(into)) = (str_arg(from), str_arg(into)) else { return -1 };
+    bridge::bring_library(Path::new(from), Path::new(into), only_look).map_err(set_error).map_or(-1, i32::from)
 }
 
 // MARK: - Secure notebooks
