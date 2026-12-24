@@ -82,6 +82,14 @@ operation that set it, so concurrent edits resolve the same way everywhere.
   writes one first.
 - A line that does not parse (for example a change type from a newer version) is
   skipped as a whole.
+- A sync service that finds two versions of a log sets one aside. Syncthing calls it
+  `<device>.sync-conflict-<date>-<time>-<machine>.jsonl`: it is read as part of the log
+  of that device, which has precedence where both have a `lamport`. It is never written
+  nor removed. Other files with names that are not a device's, such as those being
+  received (`.syncthing.<name>.tmp`), are ignored.
+- The files of a package can come in any order, also the manifest after the logs. Until
+  it is there the package is not a notebook, but it has to be looked at again.
+- Nothing is written to a package whose folder is gone.
 - Entity ids are never reused; adding an entity that already exists is ignored.
 
 ### Entity ids
@@ -291,6 +299,18 @@ separately: they are not joined and both stay as they are.
 
 A package on its way to a new place is written as `.<name>.partial` and renamed when
 complete. Hidden files are not part of a notebook.
+
+### Two folders kept the same
+
+Devices reached by different sync services can share notebooks through one that sees the
+folders of both (`core/notation-core/src/bridge.rs`). It joins each notebook in both
+directions, as above, whenever a file changes. Every log keeps one writer: where it is
+written, the other folder never has more of it.
+
+One folder is the main one. A notebook that was in both and is missing from the main one
+for an hour is taken out of the other, unless it was written in there meanwhile: then it
+comes back. One missing from the other is put there again. Nothing is taken out while the
+main folder has no notebooks at all. Secure notebooks are not brought to the other folder.
 
 ## Compatibility rules
 

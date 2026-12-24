@@ -5,6 +5,7 @@ use crate::ops::{parse_log, Op};
 use crate::vault::{self, Key};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -76,8 +77,52 @@ pub fn is_valid_device_id(d: &str) -> bool {
     !d.is_empty() && d.len() <= 64 && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// What Syncthing adds to the name of a file it sets aside when it finds two versions
+/// of it: `<device>.sync-conflict-<date>-<time>-<machine>.jsonl`.
+const SET_ASIDE: &str = ".sync-conflict-";
+
+/// Whose log a file is, by its name; also one that a sync service set aside.
+pub fn device_of_log(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(LOG_EXTENSION)?.strip_suffix('.')?;
+    let device = stem.split_once(SET_ASIDE).map_or(stem, |(device, _)| device);
+    is_valid_device_id(device).then_some(device)
+}
+
+/// The logs in a directory by device; of each, first its own file, then those set
+/// aside. None if the directory is not there.
+pub(crate) fn log_files(ops_dir: &Path) -> io::Result<BTreeMap<String, Vec<PathBuf>>> {
+    let mut out: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    let entries = match fs::read_dir(ops_dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if let Some(device) = path.file_name().and_then(|n| n.to_str()).and_then(device_of_log) {
+            out.entry(device.to_owned()).or_default().push(path);
+        }
+    }
+    for files in out.values_mut() {
+        // The shortest is the one without anything added.
+        files.sort_by_key(|p| (p.as_os_str().len(), p.clone()));
+    }
+    Ok(out)
+}
+
+/// A log that was listed a moment ago; None if it was taken away meanwhile, as when a
+/// sync service puts a new version in its place.
+pub(crate) fn read_log(path: &Path) -> io::Result<Option<String>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Reads every device log. Ops whose `device` does not match the log's file name
-/// are ignored: each device only ever writes its own file.
+/// are ignored: each device only ever writes its own file. What is only in a version
+/// that was set aside is read too.
 pub fn read_logs(dir: &Path) -> io::Result<Vec<(String, Vec<Op>)>> {
     read_logs_with(dir, None)
 }
@@ -94,27 +139,17 @@ pub fn read_logs_in<C: DeserializeOwned>(ops_dir: &Path) -> io::Result<Vec<(Stri
 
 fn read_logs_from<C: DeserializeOwned>(ops_dir: &Path, key: Option<&Key>) -> io::Result<Vec<(String, Vec<Op<C>>)>> {
     let mut out = Vec::new();
-    let entries = match fs::read_dir(ops_dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
-        Err(e) => return Err(e),
-    };
-    for entry in entries {
-        let path = entry?.path();
-        if path.extension().and_then(|e| e.to_str()) != Some(LOG_EXTENSION) {
-            continue;
+    for (device, files) in log_files(ops_dir)? {
+        let mut ops: Vec<Op<C>> = Vec::new();
+        for path in files {
+            let Some(text) = read_log(&path)? else { continue };
+            let clear = key.map(|k| vault::open_log(k, &device, &text));
+            let known: HashSet<u64> = ops.iter().map(|op| op.lamport).collect();
+            let found = parse_log(clear.as_ref().map_or(&*text, |c| c.as_str())).into_iter();
+            ops.extend(found.filter(|op: &Op<C>| op.device == device && !known.contains(&op.lamport)));
         }
-        let Some(device) = path.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else { continue };
-        if !is_valid_device_id(&device) {
-            continue;
-        }
-        let bytes = fs::read(&path)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let clear = key.map(|k| vault::open_log(k, &device, &text));
-        let ops = parse_log(clear.as_ref().map_or(&*text, |c| c.as_str())).into_iter().filter(|op: &Op<C>| op.device == device).collect();
         out.push((device, ops));
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
 
@@ -169,11 +204,36 @@ fn append_ops_to<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>], key:
 pub(crate) fn replace(dest: &Path, content: &mut dyn Read) -> io::Result<()> {
     let dir = dest.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid destination"))?;
     fs::create_dir_all(dir)?;
-    let part = dir.join(format!(".{}.part", dest.file_name().unwrap_or_default().to_string_lossy()));
+    // With a name Syncthing takes for one of its own and does not send: files that come
+    // and go at every change would end up as conflicts.
+    let part = dir.join(format!(".syncthing.notation-{}.tmp", dest.file_name().unwrap_or_default().to_string_lossy()));
     let mut f = File::create(&part)?;
     io::copy(content, &mut f)?;
     f.flush()?;
     f.sync_all()?;
     drop(f);
     fs::rename(&part, dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_being_replaced_is_not_sent_by_syncthing() {
+        struct Look<'a>(&'a Path, Vec<String>);
+        impl Read for Look<'_> {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                self.1 = fs::read_dir(self.0)?.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+                Ok(0)
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("notation-replace-{}", std::process::id()));
+        let mut look = Look(&dir, Vec::new());
+        replace(&dir.join("aaaa.jsonl"), &mut look).unwrap();
+        assert!(look.1.iter().any(|n| n.starts_with(".syncthing.") && n.ends_with(".tmp")));
+        assert!(look.1.iter().all(|n| device_of_log(n).is_none()));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

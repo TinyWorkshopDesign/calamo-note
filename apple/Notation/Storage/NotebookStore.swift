@@ -103,7 +103,7 @@ final class NotebookStore: ObservableObject {
     private var ownRoot: URL?
     private var ownLocation = StorageLocation.local
     /// To the chosen folder.
-    private var access: LibraryFolder.Access?
+    private(set) var access: LibraryFolder.Access?
     private var watch: Timer?
     /// `LibraryWatch.library` when the list was last read.
     private var watched = ""
@@ -126,6 +126,9 @@ final class NotebookStore: ObservableObject {
             await MainActor.run {
                 self.findOwn(ubiquity: ubiquity)
                 if let chosen { self.show(chosen, access) } else { self.show(self.ownRoot, self.ownLocation) }
+                #if targetEnvironment(macCatalyst) || os(macOS)
+                LibraryCopy.shared.start()
+                #endif
             }
         }
     }
@@ -953,7 +956,7 @@ final class NotebookStore: ObservableObject {
     private static func isDownloaded(_ package: URL) -> Bool {
         let fm = FileManager.default
         guard let logs = try? fm.contentsOfDirectory(at: package.appendingPathComponent("ops"), includingPropertiesForKeys: nil) else { return false }
-        guard fm.isUbiquitousItem(at: package) else { return true }
+        guard fm.isUbiquitousItem(at: package) else { return !logs.contains(where: LibraryWatch.isArriving) }
         func status(_ url: URL) -> URLUbiquitousItemDownloadingStatus? {
             var url = url
             url.removeAllCachedResourceValues()

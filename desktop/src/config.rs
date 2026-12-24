@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 pub struct Settings {
     /// Names the logs written by this installation (docs/file-format.md).
     pub device: String,
+    /// The computer `device` was chosen on: see `this_machine`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub machine: String,
     /// Folder of the notebooks; none until it is chosen.
     pub library: Option<PathBuf>,
     pub tools: Tools,
@@ -140,6 +143,21 @@ pub fn random_hex(bytes: usize) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Tells this computer from others, "" if the system has no name for it. Settings are
+/// copied from one to another, with the rest of a home folder or kept in sync, and two
+/// computers that write the same logs lose what one of them wrote. Not the id of the
+/// system itself, which is not to be given away.
+fn this_machine() -> String {
+    let id = fs::read_to_string("/etc/machine-id").unwrap_or_default();
+    if id.trim().is_empty() { String::new() } else { scrambled(id.trim()) }
+}
+
+/// FNV-1a, which is the same everywhere and forever.
+fn scrambled(id: &str) -> String {
+    let mix = |h: u64, b: u8| (h ^ u64::from(b)).wrapping_mul(0x100000001b3);
+    format!("{:016x}", "notation:".bytes().chain(id.bytes()).fold(0xcbf29ce484222325, mix))
+}
+
 /// A version 4 UUID, as the ids of notebooks are.
 pub fn uuid() -> String {
     let mut h = random_hex(16).to_uppercase().into_bytes();
@@ -152,6 +170,10 @@ pub fn uuid() -> String {
 impl Config {
     /// `dir`: another place than the usual one.
     pub fn open(dir: Option<PathBuf>) -> io::Result<Config> {
+        Config::open_on(&this_machine(), dir)
+    }
+
+    fn open_on(machine: &str, dir: Option<PathBuf>) -> io::Result<Config> {
         let dir = dir.unwrap_or_else(|| {
             let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
             base.unwrap_or_else(|| home().join(".config")).join("notation")
@@ -167,8 +189,13 @@ impl Config {
             Err(e) => return Err(e),
         };
         let mut config = Config { dir, saved: Settings::default(), settings, _lock: lock };
-        if config.settings.device.is_empty() {
-            config.settings.device = random_hex(8);
+        let settings = &mut config.settings;
+        let is_copy = !machine.is_empty() && !settings.machine.is_empty() && settings.machine != machine;
+        if settings.device.is_empty() || is_copy {
+            settings.device = random_hex(8);
+        }
+        if !machine.is_empty() {
+            settings.machine = machine.to_owned();
         }
         config.save()?;
         Ok(config)
@@ -215,6 +242,23 @@ mod tests {
         fs::write(dir.join("settings.json"), "{").unwrap();
         assert!(Config::open(Some(dir.clone())).is_err(), "broken settings are not replaced");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn copied_settings_get_a_device_of_their_own() {
+        let dir = std::env::temp_dir().join(format!("notation-config-{}", random_hex(6)));
+        let device = |machine: &str| Config::open_on(machine, Some(dir.clone())).unwrap().settings.device.clone();
+        let first = device("");
+        // From before computers were told apart, or where they can not be.
+        assert_eq!(device("one"), first);
+        assert_eq!(device("one"), first);
+        assert_eq!(device(""), first);
+        let second = device("two");
+        assert_ne!(second, first);
+        assert_eq!(device("two"), second);
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(scrambled("a").len(), 16);
+        assert_ne!(scrambled("a"), scrambled("b"));
     }
 
     #[test]

@@ -189,6 +189,16 @@ bool nt_library_change(const char *root, const char *device, const char *changes
 // result is true: all of it was found in `into`. False: error.
 bool nt_package_merge(const char *from, const char *into);
 
+// Two folders kept the same (bridge.rs); `state` is a file where it is remembered what was
+// joined. The plan is {"join":[{"name","seen","copy"}],"gone":[name]}; NULL: error.
+// For each to join: nt_bridge_bring, then, if it is 1, nt_package_merge from `copy` to
+// `main`, then nt_bridge_joined with that item of the plan. -1: error.
+char *nt_bridge_plan_json(const char *main, const char *copy, const char *state);
+int32_t nt_bridge_bring(const char *main, const char *copy, const char *name);
+bool nt_bridge_joined(const char *main, const char *copy, const char *state, const char *changed);
+// Folders listed in `library`: 1 if there were some to add. -1: error.
+int32_t nt_bridge_library(const char *from, const char *into, bool only_look);
+
 // Covers. A cover is JSON: {"design":"seigaiha","color":"#1f3f68","label":"slip"};
 // designs, colors and default labels are in the catalog. Labels: slip, plate,
 // label, band, plain, none; the first three also with rounded corners, as in

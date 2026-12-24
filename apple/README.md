@@ -11,6 +11,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Core/CoreNotebook.swift` | Swift wrapper over the C ABI (`core/notation-ffi/include/notation_core.h`, imported as module `NotationCoreFFI`) |
 | `Notation/Storage/NotebookStore.swift` | notebooks folder (the chosen one, iCloud Drive container or local Documents), list, create, rename, delete |
 | `Notation/Storage/LibraryFolder.swift`, `Notation/UI/LibraryLocationView.swift` | the folder chosen for the notebooks: access, moving notebooks there, changes made by a sync service |
+| `Notation/Storage/LibraryCopy.swift` | on the Mac, a second folder kept the same as the library, for devices on another sync service (rules in `core/notation-core/src/bridge.rs`) |
 | `Notation/Storage/FileDrop.swift` | PDFs and notebooks dragged from other apps, or given to open |
 | `Notation/Storage/NotebookSession.swift` | open notebook: file presenter, coordinated writes of this device's log, merge of other devices' logs |
 | `Notation/Storage/PdfAssets.swift` | imported PDFs: copy into the package, page sizes, drawing |
@@ -158,8 +159,9 @@ delete.
 - **Always ready** (`SearchService.swift`): on the Mac, a launch agent that runs
   `NotationSearch`, a program without windows inside the app. It reads new handwriting and scans
   20 seconds after they stop changing, one page at a time, not while the Mac is hot or
-  saves its battery; looks for changes every 30 seconds and before each answer; and has
-  the server in place of the app. In the logs of the notebooks it is a device of its own
+  saves its battery; looks for changes every 30 seconds and before each answer; keeps the
+  second folder the same as the library, looking every 5 seconds (`LibraryCopy.swift`); and
+  has the server in place of the app. In the logs of the notebooks it is a device of its own
   (`notation.serviceID`), so the app and it never write to the same file. It does not
   tidy the library, and never opens secure notebooks. Texts leave its memory after a
   minute. The app and it tell each other of changes with Darwin notifications.
@@ -257,6 +259,7 @@ for Notation alone in the system settings.
 | --- | --- |
 | `-testLibrary <name>` | use a library of its own, in the caches folder, not the user's |
 | `-chooseLibrary <path>` | choose that folder for the notebooks and move them there; `own`: go back to the app's, with a copy. Use it with `-testLibrary` |
+| `-copyLibrary <path>` | on the Mac: keep the notebooks also in that folder. Use it with `-testLibrary` |
 | `-testDrop <paths>` | add files as if dropped on the list, separated by commas (it must have a notebook); `-testDropInto <folder>` on a folder |
 | `-testInsert <paths>` | with `-openFirst`: add PDFs as if dropped on the first page |
 | `-openFirst YES` | open the most recent notebook at launch (creates "Sample" if none) |

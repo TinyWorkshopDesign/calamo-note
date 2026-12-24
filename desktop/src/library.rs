@@ -3,9 +3,8 @@
 
 use notation_core::cover::{self, CoverImage};
 use notation_core::library::{self, LibraryChange};
-use notation_core::{transfer, vault};
 use notation_core::notebook::NotebookInfo;
-use notation_core::{Cover, Mesh, Notebook, mesh, store};
+use notation_core::{Cover, Mesh, Notebook, mesh, store, transfer, vault};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -91,8 +90,20 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
     (jobs, news)
 }
 
-/// Sizes and dates of the logs of a package or of the library.
+/// Sizes and dates of the logs of a package or of the library, and of what a package
+/// can not be opened without.
 type Look = Vec<(String, u64, Option<SystemTime>)>;
+
+/// The files of a package come in any order, the manifest also after the logs.
+fn look_at_package(dir: &Path) -> Look {
+    let mut out = look(&dir.join(store::OPS_DIR));
+    for name in [store::MANIFEST_FILE, vault::LOCK_FILE] {
+        if let Ok(m) = fs::metadata(dir.join(name)) {
+            out.push((name.into(), m.len(), m.modified().ok()));
+        }
+    }
+    out
+}
 
 fn look(dir: &Path) -> Look {
     let mut out: Look = fs::read_dir(dir)
@@ -168,7 +179,7 @@ impl Reader {
         };
         let mut changed = Vec::new();
         for dir in &dirs {
-            let now = look(&dir.join(store::OPS_DIR));
+            let now = look_at_package(dir);
             if self.packages.get(dir).is_some_and(|p| p.0 == now) {
                 continue;
             }
@@ -346,6 +357,41 @@ pub fn copy_all(from: &Path, to: &Path, device: &str, progress: impl Fn(usize, u
     out
 }
 
+/// A notebook made of the pages of a document, titled after its file. It is made
+/// in a hidden folder and moved in once complete, so that neither the list nor
+/// sync ever see half of it.
+pub fn import_pdf(root: &Path, device: &str, source: &Path, folder: &str, vault: Option<&str>) -> Result<PathBuf, String> {
+    let bytes = fs::read(source).map_err(|_| "The PDF could not be read.".to_string())?;
+    let sizes = crate::pdf::page_sizes(bytes)?;
+    let id = crate::config::uuid();
+    let work = root.join(format!(".import-{id}"));
+    let made = (|| -> Result<PathBuf, String> {
+        let title = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let designs = cover::catalog();
+        let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
+        let cover = Cover { design: design.id.into(), ..Default::default() };
+        let mut nb = make(&work, device, &id, &title, "", vault, notation_core::PageTemplate::Blank, cover).map_err(|e| e.to_string())?;
+        let blank = nb.info().pages.first().map(|p| p.id.clone());
+        let asset = format!("assets/{}.pdf", crate::config::uuid());
+        vault::add_asset(nb.dir(), &asset, source).map_err(|_| "The PDF could not be read.".to_string())?;
+        nb.insert_document_pages(None, &asset, &sizes);
+        if let Some(blank) = blank {
+            nb.delete_page(&blank);
+        }
+        if !folder.is_empty() {
+            nb.set_folder(folder);
+        }
+        nb.flush().map_err(|e| e.to_string())?;
+        let dir = nb.dir().to_path_buf();
+        drop(nb);
+        let dest = root.join(format!("{id}.{}", store::PACKAGE_EXTENSION));
+        fs::rename(dir, &dest).map_err(|e| e.to_string())?;
+        Ok(dest)
+    })();
+    let _ = fs::remove_dir_all(&work);
+    made
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,39 +472,55 @@ mod tests {
         vault::lock_all();
         fs::remove_dir_all(root).unwrap();
     }
-}
 
-/// A notebook made of the pages of a document, titled after its file. It is made
-/// in a hidden folder and moved in once complete, so that neither the list nor
-/// sync ever see half of it.
-pub fn import_pdf(root: &Path, device: &str, source: &Path, folder: &str, vault: Option<&str>) -> Result<PathBuf, String> {
-    let bytes = fs::read(source).map_err(|_| "The PDF could not be read.".to_string())?;
-    let sizes = crate::pdf::page_sizes(bytes)?;
-    let id = crate::config::uuid();
-    let work = root.join(format!(".import-{id}"));
-    let made = (|| -> Result<PathBuf, String> {
-        let title = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let designs = cover::catalog();
-        let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
-        let cover = Cover { design: design.id.into(), ..Default::default() };
-        let mut nb = make(&work, device, &id, &title, "", vault, notation_core::PageTemplate::Blank, cover).map_err(|e| e.to_string())?;
-        let blank = nb.info().pages.first().map(|p| p.id.clone());
-        let asset = format!("assets/{}.pdf", crate::config::uuid());
-        vault::add_asset(nb.dir(), &asset, source).map_err(|_| "The PDF could not be read.".to_string())?;
-        nb.insert_document_pages(None, &asset, &sizes);
-        if let Some(blank) = blank {
-            nb.delete_page(&blank);
-        }
-        if !folder.is_empty() {
-            nb.set_folder(folder);
-        }
-        nb.flush().map_err(|e| e.to_string())?;
-        let dir = nb.dir().to_path_buf();
-        drop(nb);
-        let dest = root.join(format!("{id}.{}", store::PACKAGE_EXTENSION));
-        fs::rename(dir, &dest).map_err(|e| e.to_string())?;
-        Ok(dest)
-    })();
-    let _ = fs::remove_dir_all(&work);
-    made
+    fn reader(root: &Path) -> Reader {
+        Reader { root: root.to_owned(), folders: Vec::new(), packages: HashMap::new() }
+    }
+
+    /// Two computers and a service that brings files from one to the other, one at a time.
+    #[test]
+    fn notebooks_come_a_file_at_a_time() {
+        let base = std::env::temp_dir().join(format!("notation-two-{}", crate::config::random_hex(6)));
+        let (a, b) = (base.join("a"), base.join("b"));
+        let nb = create(&a, "aaaa", "Optics", "", None).unwrap();
+        let name = nb.dir().file_name().unwrap().to_owned();
+        let dir = b.join(&name);
+        fs::create_dir_all(dir.join("ops")).unwrap();
+        let mut r = reader(&b);
+        let shown = |r: &mut Reader| r.read("bbbb", false).0.map(|l| l.notebooks.len());
+
+        // Being written, under the name Syncthing gives it.
+        fs::write(dir.join("ops/.syncthing.aaaa.jsonl.tmp"), "{").unwrap();
+        assert_eq!(shown(&mut r), Some(0));
+        assert_eq!(shown(&mut r), None);
+        // The log before the manifest: not a notebook yet, but it has to be looked at again.
+        fs::remove_file(dir.join("ops/.syncthing.aaaa.jsonl.tmp")).unwrap();
+        fs::copy(nb.dir().join("ops/aaaa.jsonl"), dir.join("ops/aaaa.jsonl")).unwrap();
+        assert_eq!(shown(&mut r), Some(0));
+        fs::copy(nb.dir().join("manifest.json"), dir.join("manifest.json")).unwrap();
+        assert_eq!(shown(&mut r), Some(1), "the manifest came last");
+        // There is no library folder, and none is made by looking.
+        assert!(!b.join("library").exists());
+
+        // Open here while the other computer goes on, and the other way round.
+        let (mut nb, mut here) = (nb, Notebook::open(&dir, "bbbb").unwrap());
+        nb.set_title("Lenses");
+        nb.flush().unwrap();
+        fs::copy(nb.dir().join("ops/aaaa.jsonl"), dir.join("ops/aaaa.jsonl")).unwrap();
+        assert_eq!(r.read("bbbb", false).1, [dir.as_path()]);
+        assert!(here.reload().unwrap());
+        here.add_page(notation_core::PageTemplate::Grid);
+        here.flush().unwrap();
+        fs::copy(dir.join("ops/bbbb.jsonl"), nb.dir().join("ops/bbbb.jsonl")).unwrap();
+        assert!(nb.reload().unwrap());
+        assert_eq!((nb.info().title, nb.info().pages.len()), ("Lenses".into(), 2));
+        assert_eq!((here.info().title, here.info().pages.len()), ("Lenses".into(), 2));
+
+        // Removed on the other computer.
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(shown(&mut r), Some(0));
+        here.set_title("Too late");
+        assert!(here.flush().is_err() && here.has_pending() && !dir.exists(), "half a notebook is not made again");
+        fs::remove_dir_all(base).unwrap();
+    }
 }

@@ -36,6 +36,7 @@ extension NotebookSession: Identifiable {}
 /// Launch arguments (also settable in the Xcode scheme):
 ///   -openFirst YES    open the most recent notebook (creates one if there is none)
 ///   -testLibrary <name>  use a library of its own, in the caches folder
+///   -copyLibrary <path>  on the Mac: keep the notebooks also in that folder
 ///   -chooseLibrary <path>  choose that folder for the notebooks and move them there; "own": go back
 ///   -testDrop <paths>  add files as if dropped on the list, separated by commas; -testDropInto <folder>
 ///   -testInsert <paths>  add PDFs as if dropped on the first page of the open notebook
@@ -162,6 +163,13 @@ struct RootView: View {
                 }
                 return
             }
+            #if targetEnvironment(macCatalyst)
+            if let path = UserDefaults.standard.string(forKey: "copyLibrary") {
+                autoOpened = true
+                Task { await LibraryCopy.shared.use(URL(fileURLWithPath: path, isDirectory: true)) }
+                return
+            }
+            #endif
             if UserDefaults.standard.bool(forKey: "folderDemo") {
                 Task { makeFolderDemo() }
             }
