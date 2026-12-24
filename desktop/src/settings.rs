@@ -108,13 +108,17 @@ fn row(ui: &mut Ui, name: &str, value: &str, family: FontFamily, chevron: bool) 
         ui.painter().rect_filled(rect, 8.0, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
     }
     let text = ui.visuals().text_color();
-    ui.painter().text(rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(15.0), text);
+    let named = ui.painter().text(rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(15.0), text);
     let mut right = rect.right() - 10.0;
     if chevron {
         icons::draw(ui.painter(), Rect::from_center_size(pos2(right - 6.0, rect.center().y), Vec2::splat(14.0)), Icon::Chevron, text.gamma_multiply(0.4));
         right -= 20.0;
     }
-    ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, value, FontId::new(15.0, family), text.gamma_multiply(0.6));
+    let color = text.gamma_multiply(0.6);
+    let mut job = egui::text::LayoutJob::simple_singleline(value.into(), FontId::new(15.0, family), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((right - named.right() - 12.0).max(0.0));
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(pos2(right - galley.size().x, rect.center().y - galley.size().y / 2.0), galley, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     response
 }
@@ -157,7 +161,7 @@ fn primary(ui: &mut Ui, name: &str, enabled: bool) -> bool {
 /// False once it is closed.
 fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
     let mut open = true;
-    let height = (ctx.content_rect().height() - 80.0).clamp(240.0, 640.0);
+    let height = (ctx.content_rect().height() - 110.0).clamp(80.0, 640.0);
     let modal = egui::Modal::new(egui::Id::unique("settings")).frame(sheet_frame(ctx)).show(ctx, |ui| {
         ui.set_width(460.0_f32.min(ctx.content_rect().width() - 40.0));
         let title = match view.stack.last() {
@@ -195,6 +199,12 @@ fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
     });
     let others = app.password_sheet.is_some() || app.unlock_sheet || app.moving_to.is_some() || app.copying.is_some();
     open && !(modal.should_close() && !others)
+}
+
+/// What is under the header of a sheet: it scrolls where the window is too short for it.
+pub fn sheet_body(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let height = (ui.ctx().content_rect().height() - 110.0).max(80.0);
+    egui::ScrollArea::vertical().id_salt("sheet").max_height(height).min_scrolled_height(height).auto_shrink([false, true]).show(ui, add);
 }
 
 pub fn sheet_frame(ctx: &egui::Context) -> Frame {
@@ -262,7 +272,13 @@ fn segments<T: Copy + PartialEq>(ui: &mut Ui, all: &[(T, &str)], chosen: &mut T)
             ui.painter().rect_filled(part.shrink(2.0), 7.0, theme::now().hover);
         }
         let name = tr(name);
-        ui.painter().text(part.center(), Align2::CENTER_CENTER, &name, FontId::proportional(14.0), if on { on_accent() } else { ui.visuals().text_color() });
+        let color = if on { on_accent() } else { ui.visuals().text_color() };
+        let galley = |size: f32| ui.painter().layout_no_wrap(name.clone(), FontId::proportional(size), color);
+        let mut shown = galley(14.0);
+        if shown.size().x > width - 12.0 {
+            shown = galley((14.0 * (width - 12.0) / shown.size().x).max(9.0));
+        }
+        ui.painter().galley(part.center() - shown.size() / 2.0, shown, color);
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, &name));
         if response.clicked() {
             *chosen = *value;

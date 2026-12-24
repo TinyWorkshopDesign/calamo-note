@@ -8,7 +8,7 @@ use crate::icons;
 use crate::lang::{tr, tr_args, tr_count};
 use crate::library::Entry;
 use crate::secure::State;
-use crate::settings::sheet_frame;
+use crate::settings::{sheet_body, sheet_frame};
 use crate::theme::{accent, on_accent};
 use egui::{Align, Color32, Layout, Margin, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 use notation_core::cover::{self, Cover};
@@ -77,7 +77,7 @@ fn header(ui: &mut Ui, title: &str, action: &str, enabled: bool, cancel: &mut bo
 fn ask(ctx: &egui::Context, title: &str, message: &str, buttons: &[(&str, bool)]) -> Option<Option<usize>> {
     let mut answer = None;
     let modal = egui::Modal::new(egui::Id::unique("question")).frame(sheet_frame(ctx)).show(ctx, |ui| {
-        ui.set_width(360.0);
+        ui.set_width(360.0_f32.min(ctx.content_rect().width() - 40.0));
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(title).family(fonts::bold()).size(17.0));
             ui.add_space(6.0);
@@ -127,7 +127,7 @@ fn title_of(app: &App, dir: &PathBuf) -> String {
 fn rename(app: &mut App, ctx: &egui::Context, dir: &PathBuf, text: &mut String) -> bool {
     let (mut cancel, mut done) = (false, false);
     let modal = egui::Modal::new(egui::Id::unique("rename")).frame(sheet_frame(ctx)).show(ctx, |ui| {
-        ui.set_width(360.0);
+        ui.set_width(360.0_f32.min(ctx.content_rect().width() - 40.0));
         done = header(ui, &tr("Rename Notebook"), &tr("Rename"), true, &mut cancel);
         let field = ui.add(egui::TextEdit::singleline(text).hint_text(tr("Title")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
         // Asked before focusing it again, which would forget it.
@@ -148,12 +148,14 @@ fn cover_sheet(app: &mut App, ctx: &egui::Context, entry: &Entry, draft: &mut Co
     let modal = egui::Modal::new(egui::Id::unique("cover")).frame(sheet_frame(ctx)).show(ctx, |ui| {
         ui.set_width(520.0_f32.min(ctx.content_rect().width() - 40.0));
         done = header(ui, &tr("Cover"), &tr("Done"), true, &mut cancel);
-        ui.vertical_centered(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(150.0, 150.0 * crate::covers::TALL), Sense::hover());
-            preview(app, ui, rect, entry, draft, &title);
+        sheet_body(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(150.0, 150.0 * crate::covers::TALL), Sense::hover());
+                preview(app, ui, rect, entry, draft, &title);
+            });
+            ui.add_space(10.0);
+            cover_chooser(app, ui, draft, tab, &title, entry);
         });
-        ui.add_space(10.0);
-        cover_chooser(app, ui, draft, tab, &title, entry);
     });
     if done && *draft != entry.info.cover {
         app.set_cover(&entry.dir, draft.clone());
@@ -344,30 +346,32 @@ fn new_notebook(app: &mut App, ctx: &egui::Context, title: &mut String, template
     let modal = egui::Modal::new(egui::Id::unique("new notebook")).frame(sheet_frame(ctx)).show(ctx, |ui| {
         ui.set_width(540.0_f32.min(ctx.content_rect().width() - 40.0));
         done = header(ui, &tr(if app.place == Place::Secure { "New Secure Notebook" } else { "New Notebook" }), &tr("Create"), true, &mut cancel);
-        let field = ui.add(egui::TextEdit::singleline(title).hint_text(tr("Title")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
-        done |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if !done && ui.ctx().memory(|m| m.focused().is_none()) {
-            field.request_focus();
-        }
-        ui.add_space(10.0);
-        ui.label(RichText::new(tr("Cover")).small().weak());
-        cover_chooser(app, ui, draft, tab, &shown, &entry);
-        ui.add_space(10.0);
-        ui.label(RichText::new(tr("Paper")).small().weak());
-        egui::ScrollArea::horizontal().id_salt("papers").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (t, name) in TEMPLATES {
-                    let (rect, response) = ui.allocate_exact_size(vec2(78.0, 128.0), Sense::click());
-                    let page = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(70.0, 99.0));
-                    ui.painter().rect_filled(page, 3.0, Color32::WHITE);
-                    template_drawing(ui, page, t);
-                    let selected = *template == t;
-                    ui.painter().rect_stroke(page, 4.0, if selected { (3.0, accent()) } else { (1.0, Color32::from_gray(190)) }, egui::StrokeKind::Outside);
-                    ui.painter().text(pos2(rect.center().x, page.bottom() + 14.0), egui::Align2::CENTER_CENTER, tr(name), egui::FontId::proportional(11.0), ui.visuals().text_color());
-                    if response.clicked() {
-                        *template = t;
+        sheet_body(ui, |ui| {
+            let field = ui.add(egui::TextEdit::singleline(title).hint_text(tr("Title")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
+            done |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if !done && ui.ctx().memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            ui.add_space(10.0);
+            ui.label(RichText::new(tr("Cover")).small().weak());
+            cover_chooser(app, ui, draft, tab, &shown, &entry);
+            ui.add_space(10.0);
+            ui.label(RichText::new(tr("Paper")).small().weak());
+            egui::ScrollArea::horizontal().id_salt("papers").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (t, name) in TEMPLATES {
+                        let (rect, response) = ui.allocate_exact_size(vec2(78.0, 128.0), Sense::click());
+                        let page = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(70.0, 99.0));
+                        ui.painter().rect_filled(page, 3.0, Color32::WHITE);
+                        template_drawing(ui, page, t);
+                        let selected = *template == t;
+                        ui.painter().rect_stroke(page, 4.0, if selected { (3.0, accent()) } else { (1.0, Color32::from_gray(190)) }, egui::StrokeKind::Outside);
+                        ui.painter().text(pos2(rect.center().x, page.bottom() + 14.0), egui::Align2::CENTER_CENTER, tr(name), egui::FontId::proportional(11.0), ui.visuals().text_color());
+                        if response.clicked() {
+                            *template = t;
+                        }
                     }
-                }
+                });
             });
         });
     });
@@ -408,62 +412,64 @@ fn folder_sheet(
         ui.set_width(440.0_f32.min(ctx.content_rect().width() - 40.0));
         let title = tr(if path.is_none() { "New Folder" } else { "Folder" });
         done = header(ui, &title, &tr(if path.is_none() { "Create" } else { "Done" }), !folders::clean(name).is_empty(), &mut cancel);
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(72.0, 60.0), Sense::hover());
-            folder_icon(ui, rect, color, symbol);
-            ui.add_space(10.0);
-            let field = ui.add(egui::TextEdit::singleline(name).hint_text(tr("Name")).font(egui::FontId::new(18.0, fonts::folders())).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
-            done |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !folders::clean(name).is_empty();
-            if !done && path.is_none() && ui.ctx().memory(|m| m.focused().is_none()) {
-                field.request_focus();
-            }
-        });
-        if let (Some(e), false) = (&existing, name.is_empty()) {
-            let text = if path.is_none() { tr_args("\"%@\" already exists.", &[e]) } else { tr_args("\"%@\" already exists: the two will become one.", &[e]) };
-            ui.label(RichText::new(text).small().weak());
-        }
-        if !places.is_empty() {
-            ui.add_space(6.0);
+        sheet_body(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(tr("Inside"));
-                let shown = if parent.is_empty() { tr("No Folder") } else { parent.clone() };
-                egui::ComboBox::from_id_salt("inside").selected_text(shown).show_ui(ui, |ui| {
-                    ui.selectable_value(parent, String::new(), tr("No Folder"));
-                    for p in &places {
-                        ui.selectable_value(parent, p.clone(), p);
-                    }
-                });
+                let (rect, _) = ui.allocate_exact_size(vec2(72.0, 60.0), Sense::hover());
+                folder_icon(ui, rect, color, symbol);
+                ui.add_space(10.0);
+                let field = ui.add(egui::TextEdit::singleline(name).hint_text(tr("Name")).font(egui::FontId::new(18.0, fonts::folders())).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
+                done |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !folders::clean(name).is_empty();
+                if !done && path.is_none() && ui.ctx().memory(|m| m.focused().is_none()) {
+                    field.request_focus();
+                }
             });
-        }
-        ui.add_space(10.0);
-        ui.label(RichText::new(tr("Color")).small().weak());
-        ui.horizontal_wrapped(|ui| {
-            for (hex, n) in COLORS {
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
-                ui.painter().circle_filled(rect.center(), 15.0, crate::ui::color_of(hex));
-                if *color == hex {
-                    ui.painter().circle_stroke(rect.center(), 18.0, (2.0, ui.visuals().text_color()));
-                }
-                if response.on_hover_text(tr(n)).clicked() {
-                    *color = hex.into();
-                }
+            if let (Some(e), false) = (&existing, name.is_empty()) {
+                let text = if path.is_none() { tr_args("\"%@\" already exists.", &[e]) } else { tr_args("\"%@\" already exists: the two will become one.", &[e]) };
+                ui.label(RichText::new(text).small().weak());
             }
-        });
-        ui.add_space(10.0);
-        ui.label(RichText::new(tr("Symbol")).small().weak());
-        ui.horizontal_wrapped(|ui| {
-            for (id, n) in [("", "No symbol")].into_iter().chain(SYMBOLS) {
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
-                let selected = *symbol == id;
-                let fill = if selected { crate::ui::color_of(color) } else { crate::theme::now().button };
-                ui.painter().rect_filled(rect.shrink(2.0), 10.0, fill);
-                let ink = if selected { Color32::WHITE } else { ui.visuals().text_color() };
-                let r = Rect::from_center_size(rect.center(), Vec2::splat(22.0));
-                if id.is_empty() { icons::folder_outline(ui.painter(), r, ink) } else { icons::symbol(ui.painter(), r, id, ink) }
-                if response.on_hover_text(tr(n)).clicked() {
-                    *symbol = id.into();
-                }
+            if !places.is_empty() {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Inside"));
+                    let shown = if parent.is_empty() { tr("No Folder") } else { parent.clone() };
+                    egui::ComboBox::from_id_salt("inside").selected_text(shown).show_ui(ui, |ui| {
+                        ui.selectable_value(parent, String::new(), tr("No Folder"));
+                        for p in &places {
+                            ui.selectable_value(parent, p.clone(), p);
+                        }
+                    });
+                });
             }
+            ui.add_space(10.0);
+            ui.label(RichText::new(tr("Color")).small().weak());
+            ui.horizontal_wrapped(|ui| {
+                for (hex, n) in COLORS {
+                    let (rect, response) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
+                    ui.painter().circle_filled(rect.center(), 15.0, crate::ui::color_of(hex));
+                    if *color == hex {
+                        ui.painter().circle_stroke(rect.center(), 18.0, (2.0, ui.visuals().text_color()));
+                    }
+                    if response.on_hover_text(tr(n)).clicked() {
+                        *color = hex.into();
+                    }
+                }
+            });
+            ui.add_space(10.0);
+            ui.label(RichText::new(tr("Symbol")).small().weak());
+            ui.horizontal_wrapped(|ui| {
+                for (id, n) in [("", "No symbol")].into_iter().chain(SYMBOLS) {
+                    let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
+                    let selected = *symbol == id;
+                    let fill = if selected { crate::ui::color_of(color) } else { crate::theme::now().button };
+                    ui.painter().rect_filled(rect.shrink(2.0), 10.0, fill);
+                    let ink = if selected { Color32::WHITE } else { ui.visuals().text_color() };
+                    let r = Rect::from_center_size(rect.center(), Vec2::splat(22.0));
+                    if id.is_empty() { icons::folder_outline(ui.painter(), r, ink) } else { icons::symbol(ui.painter(), r, id, ink) }
+                    if response.on_hover_text(tr(n)).clicked() {
+                        *symbol = id.into();
+                    }
+                }
+            });
         });
     });
     if done {
