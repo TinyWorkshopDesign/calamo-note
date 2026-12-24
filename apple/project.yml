@@ -176,6 +176,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # Without it an iPhone draws at most 60 times a second.
+        CADisableMinimumFrameDurationOnPhone: true
         NSCameraUsageDescription: The camera scans paper documents into your notebooks.
         NSFaceIDUsageDescription: Face ID unlocks your secure notes.
         # The language of the app can be chosen in the system settings.

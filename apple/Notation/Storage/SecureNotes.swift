@@ -1,5 +1,6 @@
 import LocalAuthentication
 import Security
+import os
 
 /// The key of the secure notes in the keychain of this device, given by the system
 /// only after a look at the face or the finger of its owner. It never leaves the
@@ -12,8 +13,24 @@ enum BiometricKey {
     /// Vault whose key is kept; nil: none.
     static var vault: String? { UserDefaults.standard.string(forKey: vaultKey) }
 
-    /// "Face ID" or "Touch ID"; nil if this device has none, or it is not set up.
+    /// "Face ID" or "Touch ID"; nil if this device has none, or it is not set up. Kept: the
+    /// system takes a while to answer, and screens ask at every letter typed in them.
     static var name: String? {
+        if let known = known.withLock({ $0 }) { return known }
+        return refreshName()
+    }
+
+    private static let known = OSAllocatedUnfairLock<String??>(initialState: nil)
+
+    /// Asks the system again: it can be set up while the app is in the background.
+    @discardableResult
+    static func refreshName() -> String? {
+        let name = systemName
+        known.withLock { $0 = .some(name) }
+        return name
+    }
+
+    private static var systemName: String? {
         guard isAllowed else { return nil }
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return nil }

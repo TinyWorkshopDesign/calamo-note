@@ -47,6 +47,13 @@ struct SecureNotesView: View {
         }
         .onAppear { isShown = true }
         .onDisappear { isShown = false }
+        .task {
+            guard UserDefaults.standard.object(forKey: "testPassword") != nil else { return }
+            try? await Task.sleep(for: .seconds(1))
+            choosingPassword = true
+            try? await Task.sleep(for: .seconds(2))
+            await SmoothTest().password()
+        }
         .onReceive(actions.library) { action in
             guard isShown else { return }
             switch action {

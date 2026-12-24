@@ -69,6 +69,13 @@ struct ToolSelection: Equatable {
 private final class MetalLayerView: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+    /// Called once before what changed goes to the screen, however many changes there were.
+    var onLayout: () -> Void = {}
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout()
+    }
 }
 
 /// Zoomed content of the scroll view, in document points. It receives the
@@ -239,6 +246,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         ml.isOpaque = true
         ml.maximumDrawableCount = 3
         metalView.isUserInteractionEnabled = false
+        metalView.onLayout = { [weak self] in if let self, needsRender { render() } }
         addSubview(metalView)
 
         scrollView.delegate = self
@@ -1009,11 +1017,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         needsRender = true
     }
 
-    /// Shows what the input just changed. Touches come once per frame and are drawn at
-    /// once; a mouse sends many events per frame, and drawing each would wait for the
-    /// screen every time and fall behind.
+    /// Shows what the input just changed, in this same frame. Once: a pinch reports the zoom
+    /// and more than one scroll, and drawing each would wait for the screen every time. A mouse
+    /// sends many events per frame: there the next one draws them all.
     private func renderInput() {
-        if isMac { setNeedsRender() } else { render() }
+        setNeedsRender()
+        if !isMac { metalView.setNeedsLayout() }
     }
 
     fileprivate func tick() {
@@ -1023,7 +1032,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             needsRender = true
             editor?.sharpen(scrollView.zoomScale * metalView.metalLayer.contentsScale)
         }
-        if needsRender { render() }
+        guard needsRender else { return }
+        // Scrolling may follow in this frame.
+        if isMac { render() } else { metalView.setNeedsLayout() }
     }
 
     /// Document point -> canvas point: p * zoom + origin.
@@ -1032,8 +1043,50 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                 y: contentView.frame.minY - scrollView.contentOffset.y)
     }
 
+    /// Times drawn, and seconds spent on the main thread for it (see `SmoothTest`).
+    var renderStats: (count: Int, time: Double) = (0, 0)
+
+    /// What `SmoothTest` does at every frame: scrolls, zooms and writes.
+    func smoothSteps() -> [(String, (Int) -> Void)] {
+        let relative = scrollView.zoomScale
+        let top = scrollView.contentOffset
+        return [
+            ("scroll", { [scrollView] i in
+                let y = top.y + 300 * (1 - cos(CGFloat(i) / 40))
+                scrollView.contentOffset = CGPoint(x: top.x, y: y)
+            }),
+            ("zoom", { [weak self, scrollView] i in
+                scrollView.setZoomScale(relative * (1.6 - 0.6 * cos(CGFloat(i) / 40)), animated: false)
+                self?.setNeedsRender()
+            }),
+            ("write", { [weak self, scrollView] i in
+                guard let self, let session, let page = pages.first else { return }
+                if i <= 1 {
+                    scrollView.zoomScale = relative
+                    scrollView.contentOffset = top
+                }
+                if i % 60 == 1 {
+                    _ = session.core.beginStroke(page: page.id, style: InkStyle(tool: .pen, color: 0x1C1C1EFF, width: 2))
+                    activePage = 0
+                }
+                session.core.addSamples((0..<2).map { k in
+                    let t = Double(i % 60) + Double(k) / 2
+                    return InkSample(x: Float(60 + t * 6), y: Float(300 + 40 * sin(t / 3)), pressure: 0.12, altitude: .pi / 2, azimuth: 0, timestamp: t / 120)
+                })
+                activeMesh = GPUMesh(session.core.activeMesh(), device: renderer.device)
+                if i % 60 == 59 {
+                    session.core.cancelStroke()
+                    activeMesh = nil
+                    activePage = nil
+                }
+                renderInput()
+            }),
+        ]
+    }
+
     private func render() {
         guard window != nil, bounds.width > 0, !pages.isEmpty, let session else { return }
+        let start = CACurrentMediaTime()
         guard let drawable = metalView.metalLayer.nextDrawable(),
               let frame = renderer.beginFrame(drawable: drawable, clear: clearColor)
         else {
@@ -1041,6 +1094,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             return
         }
         needsRender = false
+        defer { renderStats = (renderStats.count + 1, renderStats.time + CACurrentMediaTime() - start) }
         let z = scrollView.zoomScale
         let s = metalView.metalLayer.contentsScale
         let origin = viewOrigin

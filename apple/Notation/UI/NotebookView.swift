@@ -309,6 +309,11 @@ struct NotebookView: View {
                     let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("speed.txt")
                     try? canvas.canvas?.measureInput().write(to: file, atomically: true, encoding: .utf8)
                 }
+                // `-testSmooth YES` scrolls, zooms and writes, and says in smooth.txt how smoothly.
+                if d.bool(forKey: "testSmooth"), let canvas = canvas.canvas {
+                    try? await Task.sleep(for: .seconds(2))
+                    await SmoothTest().canvas(canvas)
+                }
                 // `-testClicks YES` clicks with the arrow on the first two text boxes, with
                 // Shift on the second, then starts an area.
                 if d.bool(forKey: "testClicks") {

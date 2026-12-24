@@ -21,10 +21,18 @@ struct NotationApp: App {
                 .environmentObject(store)
                 .onAppear {
                     store.start()
+                    // What would hold up the first notebook, or a screen that asks for it.
+                    Task.detached(priority: .utility) {
+                        Renderer.prepare()
+                        BiometricKey.refreshName()
+                    }
                     #if targetEnvironment(macCatalyst)
                     SearchService.shared.appStarted()
                     AssistantServer.shared.update()
                     #endif
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                    Task.detached(priority: .utility) { BiometricKey.refreshName() }
                 }
         }
         .commands { AppCommands(actions: .shared) }
