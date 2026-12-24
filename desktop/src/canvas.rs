@@ -7,8 +7,10 @@ use crate::tools::{Kind, TextStyle, Tools};
 use notation_core::geometry::Affine;
 use notation_core::notebook::{HANDLE_RADIUS, PageInfo, ROTATE_HANDLE_OFFSET, SELECTION_PADDING};
 use notation_core::{Color, Eraser, Mesh, Notebook, RawSample, StrokeStyle, TextBox, TextFrame, mesh};
+use crate::pdf::{self, PageKey};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
 
 /// Page points around and between pages.
 const GAP: f32 = 24.0;
@@ -129,6 +131,21 @@ pub struct Canvas {
     pub editing: Option<Editing>,
     /// With all pages shown small: where each is, and what of it is in sight, in pixels.
     pub thumbnails: Vec<(usize, [f32; 4], [f32; 4])>,
+    /// Where pictures of imported pages are asked for.
+    pub documents: Option<Sender<pdf::Job>>,
+    /// Pictures of imported pages, by page.
+    pictures: HashMap<String, Picture>,
+    /// The page to show once the window size is known.
+    pub go_to: Option<usize>,
+    /// The search bar is open.
+    pub search: Option<crate::search::Search>,
+}
+
+/// The picture of an imported page, and the one asked for.
+#[derive(Default)]
+struct Picture {
+    shown: Option<(PageKey, (f32, f32), (u32, u32), Arc<GpuMesh>)>,
+    asked: Option<(PageKey, (f32, f32), (u32, u32))>,
 }
 
 impl Canvas {
@@ -163,6 +180,10 @@ impl Canvas {
             selection_mesh: None,
             editing: None,
             thumbnails: Vec::new(),
+            documents: None,
+            pictures: HashMap::new(),
+            search: None,
+            go_to: None,
         };
         c.secure = notation_core::store::read_manifest(c.notebook.dir()).is_ok_and(|m| m.secure);
         c.refresh();
@@ -176,6 +197,9 @@ impl Canvas {
 
     /// After any change to the notebook.
     fn refresh(&mut self) {
+        if let Some(s) = &mut self.search {
+            s.dirty = true;
+        }
         let info = self.notebook.info();
         self.title = info.title;
         self.pages = info.pages;
@@ -197,6 +221,24 @@ impl Canvas {
     pub fn edited(&mut self, time: f64) {
         self.edited = Some(time);
         self.refresh();
+    }
+
+    /// Puts the pages of a document after the page in sight, and goes to the first.
+    pub fn insert_pdf(&mut self, source: &std::path::Path, time: f64) -> Result<(), String> {
+        self.finish_text(time);
+        self.clear_selection();
+        let bytes = std::fs::read(source).map_err(|_| "The PDF could not be read.".to_string())?;
+        let sizes = pdf::page_sizes(bytes)?;
+        let asset = format!("assets/{}.pdf", crate::config::uuid());
+        notation_core::vault::add_asset(self.notebook.dir(), &asset, source).map_err(|_| "The PDF could not be read.".to_string())?;
+        let after = self.pages.get(self.shown_page()).map(|p| p.id.clone());
+        let ids = self.notebook.insert_document_pages(after.as_deref(), &asset, &sizes);
+        self.edited(time);
+        self.save();
+        if let Some(i) = ids.first().and_then(|first| self.pages.iter().position(|p| &p.id == first)) {
+            self.show_page(i);
+        }
+        Ok(())
     }
 
     pub fn save(&mut self) {
@@ -258,6 +300,9 @@ impl Canvas {
         self.view.scale = self.fit() * zoom;
         if first {
             self.show_whole_width();
+            if let Some(page) = self.go_to.take() {
+                self.show_page(page);
+            }
         } else {
             self.view.x = size.0 / 2.0 - middle * self.view.scale;
             self.view.y = self.top - top * self.view.scale;
@@ -862,6 +907,11 @@ impl Canvas {
             let key = format!("{:?} {} {} {:?} {}", page.template, p.width, p.height, p.color, p.spacing);
             let paper = self.papers.entry(key).or_insert_with(|| gfx.upload(&mesh::paper_mesh(page.template, p)));
             out.extend(paper.clone().map(|mesh| Draw { mesh, place, ink: false, clip: small.then_some(clip) }));
+            let picture = self.picture(i, place.scale);
+            let page = &self.pages[i];
+            if let Some(mesh) = picture {
+                out.push(Draw { mesh, place, ink: false, clip: Some(clip) });
+            }
             if self.meshes.get(&page.id).is_none_or(|m| m.0 != page.revision) {
                 let ink = gfx.upload(&self.notebook.page_mesh(&page.id));
                 self.meshes.insert(page.id.clone(), (page.revision, ink));
@@ -900,6 +950,110 @@ impl Canvas {
             out.extend(gfx.upload(&mesh).map(|mesh| Draw { mesh, place: self.place(page), ink: false, clip: None }));
         }
         out
+    }
+
+    /// What a page of an imported document looks like on page `i`, as a key.
+    fn page_key(&self, i: usize) -> Option<PageKey> {
+        let page = self.pages.get(i)?;
+        let bg = page.background.as_ref()?;
+        Some(PageKey { package: self.notebook.dir().to_path_buf(), asset: bg.asset.clone(), page: bg.page, turns: page.rotation / 90 % 4 })
+    }
+
+    /// The picture of the imported page `i` shown `scale` pixels per point; a
+    /// sharper one is asked for when it is needed, and shown once it is there.
+    fn picture(&mut self, i: usize, scale: f32) -> Option<Arc<GpuMesh>> {
+        let key = self.page_key(i)?;
+        let page = &self.pages[i];
+        let paper = (page.paper.width, page.paper.height);
+        // Steps of a half power of two, so that zooming asks for few pictures.
+        let wanted = paper.0 * scale;
+        let step = 2f32.powf((wanted.max(64.0).log2() * 2.0).ceil() / 2.0);
+        let fit = (pdf::MOST as f32 / step).min(pdf::MOST as f32 / (step * paper.1 / paper.0)).min(1.0);
+        let size = ((step * fit).round() as u32, (step * paper.1 / paper.0 * fit).round() as u32);
+        let entry = self.pictures.entry(page.id.clone()).or_default();
+        let same = entry.shown.as_ref().is_some_and(|s| s.0 == key && s.1 == paper && s.2 == size);
+        let asked = entry.asked.as_ref().is_some_and(|a| a.0 == key && a.1 == paper && a.2 == size);
+        if !same && !asked {
+            if let Some(documents) = &self.documents {
+                let _ = documents.send(pdf::Job::Picture { key: key.clone(), paper, size });
+                entry.asked = Some((key.clone(), paper, size));
+            }
+        }
+        // Another document page or turn is not shown until its picture is there.
+        entry.shown.as_ref().filter(|s| s.0 == key).map(|s| s.3.clone())
+    }
+
+    pub fn text_done(&mut self, key: PageKey, text: Option<Arc<pdf::PageText>>) {
+        if let Some(s) = &mut self.search {
+            s.text_done(key, text);
+        }
+    }
+
+    /// Something there is to search: text boxes or imported pages.
+    pub fn has_text(&self) -> bool {
+        self.pages.iter().any(|p| p.background.is_some() || !p.texts.is_empty())
+    }
+
+    /// Finds the results again if needed, and brings the current one in sight.
+    pub fn update_search(&mut self) {
+        let shown = self.shown_page();
+        let Some(s) = &mut self.search else { return };
+        if s.dirty {
+            s.update(&self.pages, self.notebook.dir(), self.documents.as_ref(), shown);
+        }
+        if !std::mem::take(&mut s.moved) {
+            return;
+        }
+        let Some(hit) = s.current.and_then(|i| s.hits.get(i)).cloned() else { return };
+        let Some(i) = self.pages.iter().position(|p| p.id == hit.page) else { return };
+        let rect = match &hit.place {
+            crate::search::Place::Document { rects } => rects.first().copied(),
+            crate::search::Place::Text { id, .. } => self.pages[i].texts.iter().find(|t| &t.id == id).map(|t| {
+                let f = t.frame;
+                [f.x as f32 / 100.0, f.y as f32 / 100.0, f.width as f32 / 100.0, f.height as f32 / 100.0]
+            }),
+        };
+        let Some(r) = rect else { return };
+        // In the middle of the window, unless it is in sight already.
+        let f = self.frames[i];
+        let (x, y) = (self.view.x + (f.x + r[0]) * self.view.scale, self.view.y + (f.y + r[1]) * self.view.scale);
+        let (w, h) = (r[2] * self.view.scale, r[3] * self.view.scale);
+        if y < self.top + 20.0 || y + h > self.size.1 - 20.0 {
+            self.view.y = (self.top + self.size.1) / 2.0 - (f.y + r[1] + r[3] / 2.0) * self.view.scale;
+        }
+        if x < 0.0 || x + w > self.size.0 {
+            self.view.x = self.size.0 / 2.0 - (f.x + r[0] + r[2] / 2.0) * self.view.scale;
+        }
+        self.keep_in_sight();
+    }
+
+    /// Pictures of pages or their text are being read.
+    pub fn is_loading(&self) -> bool {
+        self.pictures.values().any(|p| p.asked.is_some()) || self.search.as_ref().is_some_and(|s| s.reading() > 0 || s.dirty)
+    }
+
+    /// The ink of a page, for the card.
+    pub fn page_mesh(&mut self, id: &str, gfx: &Gfx) -> Option<Arc<GpuMesh>> {
+        gfx.upload(&self.notebook.page_mesh(id))
+    }
+
+    /// A picture asked for is there.
+    pub fn picture_done(&mut self, p: pdf::Picture, gfx: &Gfx) {
+        for i in 0..self.pages.len() {
+            if self.page_key(i).as_ref() != Some(&p.key) {
+                continue;
+            }
+            let Some(entry) = self.pictures.get_mut(&self.pages[i].id) else { continue };
+            let Some((_, paper, size)) = entry.asked.clone().filter(|a| a.0 == p.key && a.2 == p.size) else { continue };
+            entry.asked = None;
+            if let Some(mesh) = p.pixels.as_ref().and_then(|px| gfx.upload_image(px, p.size, [0.0, 0.0, paper.0, paper.1])) {
+                entry.shown = Some((p.key.clone(), paper, size, mesh));
+            }
+        }
+        // Those far from what is shown are let go.
+        let shown = self.shown_page();
+        let near: Vec<String> = self.pages.iter().enumerate().filter(|(i, _)| i.abs_diff(shown) <= 3 || !self.thumbnails.is_empty()).map(|(_, p)| p.id.clone()).collect();
+        self.pictures.retain(|id, _| near.contains(id));
     }
 
     /// Where the pen or the mouse would write: a dot like its ink, or the outline of the eraser.

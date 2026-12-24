@@ -121,6 +121,15 @@ pub struct App {
     /// Something runs apart: a password is tried or set.
     pub busy: bool,
     tasks: (Sender<Done>, Receiver<Done>),
+    /// Searching all notebooks, when the field is open.
+    pub finding: Option<Finding>,
+    finder: (Sender<crate::library_search::Job>, Receiver<crate::library_search::News>),
+    /// Files chosen in the dialogs of the system.
+    pub files: (Sender<crate::files::Chosen>, Receiver<crate::files::Chosen>),
+    /// What runs apart, to show: "Importing…".
+    pub working: Option<&'static str>,
+    /// The thread of imported documents.
+    pub documents: (Sender<crate::pdf::Job>, Receiver<crate::pdf::Done>),
     wake: Arc<dyn Fn() + Send + Sync>,
     /// When the window was left, for secure notes to lock.
     left_at: Option<f64>,
@@ -132,6 +141,18 @@ pub struct App {
     pub time: f64,
     /// Of the bar in the last frame, points.
     pub bar_height: f32,
+}
+
+/// A search of all notebooks: what is typed, and what was found so far.
+#[derive(Default)]
+pub struct Finding {
+    pub query: String,
+    /// The query the results are for.
+    asked: String,
+    generation: u64,
+    pub found: Vec<crate::library_search::Found>,
+    /// Notebooks read, of how many; None once done.
+    pub progress: Option<(usize, usize)>,
 }
 
 /// Fingers and pens are told to the interface as touches, which scroll its lists.
@@ -152,7 +173,14 @@ impl App {
         let renderer = egui_wgpu::Renderer::new(&gfx.device, gfx.format, Default::default());
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let (jobs, news) = library::start(config.settings.device.clone(), { let wake = wake.clone(); move || wake() });
+        let documents = crate::pdf::start({ let wake = wake.clone(); move || wake() });
+        let finder = crate::library_search::start(config.settings.device.clone(), { let wake = wake.clone(); move || wake() });
         let mut app = App {
+            finding: None,
+            finder,
+            files: std::sync::mpsc::channel(),
+            working: None,
+            documents,
             ctx,
             renderer,
             gfx,
@@ -351,6 +379,120 @@ impl App {
         self.left_at = if focused { None } else { Some(self.time) };
     }
 
+    /// Searches again when the query changed, and takes what was found.
+    fn take_found(&mut self) {
+        use crate::library_search::{Job, News};
+        let notebooks: Vec<(PathBuf, String, u64)> =
+            self.library.notebooks.iter().chain(&self.library.secure).map(|e| (e.dir.clone(), e.info.title.clone(), e.info.modified)).collect();
+        let Some(f) = &mut self.finding else {
+            while self.finder.1.try_recv().is_ok() {}
+            return;
+        };
+        if f.query.trim() != f.asked {
+            f.asked = f.query.trim().to_string();
+            f.generation += 1;
+            f.found.clear();
+            f.progress = None;
+            if !f.asked.is_empty() {
+                f.progress = Some((0, notebooks.len()));
+                let _ = self.finder.0.send(Job { generation: f.generation, query: f.asked.clone(), notebooks });
+            }
+        }
+        while let Ok(news) = self.finder.1.try_recv() {
+            match news {
+                News::Found { generation, found } if generation == f.generation => f.found.push(found),
+                News::Progress { generation, done, total } if generation == f.generation => f.progress = Some((done, total)),
+                News::Done { generation } if generation == f.generation => f.progress = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// Opens a notebook found, at a result: its search shows it.
+    pub fn open_found(&mut self, dir: &Path, page: Option<usize>) {
+        let query = self.finding.as_ref().map(|f| f.asked.clone()).unwrap_or_default();
+        self.open(dir);
+        if let (Some(c), Some(page)) = (&mut self.canvas, page) {
+            c.go_to = Some(page);
+            let mut s = crate::search::Search::new();
+            s.query = query;
+            s.dirty = true;
+            c.search = Some(s);
+        }
+    }
+
+    /// Asks for documents to make notebooks of.
+    pub fn ask_import(&self) {
+        crate::files::open_pdf(self.files.0.clone(), self.wake.clone(), true, crate::files::Chosen::Import);
+    }
+
+    /// Asks for a document to put in the notebook open.
+    pub fn ask_insert(&self) {
+        crate::files::open_pdf(self.files.0.clone(), self.wake.clone(), false, |mut p| crate::files::Chosen::Insert(p.remove(0)));
+    }
+
+    /// Asks where to write the notebook open as a document, or page `page` as a picture.
+    pub fn ask_export(&self, page: Option<usize>) {
+        let Some(c) = &self.canvas else { return };
+        let title = if c.title.is_empty() { tr("Untitled") } else { c.title.clone() };
+        let name = crate::files::file_name(&title);
+        match page {
+            None => crate::files::save(self.files.0.clone(), self.wake.clone(), name, "PDF", crate::files::Chosen::ExportPdf),
+            Some(i) => crate::files::save(self.files.0.clone(), self.wake.clone(), format!("{name} {}", i + 1), "PNG", move |p| crate::files::Chosen::ExportPng(p, i)),
+        }
+    }
+
+    /// Does what a file was chosen for.
+    pub fn chosen_file(&mut self, chosen: crate::files::Chosen) {
+        use crate::files::Chosen;
+        let time = self.time;
+        match chosen {
+            Chosen::Import(paths) => {
+                let Some(root) = self.config.settings.library.clone() else { return };
+                let device = self.config.settings.device.clone();
+                let folder = match &self.place {
+                    Place::Folder(f) => f.clone(),
+                    _ => String::new(),
+                };
+                let vault = if self.place == Place::Secure { secure::vault_in_use(&self.library) } else { None };
+                self.working = Some("Importing…");
+                self.run(move || Done::Imported(paths.iter().map(|p| library::import_pdf(&root, &device, p, &folder, vault.as_deref())).collect()));
+            }
+            Chosen::Insert(path) => {
+                if let Some(c) = &mut self.canvas {
+                    if let Err(e) = c.insert_pdf(&path, time) {
+                        self.error = Some(tr(&e));
+                    }
+                }
+            }
+            Chosen::ExportPdf(path) => {
+                let Some(c) = &mut self.canvas else { return };
+                let pages: Vec<usize> = (0..c.pages.len()).collect();
+                let made = crate::export::document(c, &mut self.gfx, &self.ctx, &mut self.fonts, &pages);
+                if let Err(e) = made.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                    self.error = Some(format!("{}: {e}", tr("Export failed")));
+                }
+            }
+            Chosen::ExportPng(path, i) => {
+                let Some(c) = &mut self.canvas else { return };
+                let made = crate::export::picture(c, &mut self.gfx, &self.ctx, &mut self.fonts, i);
+                if let Err(e) = made.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                    self.error = Some(format!("{}: {e}", tr("Export failed")));
+                }
+            }
+        }
+    }
+
+    fn take_documents(&mut self) {
+        while let Ok(done) = self.documents.1.try_recv() {
+            let Some(c) = &mut self.canvas else { continue };
+            match done {
+                crate::pdf::Done::Picture(p) => c.picture_done(p, &self.gfx),
+                crate::pdf::Done::Text { key, text } => c.text_done(key, text),
+            }
+        }
+    }
+
     fn take_tasks(&mut self) {
         while let Ok(done) = self.tasks.1.try_recv() {
             match done {
@@ -389,6 +531,18 @@ impl App {
                     }
                 }
                 Done::Copying(done, count) => self.copying = Some((done, count)),
+                Done::Imported(made) => {
+                    (self.busy, self.working) = (false, None);
+                    let _ = self.jobs.send(Job::Look);
+                    let errors: Vec<String> = made.iter().filter_map(|m| m.as_ref().err()).map(|e| tr(e)).collect();
+                    if let Some(e) = errors.first() {
+                        self.error = Some(e.clone());
+                    }
+                    // One notebook made: it opens.
+                    if let [Ok(dir)] = made.as_slice() {
+                        self.open(dir);
+                    }
+                }
                 Done::Converted(done) => {
                     self.busy = false;
                     if let Err(why) = done {
@@ -428,7 +582,9 @@ impl App {
     fn show(&mut self, notebook: Notebook) {
         self.close();
         self.note_opened(&notebook.dir().to_owned());
-        self.canvas = Some(Canvas::new(notebook));
+        let mut canvas = Canvas::new(notebook);
+        canvas.documents = Some(self.documents.0.clone());
+        self.canvas = Some(canvas);
     }
 
     /// Asks for the title, paper and cover of a new notebook; a secure one is made at once.
@@ -456,6 +612,7 @@ impl App {
             c.save();
             self.error = c.error.take().or(self.error.take());
             let _ = self.jobs.send(Job::Look);
+            let _ = self.documents.0.send(crate::pdf::Job::Close);
             // Secure notes always lock when one is closed.
             if c.is_secure() {
                 drop(c);
@@ -686,6 +843,14 @@ impl App {
             if key == Key::Escape && self.selection.take().is_some() {
                 return true;
             }
+            if key == Key::Escape && self.finding.take().is_some() {
+                return true;
+            }
+            if ctrl && key == Key::F && self.config.settings.library.is_some() {
+                self.finding.get_or_insert_with(Default::default);
+                self.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("library search")));
+                return true;
+            }
             if ctrl && key == Key::N && self.config.settings.library.is_some() {
                 self.new_notebook();
                 return true;
@@ -702,7 +867,24 @@ impl App {
             self.pages_shown = key != Key::Escape;
             return key == Key::Escape;
         }
+        if ctrl && key == Key::F {
+            crate::search_ui::open(self);
+            return true;
+        }
         let Some(c) = &mut self.canvas else { return false };
+        if let Some(s) = &mut c.search {
+            match (ctrl, key) {
+                (true, Key::G) => {
+                    s.step(!shift);
+                    return true;
+                }
+                (false, Key::Escape) => {
+                    c.search = None;
+                    return true;
+                }
+                _ => {}
+            }
+        }
         if c.has_selection() {
             match (ctrl, key) {
                 (true, Key::C) => self.clipboard = c.copy().or(self.clipboard.take()),
@@ -842,13 +1024,18 @@ impl App {
 
     /// Still reading or drawing what the window shows.
     pub fn is_waiting(&self) -> bool {
-        self.loading || self.covers.is_waiting() || self.busy || self.copying.is_some()
+        self.loading || self.covers.is_waiting() || self.busy || self.copying.is_some() || self.finding.as_ref().is_some_and(|f| f.progress.is_some()) || self.canvas.as_ref().is_some_and(|c| c.is_loading())
     }
 
     /// `pixels`: per point.
     pub fn frame(&mut self, target: &wgpu::TextureView, size: (u32, u32), pixels: f32, time: f64) -> Next {
         (self.pixels, self.time) = (pixels, time);
         self.take_news();
+        self.take_documents();
+        self.take_found();
+        while let Ok(chosen) = self.files.1.try_recv() {
+            self.chosen_file(chosen);
+        }
         self.give_fonts();
         let mut wait = None;
         if secure::State::Unlocked == self.secure_state() {

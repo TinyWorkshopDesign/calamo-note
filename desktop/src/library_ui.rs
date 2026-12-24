@@ -62,7 +62,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         place => items(app, ui, wide, place),
     });
     let sheets = app.settings.is_some() || app.password_sheet.is_some() || app.unlock_sheet;
-    if app.busy && !sheets {
+    if app.busy && !sheets && app.working.is_none() {
         egui::Modal::new(egui::Id::unique("encrypting")).frame(settings::sheet_frame(ui.ctx())).show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -154,6 +154,9 @@ fn tools(app: &mut App, ui: &mut Ui, wide: bool, keys: &[String], adds: bool, ex
                 if ui.button(tr("New Notebook")).clicked() {
                     new_notebook = true;
                 }
+                if cfg!(target_os = "linux") && ui.button(tr("Import PDF…")).clicked() {
+                    app.ask_import();
+                }
                 let parent = app.place.folder().to_owned();
                 if folders::depth(&parent) < MAX_DEPTH && ui.button(tr("New Folder…")).clicked() {
                     app.dialog = Some(Dialog::new_folder(&parent, Vec::new(), false));
@@ -193,9 +196,20 @@ fn items(app: &mut App, ui: &mut Ui, wide: bool, place: Place) {
             Place::Favorites => heading(ui, &tr("Favorites"), false),
             _ => heading(ui, &tr("Notebooks"), false),
         }
-        tools(app, ui, wide, &keys, place != Place::Recents && place != Place::Favorites, |_, _| {});
+        tools(app, ui, wide, &keys, place != Place::Recents && place != Place::Favorites, |app, ui| {
+            let open = app.finding.is_some();
+            if icon_button(ui, Icon::Search, &tr("Search"), true, open).clicked() {
+                app.finding = if open { None } else { Some(Default::default()) };
+                if !open {
+                    ui.ctx().memory_mut(|m| m.request_focus(egui::Id::unique("library search")));
+                }
+            }
+        });
     });
     ui.add_space(10.0);
+    if found(app, ui) {
+        return;
+    }
     if list.is_empty() {
         let (text, note) = match (&app.library.error, &place) {
             (Some(error), _) => (error.clone(), String::new()),
@@ -224,6 +238,69 @@ fn items(app: &mut App, ui: &mut Ui, wide: bool, place: Place) {
         let items: Vec<Item> = notebooks.into_iter().map(Item::Notebook).collect();
         grid(app, ui, &items, Kind::Normal);
     });
+}
+
+/// The field of the search of all notebooks, and what it found in place of the
+/// list once something is typed. True if the results are shown.
+fn found(app: &mut App, ui: &mut Ui) -> bool {
+    let Some(f) = &mut app.finding else { return false };
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut f.query).id(egui::Id::unique("library search")).hint_text(tr("Titles and contents")).desired_width(f32::INFINITY).margin(Margin::symmetric(8, 8)),
+    );
+    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.finding = None;
+        return false;
+    }
+    ui.add_space(10.0);
+    if f.query.trim().is_empty() {
+        return false;
+    }
+    if let Some((done, total)) = f.progress {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new(tr("Searching notebooks…")).weak());
+            ui.label(RichText::new(format!("{done}/{total}")).weak().small());
+        });
+    } else if f.found.is_empty() {
+        empty(ui, false, &tr_args("No Results for \"%@\"", &[f.query.trim()]), "");
+        return true;
+    }
+    let mut open: Option<(std::path::PathBuf, Option<usize>)> = None;
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        for n in &f.found {
+            ui.add_space(6.0);
+            let title = if n.title.is_empty() { tr("Untitled") } else { n.title.clone() };
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(RichText::new(title).family(crate::fonts::bold())).frame_when_inactive(false)).clicked() {
+                    open = Some((n.dir.clone(), None));
+                }
+                if !n.matches.is_empty() {
+                    let count = if n.matches.len() == 1 { tr("1 result") } else { tr_count("%lld results", n.matches.len()) };
+                    ui.label(RichText::new(count).weak().small());
+                }
+            });
+            for m in &n.matches {
+                let mut job = egui::text::LayoutJob::default();
+                let weak = ui.visuals().weak_text_color();
+                let strong = ui.visuals().strong_text_color();
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                job.append(&format!("{}  ", tr_args("Page %lld", &[&(m.page + 1).to_string()])), 0.0, egui::TextFormat::simple(egui::FontId::new(font.size * 0.85, font.family.clone()), weak));
+                job.append(&m.before, 0.0, egui::TextFormat::simple(font.clone(), weak));
+                job.append(&m.found, 0.0, egui::TextFormat::simple(egui::FontId::new(font.size, crate::fonts::bold()), strong));
+                job.append(&m.after, 0.0, egui::TextFormat::simple(font, weak));
+                job.wrap.max_rows = 1;
+                job.wrap.max_width = ui.available_width() - 24.0;
+                if ui.add(egui::Button::new(job).frame_when_inactive(false)).clicked() {
+                    open = Some((n.dir.clone(), Some(m.page)));
+                }
+            }
+            ui.separator();
+        }
+    });
+    if let Some((dir, page)) = open {
+        app.open_found(&dir, page);
+    }
+    true
 }
 
 /// The path of a folder, each step leading back to it.

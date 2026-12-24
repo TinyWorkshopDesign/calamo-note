@@ -74,9 +74,6 @@ pub fn texts(app: &App, ui: &Ui) {
             continue;
         }
         let painter = painter.with_clip_rect(rect.intersect(window));
-        if page.background.is_some() {
-            painter.text(rect.center_top() + vec2(0.0, 14.0 * k), Align2::CENTER_CENTER, tr("The document under this page is not shown here yet."), FontId::proportional(11.0 * k), Color32::GRAY);
-        }
         for t in page.texts.iter().filter(|t| Some(t.id.as_str()) != editing) {
             if selected.contains(&t.id) && !c.live.is_identity() {
                 let moved = TextBox { frame: t.frame.transformed(c.live), content: t.content.scaled(c.live.scale()), ..t.clone() };

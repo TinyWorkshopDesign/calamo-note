@@ -213,6 +213,25 @@ impl FontBook {
         true
     }
 
+    /// The main face of text on pages in this font, as it is in its file (for documents).
+    pub fn face_of_text(&mut self, font: &str, bold: bool) -> Option<Arc<FontData>> {
+        let id = match (font, bold) {
+            ("" | "rounded" | "interface", false) => self.sans,
+            ("" | "rounded" | "interface", true) => self.strong,
+            ("serif", false) => self.serif,
+            ("serif", true) => self.serif_strong,
+            ("monospaced", false) => self.mono,
+            ("monospaced", true) => self.mono_strong,
+            (family, bold) => match self.face(family, if bold { Weight::BOLD } else { Weight::NORMAL }).or_else(|| self.face(family, Weight::NORMAL)) {
+                Some(id) => id,
+                None if bold => self.strong,
+                None => self.sans,
+            },
+        };
+        let name = self.name_of(id)?;
+        self.data.get(&name).cloned()
+    }
+
     /// What egui is given, for these choices.
     pub fn definitions(&mut self, fonts: &Fonts) -> FontDefinitions {
         let (regular, strong) = self.chosen(&fonts.interface);

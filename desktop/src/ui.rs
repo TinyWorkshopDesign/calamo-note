@@ -54,6 +54,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
     crate::dialogs::show(app, ui.ctx());
     settings::show(app, ui);
+    if let Some(working) = app.working {
+        egui::Modal::new(egui::Id::unique("working")).frame(settings::sheet_frame(ui.ctx())).show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(tr(working));
+            });
+        });
+    }
     if let Some(error) = app.error.clone().or(app.canvas.as_ref().and_then(|c| c.error.clone())) {
         egui::Area::new(egui::Id::unique("error")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -24.0)).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
             bubble(ui).show(ui, |ui| {
@@ -162,7 +170,11 @@ fn notebook(app: &mut App, ui: &mut Ui) {
     if app.pages_shown {
         return page_ui::pages(app, ui);
     }
+    if let Some(c) = &mut app.canvas {
+        c.update_search();
+    }
     page_ui::texts(app, ui);
+    crate::search_ui::marks(app, ui);
     page_ui::editor(app, ui);
     let mut leaves = false;
     let window = ui.ctx().content_rect();
@@ -172,12 +184,12 @@ fn notebook(app: &mut App, ui: &mut Ui) {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 leaves = icon_button(ui, Icon::Back, &tr("Notebooks"), true, false).clicked();
                 // In a narrow window the name goes, and the buttons of pages go in More.
-                let roomy = window.width() > 620.0;
+                let roomy = window.width() > 760.0;
                 if roomy {
                     name(app, ui);
                 }
                 ui.separator();
-                tools(app, ui, window.width() > 700.0);
+                tools(app, ui, window.width() > 1080.0);
                 ui.separator();
                 let (undo, redo) = app.canvas.as_ref().map_or((false, false), |c| (c.notebook.can_undo(), c.notebook.can_redo()));
                 let time = app.time;
@@ -195,8 +207,22 @@ fn notebook(app: &mut App, ui: &mut Ui) {
                     if icon_button(ui, Icon::Pages, &tr("All Pages"), true, false).clicked() {
                         show_pages(app);
                     }
+                    if app.canvas.as_ref().is_some_and(|c| c.has_text()) && icon_button(ui, Icon::Search, &tr("Search"), true, app.canvas.as_ref().is_some_and(|c| c.search.is_some())).clicked() {
+                        if app.canvas.as_ref().is_some_and(|c| c.search.is_some()) {
+                            crate::search_ui::close(app);
+                        } else {
+                            crate::search_ui::open(app);
+                        }
+                    }
                 }
             });
+            if app.canvas.as_ref().is_some_and(|c| c.search.is_some()) {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    crate::search_ui::bar(app, ui);
+                });
+            }
             // The options of text, on a line of their own.
             if app.config.settings.tools.kind == Kind::Text {
                 ui.separator();
@@ -234,6 +260,9 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
     let mut renames = false;
     let mut adds = false;
     let mut shows = false;
+    let mut finds = false;
+    // None: insert a document; else export the notebook, or a page.
+    let mut files: Option<Option<Option<usize>>> = None;
     egui::Popup::menu(&button).gap(12.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(300.0);
         let time = app.time;
@@ -242,7 +271,9 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
             if let Some(page) = c.pages.get(i).cloned() {
                 ui.label(RichText::new(tr_args("Page %lld of %lld", &[&(i + 1).to_string(), &c.pages.len().to_string()])).small().weak());
                 if pages {
-                    for (text, asked) in [("Add Page After", &mut adds), ("All Pages", &mut shows)] {
+                    let finds = if c.has_text() { Some(&mut finds) } else { None };
+                    for (text, asked) in [("Add Page After", Some(&mut adds)), ("All Pages", Some(&mut shows)), ("Find…", finds)] {
+                        let Some(asked) = asked else { continue };
                         if ui.add(egui::Button::new(tr(text)).frame_when_inactive(false)).clicked() {
                             *asked = true;
                             ui.close();
@@ -254,6 +285,7 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
                     for (t, name) in crate::dialogs::TEMPLATES {
                         if ui.selectable_label(page.template == t, tr(name)).clicked() {
                             changed = c.notebook.set_page_template(&page.id, t);
+                            ui.close();
                         }
                     }
                 });
@@ -265,9 +297,11 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
                     ui.menu_button(tr("Rotate"), |ui| {
                         if ui.button(tr("Rotate Right")).clicked() {
                             changed = c.notebook.rotate_page(&page.id, 1, false);
+                            ui.close();
                         }
                         if ui.button(tr("Rotate Left")).clicked() {
                             changed = c.notebook.rotate_page(&page.id, -1, false);
+                            ui.close();
                         }
                     });
                 }
@@ -293,6 +327,21 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
             renames = true;
             ui.close();
         }
+        if cfg!(target_os = "linux") {
+            let shown = app.canvas.as_ref().map_or(0, |c| c.shown_page());
+            if ui.add(egui::Button::new(tr("Insert PDF…")).frame_when_inactive(false)).clicked() {
+                files = Some(None);
+                ui.close();
+            }
+            if ui.add(egui::Button::new(tr("Export PDF (All Pages)")).frame_when_inactive(false)).clicked() {
+                files = Some(Some(None));
+                ui.close();
+            }
+            if ui.add(egui::Button::new(tr_args("Export Page %lld as Image", &[&(shown + 1).to_string()])).frame_when_inactive(false)).clicked() {
+                files = Some(Some(Some(shown)));
+                ui.close();
+            }
+        }
         ui.separator();
         ui.label(RichText::new(tr("Drawing")).small().weak());
         let d = &mut app.config.settings.drawing;
@@ -308,6 +357,14 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
     if renames {
         app.renaming = app.canvas.as_ref().map(|c| c.title.clone());
         ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::unique("rename now"), true));
+    }
+    match files {
+        Some(None) => app.ask_insert(),
+        Some(Some(page)) => app.ask_export(page),
+        None => {}
+    }
+    if finds {
+        crate::search_ui::open(app);
     }
     if adds {
         add_page(app);

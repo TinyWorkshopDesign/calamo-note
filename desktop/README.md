@@ -38,6 +38,14 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 - All Pages: the pages small, to go to one, add, duplicate, turn, move or delete it.
 - Paper for each page (⋯ › Paper…): template, spacing, size, orientation and color,
   for that page or all of them.
+- Documents (PDF): imported as new notebooks (+ › Import PDF…), or put after the page
+  in sight (⋯ › Insert PDF…); their pages are drawn under the ink, as sharp as the zoom,
+  and can be turned.
+- Export (⋯): the notebook as a PDF, where imported pages stay as they were and text
+  boxes stay text, or the page in sight as a PNG.
+- Search (Ctrl+F, the magnifier): in a notebook, its text boxes and documents, with
+  the results marked on the pages and listed; in the list, titles and contents of all
+  notebooks, each result opening its page. Case and accents do not count.
 - Settings (the gear, or Ctrl+,): the folder of the notebooks, which can be copied to
   another one; the password of secure notes, the time after which they lock once the
   window is left; the fonts of the interface and of the folders.
@@ -46,8 +54,9 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
   menu.
 - The menu of a notebook (⋯): shape recognition, the tip under the pointer, writing with
   one finger (two then scroll and zoom), back to the last pen after erasing.
-- Not yet: imported documents (PDF), search and assistants, dragging notebooks onto
-  folders, photo covers, lists in text boxes, the system clipboard.
+- Not yet: handwriting in search (it needs text recognition), assistants, files
+  dropped on the window, dragging notebooks onto folders, photo covers, lists in text
+  boxes, the system clipboard.
 
 | | |
 | --- | --- |
@@ -63,9 +72,11 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 | Ctrl+A | choose all of the page |
 | Delete, Backspace | delete what the lasso chose |
 | Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined, while writing text |
+| Ctrl+F | search, in the notebook or in the list |
+| Enter, Shift+Enter, Ctrl+G | next or previous result |
 | Page Up, Page Down, Home, End, arrows | move |
 | Ctrl+N | new notebook, in the place shown |
-| Escape | stops writing text, choosing with the lasso, or choosing several in the list |
+| Escape | stops writing text, choosing with the lasso, searching, or choosing several in the list |
 | Ctrl+W | back to the list |
 | Ctrl+, | settings |
 
@@ -83,7 +94,11 @@ computer writes: it must not be copied to another one.
 | `canvas.rs` | an open notebook: view, writing, erasing, the lasso, saving, what to draw |
 | `texts.rs` | text boxes: letters with their looks, and laying them out |
 | `page_ui.rs` | over the pages: text boxes, the bar of what is chosen, menus, All Pages, Paper |
-| `gfx.rs`, `ink.wgsl` | meshes of the core drawn with wgpu |
+| `pdf.rs` | imported documents: sizes, pictures of their pages, their text (`hayro`) |
+| `export.rs`, `files.rs` | pages as PDF (`krilla`) or PNG; the dialogs of files |
+| `search.rs`, `search_ui.rs` | searching a notebook, and its bar |
+| `library_search.rs` | searching all notebooks, apart from the window |
+| `gfx.rs`, `ink.wgsl` | meshes of the core and pictures of pages drawn with wgpu |
 | `library.rs` | a thread that reads the folder and draws covers; copying it elsewhere |
 | `folders.rs` | folders: names, levels, and what changing or deleting one does |
 | `actions.rs` | what is done to notebooks and folders from the list, recents |

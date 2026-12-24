@@ -29,7 +29,7 @@ pub enum Format {
 // MARK: - Look of each letter
 
 /// The look of each letter, as runs of one letter (`length` is 1).
-fn letters(c: &TextContent) -> Vec<TextRun> {
+pub fn letters(c: &TextContent) -> Vec<TextRun> {
     let count = c.text.chars().count();
     let mut out = Vec::with_capacity(count);
     for r in &c.runs {

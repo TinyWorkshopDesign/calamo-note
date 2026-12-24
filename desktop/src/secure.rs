@@ -47,6 +47,8 @@ pub enum Done {
     Copied { to: PathBuf, outcome: Copied },
     /// Notebooks made secure, or not any more.
     Converted(Result<(), String>),
+    /// Notebooks made of documents, or why they could not be.
+    Imported(Vec<Result<PathBuf, String>>),
 }
 
 /// Vault for new secure notebooks: devices set up apart can have made more than one,
