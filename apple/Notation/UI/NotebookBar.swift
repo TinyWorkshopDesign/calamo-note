@@ -61,6 +61,15 @@ extension GeometryProxy {
     }
 }
 
+extension GeometryProxy {
+    /// Room at the start of the bars, at 12 points from the side, for the buttons iPadOS puts
+    /// in the corner of a window that does not fill the display.
+    var windowButtons: CGFloat {
+        guard !isPhone, !isMac, #available(iOS 26, *) else { return 0 }
+        return max(0, containerCornerInsets.topLeading.width - 12)
+    }
+}
+
 /// Measures shared by the bars and by the canvas under them.
 enum BarMetrics {
     static let button: CGFloat = 44
@@ -99,6 +108,8 @@ enum BarMetrics {
 /// moved aside as much as needed.
 struct BarLayout: Layout {
     var compact: Bool
+    /// Left free before the first part.
+    var start: CGFloat = 0
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 1000, s = sizes(width, subviews)
@@ -108,20 +119,20 @@ struct BarLayout: Layout {
 
     func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let s = sizes(b.width, subviews), gap = BarMetrics.spacing
-        subviews[0].place(at: b.origin, proposal: ProposedViewSize(s[0]))
+        subviews[0].place(at: CGPoint(x: b.minX + start, y: b.minY), proposal: ProposedViewSize(s[0]))
         subviews[2].place(at: CGPoint(x: b.maxX - s[2].width, y: b.minY), proposal: ProposedViewSize(s[2]))
         var x = b.midX - s[1].width / 2, y = b.minY
         if compact {
             y += max(s[0].height, s[2].height) + gap
         } else {
-            x = max(min(x, b.maxX - s[2].width - gap - s[1].width), b.minX + s[0].width + gap)
+            x = max(min(x, b.maxX - s[2].width - gap - s[1].width), b.minX + start + s[0].width + gap)
         }
         subviews[1].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s[1]))
     }
 
     private func sizes(_ width: CGFloat, _ subviews: Subviews) -> [CGSize] {
         let left = subviews[0].sizeThatFits(.unspecified), right = subviews[2].sizeThatFits(.unspecified)
-        let room = compact ? width : max(0, width - left.width - right.width - 2 * BarMetrics.spacing)
+        let room = compact ? width : max(0, width - start - left.width - right.width - 2 * BarMetrics.spacing)
         return [left, subviews[1].sizeThatFits(ProposedViewSize(width: room, height: nil)), right]
     }
 }

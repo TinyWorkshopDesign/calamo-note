@@ -134,6 +134,9 @@ Apple side is only the keychain and the screens:
 - They stay unlocked while the list of Secure Notes is shown, also after closing one, to
   look at several. They lock when that list is left, and when one opened from another
   place is closed. Face ID starts by itself only when the place is chosen.
+- A password chosen before the notebooks of the other devices have arrived makes a vault
+  with none in it. It is not used while others have some: the password of those is asked
+  for, and `KnownVault` and the key for Face ID pass to their vault.
 - `KnownVault` also serves a password chosen before there are notebooks. Nothing opens
   with it alone.
 - `LeavingWatch` locks when the app is left (on the Mac 5 minutes after another app is

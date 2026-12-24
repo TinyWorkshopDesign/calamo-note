@@ -171,7 +171,7 @@ struct NotebookView: View {
                 VStack(spacing: BarMetrics.spacing) {
                     if hasToolsAtSide {
                         if tools.hasOptions { toolsOnly(geo, isDesk: false) }
-                    } else if usesSystemBar { toolsOnly(geo, isDesk: isDesk) } else { bars(geo.size) }
+                    } else if usesSystemBar { toolsOnly(geo, isDesk: isDesk) } else { bars(geo.size, start: geo.windowButtons) }
                     if searching {
                         SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } },
                                   startsTyping: search.query.isEmpty, onClose: endSearch)
@@ -564,12 +564,12 @@ struct NotebookView: View {
             .frame(maxWidth: .infinity, alignment: half == nil ? .center : .leading)
     }
 
-    private func bars(_ size: CGSize) -> some View {
+    private func bars(_ size: CGSize, start: CGFloat) -> some View {
         let canSearch = pages.contains(where: \.hasSearchableText), isShort = BarMetrics.isShort(size)
         let narrow = BarMetrics.narrowTools(size, buttons: isShort ? 3 : canSearch ? 6 : 5)
         // Beside the tools when they have no line of their own.
         let searchesInTools = canSearch && (narrow == nil || isShort)
-        return BarLayout(compact: BarMetrics.isCompact(size)) {
+        return BarLayout(compact: BarMetrics.isCompact(size), start: start) {
             Button(action: onClose) {
                 BarIcon(symbol: "arrow.left").frame(width: BarMetrics.row)
             }
