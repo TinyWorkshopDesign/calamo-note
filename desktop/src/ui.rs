@@ -7,11 +7,11 @@ use crate::lang::{tr, tr_args};
 use crate::page_ui;
 use crate::library::Entry;
 use crate::settings;
+use crate::theme::{accent, on_accent};
 use crate::tools::{KINDS, Kind, PENS, Tools};
-use egui::{Align2, Color32, FontId, Frame, Margin, Rect, Response, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, FontId, Frame, Margin, Rect, Response, RichText, Sense, Ui, Vec2, pos2, vec2};
 use std::path::PathBuf;
 
-pub const ACCENT: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
 /// Width of a cover, points.
 
 pub fn set_style(ctx: &egui::Context) {
@@ -24,18 +24,6 @@ pub fn set_style(ctx: &egui::Context) {
             s.spacing.button_padding = vec2(12.0, 7.0);
             s.spacing.interact_size.y = 32.0;
             s.interaction.selectable_labels = false;
-            let v = &mut s.visuals;
-            let text = Color32::from_gray(if theme == egui::Theme::Dark { 235 } else { 25 });
-            for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-                w.fg_stroke.color = text;
-            }
-            v.widgets.active.weak_bg_fill = Color32::from_gray(if theme == egui::Theme::Dark { 62 } else { 212 });
-            v.selection.bg_fill = ACCENT;
-            v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-            for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-                w.corner_radius = 9.into();
-                w.expansion = 0.0;
-            }
         });
     }
 }
@@ -99,9 +87,9 @@ pub fn line(ui: &Ui, at: egui::Pos2, width: f32, text: &str, font: FontId, color
 /// A square button with a drawing.
 pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, enabled: bool, selected: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(38.0), if enabled { Sense::click() } else { Sense::hover() });
-    let color = if selected { Color32::WHITE } else { ui.visuals().text_color() };
+    let color = if selected { on_accent() } else { ui.visuals().text_color() };
     if selected {
-        ui.painter().rect_filled(rect, 10.0, ACCENT);
+        ui.painter().rect_filled(rect, 10.0, accent());
     } else if enabled && response.hovered() {
         ui.painter().rect_filled(rect, 10.0, ui.visuals().widgets.hovered.weak_bg_fill);
     }
@@ -161,7 +149,7 @@ pub fn pick_folder(app: &App, ui: &Ui) {
 // MARK: - List
 
 pub fn color_of(hex: &str) -> Color32 {
-    u32::from_str_radix(hex.trim_start_matches('#'), 16).map_or(ACCENT, |c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
+    u32::from_str_radix(hex.trim_start_matches('#'), 16).map_or(accent(), |c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
 }
 
 // MARK: - Notebook
@@ -390,7 +378,7 @@ fn toggle(ui: &mut Ui, on: &mut bool, name: &str, note: &str) {
     let track = Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(36.0, 20.0));
     let t = ui.ctx().animate_bool(response.id, *on);
     let off = ui.visuals().widgets.inactive.bg_fill;
-    ui.painter().rect_filled(track, 10.0, egui::lerp(egui::Rgba::from(off)..=egui::Rgba::from(ACCENT), t));
+    ui.painter().rect_filled(track, 10.0, egui::lerp(egui::Rgba::from(off)..=egui::Rgba::from(accent()), t));
     ui.painter().circle_filled(pos2(egui::lerp(track.left() + 10.0..=track.right() - 10.0, t), track.center().y), 8.0, Color32::WHITE);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, name));
 }
@@ -482,7 +470,7 @@ fn colors(tools: &mut Tools, ui: &mut Ui) {
         let [r, g, b, _] = c.to_be_bytes();
         ui.painter().circle(rect.center(), 10.0, Color32::from_rgb(r, g, b), (1.0, ui.visuals().text_color().gamma_multiply(0.25)));
         if selected {
-            ui.painter().circle_stroke(rect.center(), 13.5, (2.0, ACCENT));
+            ui.painter().circle_stroke(rect.center(), 13.5, (2.0, accent()));
         }
         if response.clicked() {
             tools.choice(kind).color = i;
@@ -496,7 +484,7 @@ fn sizes(tools: &mut Tools, ui: &mut Ui) {
         let selected = tools.choice(kind).size == i;
         let (rect, response) = ui.allocate_exact_size(vec2(32.0, 38.0), Sense::click());
         if selected {
-            ui.painter().rect_filled(rect.shrink2(vec2(1.0, 3.0)), 9.0, ACCENT.gamma_multiply(0.22));
+            ui.painter().rect_filled(rect.shrink2(vec2(1.0, 3.0)), 9.0, accent().gamma_multiply(0.22));
         }
         ui.painter().circle_filled(rect.center(), 2.5 + 2.6 * i as f32, ui.visuals().text_color());
         if response.clicked() {

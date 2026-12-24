@@ -11,7 +11,8 @@ use crate::lang::{tr, tr_count};
 use crate::settings::sheet_frame;
 use crate::texts::{self, Format};
 use crate::tools::{Kind, SPACINGS, TEXT_COLORS, TEXT_SIZES, TextStyle};
-use crate::ui::{ACCENT, icon_button};
+use crate::theme::{accent, on_accent};
+use crate::ui::{icon_button};
 use egui::{Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use notation_core::{Color, TextAlign, TextBox};
 use std::collections::BTreeSet;
@@ -106,9 +107,14 @@ pub fn editor(app: &mut App, ui: &mut Ui) {
     let fonts = app.fonts.on_pages.clone();
     let mut text = e.text.content.text.clone();
     let content = e.text.content.clone();
+    let [r, g, b, _] = c.pages[i].paper.color.rgba();
+    let paper = Color32::from_rgb(r, g, b);
     let format = |ui: &Ui, f: Format| ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::unique("text format"), Some(f)));
     let mut finished = false;
     egui::Area::new(egui::Id::unique("text area")).fixed_pos(at).order(egui::Order::Middle).show(ui.ctx(), |ui| {
+        // Seen on the paper, whatever the colors around it are.
+        ui.visuals_mut().text_cursor.stroke.color = crate::theme::ink_on(paper);
+        ui.visuals_mut().selection.bg_fill = accent().gamma_multiply(0.35);
         // Keys of formats, before the editor takes them.
         for (key, f) in [(egui::Key::B, Format::Bold), (egui::Key::I, Format::Italic), (egui::Key::U, Format::Underline)] {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key)) {
@@ -134,7 +140,7 @@ pub fn editor(app: &mut App, ui: &mut Ui) {
             .layouter(&mut layouter)
             .show(ui);
         let r = output.response.rect.expand(4.0);
-        ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, ACCENT.gamma_multiply(0.7)), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, accent().gamma_multiply(0.7)), egui::StrokeKind::Outside);
         if ui.memory(|m| m.focused().is_none()) && !output.response.lost_focus() {
             output.response.request_focus();
         }
@@ -244,26 +250,21 @@ pub fn text_options(app: &mut App, ui: &mut Ui) {
                 chosen = Some(Format::Font(id.into()));
             }
         }
-        if !app.fonts.suggested.is_empty() {
-            ui.separator();
-            ui.label(RichText::new(tr("Suggested")).small().weak());
-            for f in app.fonts.suggested.clone() {
-                if ui.selectable_label(look.font == f, &f).clicked() {
-                    chosen = Some(Format::Font(f));
-                }
-            }
-        }
         ui.separator();
-        let families = app.fonts.families.clone();
-        ui.menu_button(tr("More Fonts"), |ui| {
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                ui.set_min_width(220.0);
+        // Written in themselves from the next frame on.
+        let ready = app.fonts.has_samples();
+        app.lists_fonts = true;
+        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            ui.set_min_width(220.0);
+            for (kind, families) in app.fonts.groups() {
+                ui.label(RichText::new(tr(kind)).small().weak());
                 for f in families {
-                    if ui.selectable_label(look.font == f, &f).clicked() {
-                        chosen = Some(Format::Font(f));
+                    let family = if ready { crate::fonts::sample(f) } else { egui::FontFamily::Proportional };
+                    if ui.selectable_label(look.font == *f, RichText::new(f).family(family)).clicked() {
+                        chosen = Some(Format::Font(f.clone()));
                     }
                 }
-            });
+            }
         });
     });
     ui.separator();
@@ -534,7 +535,7 @@ pub fn pages(app: &mut App, ui: &mut Ui) {
                     add = true;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new(tr("Done")).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                    if ui.add(egui::Button::new(RichText::new(tr("Done")).color(on_accent())).fill(accent())).clicked() {
                         close = true;
                     }
                     ui.centered_and_justified(|ui| ui.label(RichText::new(tr("Pages")).family(crate::fonts::bold()).size(16.0)));
@@ -574,7 +575,7 @@ pub fn pages(app: &mut App, ui: &mut Ui) {
                                     draw_text(&painter, t, thumb.min, k, &app.fonts.on_pages);
                                 }
                             }
-                            let (width, color) = if i == current { (3.0, ACCENT) } else { (1.0, Color32::from_gray(170)) };
+                            let (width, color) = if i == current { (3.0, accent()) } else { (1.0, Color32::from_gray(170)) };
                             ui.painter().rect_stroke(thumb, 4.0, (width, color), egui::StrokeKind::Outside);
                             ui.painter().text(pos2(rect.center().x, rect.bottom() - 12.0), Align2::CENTER_CENTER, i + 1, FontId::proportional(12.0), ui.visuals().weak_text_color());
                             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, (i + 1).to_string()));
@@ -686,7 +687,7 @@ pub fn paper_sheet(app: &mut App, ui: &mut Ui) {
         ui.set_width(520.0_f32.min(ctx.content_rect().width() - 40.0));
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(egui::Button::new(RichText::new(tr("Done")).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                if ui.add(egui::Button::new(RichText::new(tr("Done")).color(on_accent())).fill(accent())).clicked() {
                     close = true;
                 }
                 ui.centered_and_justified(|ui| ui.label(RichText::new(tr("Paper")).family(crate::fonts::bold())));
@@ -700,7 +701,7 @@ pub fn paper_sheet(app: &mut App, ui: &mut Ui) {
                 let r = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(70.0, 99.0));
                 ui.painter().rect_filled(r, 3.0, rgb(paper.color.0));
                 template_drawing(ui, r, t);
-                let (w, color) = if template == t { (3.0, ACCENT) } else { (1.0, Color32::from_gray(190)) };
+                let (w, color) = if template == t { (3.0, accent()) } else { (1.0, Color32::from_gray(190)) };
                 ui.painter().rect_stroke(r, 4.0, (w, color), egui::StrokeKind::Outside);
                 ui.painter().text(pos2(rect.center().x, r.bottom() + 14.0), Align2::CENTER_CENTER, tr(name), FontId::proportional(11.0), ui.visuals().text_color());
                 if response.clicked() {
@@ -747,7 +748,7 @@ pub fn paper_sheet(app: &mut App, ui: &mut Ui) {
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
                 ui.painter().circle_filled(rect.center(), 15.0, rgb(c));
                 let on = paper.color.0 == c;
-                ui.painter().circle_stroke(rect.center(), 15.0, if on { (3.0, ACCENT) } else { (1.0, Color32::from_gray(160)) });
+                ui.painter().circle_stroke(rect.center(), 15.0, if on { (3.0, accent()) } else { (1.0, Color32::from_gray(160)) });
                 if response.on_hover_text(tr(name)).clicked() {
                     new.color = Color(c);
                 }
