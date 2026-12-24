@@ -59,7 +59,7 @@ func requireSiri() throws {
 }
 
 private struct AssistantOff: Error, CustomLocalizedStringResourceConvertible {
-    var localizedStringResource: LocalizedStringResource { "Turn on Siri and Spotlight in the settings of Notation first, under Assistants." }
+    var localizedStringResource: LocalizedStringResource { "Turn on Siri and Spotlight in the settings of Calamo Note first, under Assistants." }
 }
 
 /// Gives Spotlight the titles and the text of the notebooks, and takes back those that

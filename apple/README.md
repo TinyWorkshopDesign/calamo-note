@@ -1,4 +1,4 @@
-# Notation for iPad, iPhone and Mac
+# Calamo Note for iPad, iPhone and Mac
 
 SwiftUI app with a Metal canvas. All ink logic (smoothing, width curve,
 tessellation, eraser, undo/redo, file format) is in the Rust core (`core/`);
@@ -79,7 +79,7 @@ Notebooks are folders `<uuid>.notation` (format: `docs/file-format.md`).
 If the app has an iCloud container (`FileManager.url(forUbiquityContainerIdentifier:)`
 returns one), they live in its `Documents` folder, visible in iCloud Drive as
 "Notation"; otherwise in the app's local Documents (visible in Files under
-On My iPad > Notation). The list shows which one is in use.
+On My iPad > Calamo Note). The list shows which one is in use.
 
 ### A folder of choice
 
@@ -190,7 +190,9 @@ xcodebuild -project Notation.xcodeproj -scheme Notation -configuration Release \
   DEVELOPMENT_TEAM=<team> NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed -allowProvisioningUpdates build
 ```
 
-Put it in Applications before turning the service on: macOS starts it from where it is.
+Put it in Applications as `Calamo Note.app`, as Finder shows the name of the file, before
+turning the service on: macOS starts it from where it is. Leave no older copy there under
+another name: they are the same app for the system.
 Once a signed build has run, macOS keeps the data of the app from other programs, and
 from builds with another signature.
 
@@ -235,7 +237,7 @@ opens a preview.
 ## Languages
 
 English and Italian. The language is the one of the system; another one can be chosen
-for Notation alone in the system settings.
+for Calamo Note alone in the system settings.
 
 - The texts in the code are the English ones, and the keys of the translations. These are
   in `Localization` and nowhere else: `Localizable.xcstrings` (app and extensions),

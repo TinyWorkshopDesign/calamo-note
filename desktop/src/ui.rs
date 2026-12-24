@@ -111,7 +111,7 @@ fn welcome(app: &mut App, ui: &mut Ui) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.25);
-            ui.label(RichText::new("Notation").heading().family(crate::fonts::bold()));
+            ui.label(RichText::new("Calamo Note").heading().family(crate::fonts::bold()));
             ui.add_space(12.0);
             ui.label(tr("Where are your notebooks?"));
             ui.label(RichText::new(tr("Choose the folder they are kept in on your other devices, or a new one.")).small().weak());

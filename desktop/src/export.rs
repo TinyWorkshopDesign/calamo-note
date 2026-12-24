@@ -31,7 +31,7 @@ pub fn document(c: &mut Canvas, gfx: &mut Gfx, ctx: &egui::Context, fonts: &mut 
     // Selected strokes are not in the meshes of their page.
     c.clear_selection();
     let mut doc = Document::new();
-    doc.set_metadata(Metadata::new().title(c.title.clone()).creator("Notation".into()));
+    doc.set_metadata(Metadata::new().title(c.title.clone()).creator("Calamo Note".into()));
     let mut documents: HashMap<String, Option<(PdfDocument, Vec<(f32, f32)>)>> = HashMap::new();
     let mut faces: HashMap<(String, bool), Option<Font>> = HashMap::new();
     for &i in pages {

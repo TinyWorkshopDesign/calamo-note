@@ -190,7 +190,7 @@ impl Config {
         fs::create_dir_all(&dir)?;
         // Two at once would write to the same log.
         let lock = fs::File::create(dir.join("lock"))?;
-        lock.try_lock().map_err(|_| io::Error::new(io::ErrorKind::ResourceBusy, "Notation is already open."))?;
+        lock.try_lock().map_err(|_| io::Error::new(io::ErrorKind::ResourceBusy, "Calamo Note is already open."))?;
         let settings = match fs::read(dir.join("settings.json")) {
             // Not replaced with new ones: the name of this device would be lost.
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| io::Error::other(format!("{}: {e}", dir.join("settings.json").display())))?,

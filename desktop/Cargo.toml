@@ -1,6 +1,6 @@
 [package]
 name = "notation"
-description = "Notation for Linux."
+description = "Calamo Note for Linux."
 version = "1.0.0"
 edition = "2024"
 publish = false

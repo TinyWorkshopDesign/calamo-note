@@ -1,4 +1,4 @@
-# Notation for Linux
+# Calamo Note for Linux
 
 The app for Wayland (and X11) desktops, on the same core as the Apple app: the ink,
 the covers and the files are the same. Window and pen with `winit`, drawing with

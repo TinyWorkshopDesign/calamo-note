@@ -1,4 +1,8 @@
-# Notation — guide for agents
+# Calamo Note — guide for agents
+
+The app was called Notation until December 2026. What people read says Calamo Note; identifiers,
+code, folders, the `.notation` files and the repository keep the first name: notebooks,
+settings and keys are found through them.
 
 Handwriting notes app (pen-first) for iPad, iPhone, Mac (`apple/`) and Linux (`desktop/`), on one core in Rust (`core/`).
 

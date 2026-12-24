@@ -50,5 +50,5 @@ pub fn save(tell: Sender<Chosen>, wake: Arc<dyn Fn() + Send + Sync>, name: Strin
 pub fn file_name(title: &str) -> String {
     let name: String = title.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '-' } else { c }).collect();
     let name = name.trim().trim_start_matches('.').to_string();
-    if name.is_empty() { "Notation".into() } else { name }
+    if name.is_empty() { "Calamo Note".into() } else { name }
 }
