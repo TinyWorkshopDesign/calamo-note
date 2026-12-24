@@ -4,6 +4,8 @@
 //! Actions are separated by `;` and use points:
 //!   pen X,Y[,PRESSURE] X,Y…   a stroke; also `eraser`, `mouse`, `finger`
 //!   pinch X,Y FACTOR          two fingers around there
+//!   tap X,Y FINGERS           that many fingers, for a moment
+//!   size WxH                  the window becomes this big
 //!   right X,Y                 the right button of the mouse
 //!   key [Ctrl+][Shift+]NAME   and `text TEXT`
 //!   open TITLE                a notebook of the list
@@ -57,6 +59,7 @@ pub fn take(config: Config, options: &Options) -> Result<(), String> {
         stage.settle()?;
     }
     let pixels = stage.app.gfx.read(&stage.target)?;
+    let size = (stage.target.width(), stage.target.height());
     stage.app.quit();
     let file = std::fs::File::create(options.file).map_err(|e| e.to_string())?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), size.0, size.1);
@@ -125,6 +128,23 @@ impl Stage {
                 for (id, s) in [(0, -1.0), (1, 1.0)] {
                     self.app.pointer(Phase::Up, self.touch(Source::Finger(id), &side(factor, s))?);
                 }
+                return Some(());
+            }
+            "tap" => {
+                let (at, count) = rest.split_once(' ')?;
+                let (at, count) = (numbers(at)?, count.parse::<usize>().ok()?);
+                for phase in [Phase::Down, Phase::Up] {
+                    for i in 0..count {
+                        self.app.pointer(phase, self.touch(Source::Finger(i), &[at[0] + 50.0 * i as f32, *at.get(1)?])?);
+                    }
+                    self.time += 0.1;
+                    self.frame();
+                }
+                return Some(());
+            }
+            "size" => {
+                let (w, h) = rest.split_once('x')?;
+                self.target = self.app.gfx.picture(((w.parse::<f32>().ok()? * self.scale) as u32, (h.parse::<f32>().ok()? * self.scale) as u32));
                 return Some(());
             }
             "right" => {

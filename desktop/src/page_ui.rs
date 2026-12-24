@@ -111,6 +111,8 @@ pub fn editor(app: &mut App, ui: &mut Ui) {
     let paper = Color32::from_rgb(r, g, b);
     let format = |ui: &Ui, f: Format| ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::unique("text format"), Some(f)));
     let mut finished = false;
+    // The cursor, points of the screen, and where it is in the text.
+    let mut cursor = None;
     egui::Area::new(egui::Id::unique("text area")).fixed_pos(at).order(egui::Order::Middle).show(ui.ctx(), |ui| {
         // Seen on the paper, whatever the colors around it are.
         ui.visuals_mut().text_cursor.stroke.color = crate::theme::ink_on(paper);
@@ -158,6 +160,9 @@ pub fn editor(app: &mut App, ui: &mut Ui) {
             if let Some(range) = range {
                 e.range = range;
             }
+            if let Some(r) = output.cursor_range {
+                cursor = Some((output.galley.pos_from_cursor(r.primary).translate(output.galley_pos.to_vec2()), (r.primary.index.0, text.chars().count())));
+            }
             if output.response.changed() {
                 e.text.content = texts::retyped(&e.text.content, &text);
                 e.changed = Some(time);
@@ -170,6 +175,12 @@ pub fn editor(app: &mut App, ui: &mut Ui) {
     });
     if finished {
         c.finish_text(time);
+    }
+    // Not under the pointer that is choosing letters.
+    if let Some((r, at)) = cursor.filter(|_| !ui.input(|i| i.pointer.any_down())) {
+        if c.show_cursor([r.left(), r.top(), r.width(), r.height()].map(|v| v * ppp), at) {
+            ui.ctx().request_repaint();
+        }
     }
     let asked = ui.ctx().memory_mut(|m| m.data.remove_temp::<Option<Format>>(egui::Id::unique("text format"))).flatten();
     if let Some(f) = asked {
@@ -254,7 +265,7 @@ pub fn text_options(app: &mut App, ui: &mut Ui) {
         // Written in themselves from the next frame on.
         let ready = app.fonts.has_samples();
         app.lists_fonts = true;
-        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(360.0_f32.min(ui.ctx().content_rect().height() * 0.5)).show(ui, |ui| {
             ui.set_min_width(220.0);
             for (kind, families) in app.fonts.groups() {
                 ui.label(RichText::new(tr(kind)).small().weak());
@@ -361,15 +372,15 @@ pub fn selection_bar(app: &mut App, ui: &mut Ui) {
     let ppp = ui.ctx().pixels_per_point();
     let r = rect_of(frame, ppp);
     let window = ui.ctx().content_rect();
-    let width = if has_text { 420.0 } else { 380.0 };
-    let x = r.center().x.clamp(window.left() + width / 2.0 + 8.0, window.right() - width / 2.0 - 8.0);
+    let width = (if has_text { 420.0_f32 } else { 380.0 }).min(window.width() - 16.0);
+    let x = r.center().x.min(window.right() - width / 2.0 - 8.0).max(window.left() + width / 2.0 + 8.0);
     // Above the handle that turns the selection, else below the selection.
     let y = if r.top() > app.bar_height + 110.0 { r.top() - 94.0 } else { (r.bottom() + 10.0).min(window.bottom() - 54.0) };
     let mut action: Option<&str> = None;
     let mut color = None;
     egui::Area::new(egui::Id::unique("selection bar")).fixed_pos(pos2(x - width / 2.0, y)).order(egui::Order::Middle).show(ui.ctx(), |ui| {
         bubble(ui).show(ui, |ui| {
-            ui.horizontal(|ui| {
+            crate::ui::fitting(ui, "selection", width - 20.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for (icon, name, id) in [(Icon::Scissors, "Cut", "cut"), (Icon::Copy, "Copy", "copy"), (Icon::Duplicate, "Duplicate", "duplicate"), (Icon::Trash, "Delete", "delete")] {
                     if icon_button(ui, icon, &tr(name), true, false).clicked() {
@@ -694,70 +705,72 @@ pub fn paper_sheet(app: &mut App, ui: &mut Ui) {
             });
         });
         ui.add_space(8.0);
-        ui.label(RichText::new(tr("Template")).small().weak());
-        ui.horizontal(|ui| {
-            for (t, name) in TEMPLATES {
-                let (rect, response) = ui.allocate_exact_size(vec2(78.0, 128.0), Sense::click());
-                let r = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(70.0, 99.0));
-                ui.painter().rect_filled(r, 3.0, rgb(paper.color.0));
-                template_drawing(ui, r, t);
-                let (w, color) = if template == t { (3.0, accent()) } else { (1.0, Color32::from_gray(190)) };
-                ui.painter().rect_stroke(r, 4.0, (w, color), egui::StrokeKind::Outside);
-                ui.painter().text(pos2(rect.center().x, r.bottom() + 14.0), Align2::CENTER_CENTER, tr(name), FontId::proportional(11.0), ui.visuals().text_color());
-                if response.clicked() {
-                    template = t;
+        crate::settings::sheet_body(ui, |ui| {
+            ui.label(RichText::new(tr("Template")).small().weak());
+            egui::ScrollArea::horizontal().id_salt("templates").show(ui, |ui| ui.horizontal(|ui| {
+                for (t, name) in TEMPLATES {
+                    let (rect, response) = ui.allocate_exact_size(vec2(78.0, 128.0), Sense::click());
+                    let r = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(70.0, 99.0));
+                    ui.painter().rect_filled(r, 3.0, rgb(paper.color.0));
+                    template_drawing(ui, r, t);
+                    let (w, color) = if template == t { (3.0, accent()) } else { (1.0, Color32::from_gray(190)) };
+                    ui.painter().rect_stroke(r, 4.0, (w, color), egui::StrokeKind::Outside);
+                    ui.painter().text(pos2(rect.center().x, r.bottom() + 14.0), Align2::CENTER_CENTER, tr(name), FontId::proportional(11.0), ui.visuals().text_color());
+                    if response.clicked() {
+                        template = t;
+                    }
                 }
-            }
-        });
-        let default = default_spacing(template, landscape);
-        ui.add_enabled_ui(template != notation_core::PageTemplate::Blank, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(tr("Spacing"));
-                let mut v = if paper.spacing == 0.0 { default } else { paper.spacing };
-                let label = if paper.spacing == 0.0 { tr("Default") } else { tr_count("%lld pt", paper.spacing as usize) };
-                if ui.add(egui::Slider::new(&mut v, 8.0..=60.0).show_value(false)).changed() {
-                    new.spacing = if (v - default).abs() < 0.5 { 0.0 } else { v.round() };
-                }
-                ui.label(RichText::new(label).small().weak());
+            }));
+            let default = default_spacing(template, landscape);
+            ui.add_enabled_ui(template != notation_core::PageTemplate::Blank, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tr("Spacing"));
+                    let mut v = if paper.spacing == 0.0 { default } else { paper.spacing };
+                    let label = if paper.spacing == 0.0 { tr("Default") } else { tr_count("%lld pt", paper.spacing as usize) };
+                    if ui.add(egui::Slider::new(&mut v, 8.0..=60.0).show_value(false)).changed() {
+                        new.spacing = if (v - default).abs() < 0.5 { 0.0 } else { v.round() };
+                    }
+                    ui.label(RichText::new(label).small().weak());
+                });
             });
-        });
-        ui.add_space(8.0);
-        ui.label(RichText::new(tr("Size")).small().weak());
-        ui.horizontal(|ui| {
-            let (short, long) = (paper.width.min(paper.height), paper.width.max(paper.height));
-            let matching = SIZES.iter().find(|s| (s.1 - short).abs() < 1.0 && (s.2 - long).abs() < 1.0);
-            let shown = matching.map_or_else(|| format!("{} × {} pt", paper.width as i32, paper.height as i32), |s| size_name(s.0));
-            egui::ComboBox::from_id_salt("paper size").selected_text(shown).show_ui(ui, |ui| {
-                for (name, w, h) in SIZES {
-                    if ui.selectable_label(matching.is_some_and(|m| m.0 == name), size_name(name)).clicked() {
-                        (new.width, new.height) = if landscape { (h, w) } else { (w, h) };
+            ui.add_space(8.0);
+            ui.label(RichText::new(tr("Size")).small().weak());
+            ui.horizontal(|ui| {
+                let (short, long) = (paper.width.min(paper.height), paper.width.max(paper.height));
+                let matching = SIZES.iter().find(|s| (s.1 - short).abs() < 1.0 && (s.2 - long).abs() < 1.0);
+                let shown = matching.map_or_else(|| format!("{} × {} pt", paper.width as i32, paper.height as i32), |s| size_name(s.0));
+                egui::ComboBox::from_id_salt("paper size").selected_text(shown).show_ui(ui, |ui| {
+                    for (name, w, h) in SIZES {
+                        if ui.selectable_label(matching.is_some_and(|m| m.0 == name), size_name(name)).clicked() {
+                            (new.width, new.height) = if landscape { (h, w) } else { (w, h) };
+                        }
+                    }
+                });
+                ui.add_space(12.0);
+                for (wide, name) in [(false, "Portrait"), (true, "Landscape")] {
+                    if ui.selectable_label(landscape == wide, tr(name)).clicked() && landscape != wide {
+                        (new.width, new.height) = (paper.height, paper.width);
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new(tr("Color")).small().weak());
+            ui.horizontal(|ui| {
+                for (c, name) in PAPERS {
+                    let (rect, response) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+                    ui.painter().circle_filled(rect.center(), 15.0, rgb(c));
+                    let on = paper.color.0 == c;
+                    ui.painter().circle_stroke(rect.center(), 15.0, if on { (3.0, accent()) } else { (1.0, Color32::from_gray(160)) });
+                    if response.on_hover_text(tr(name)).clicked() {
+                        new.color = Color(c);
                     }
                 }
             });
             ui.add_space(12.0);
-            for (wide, name) in [(false, "Portrait"), (true, "Landscape")] {
-                if ui.selectable_label(landscape == wide, tr(name)).clicked() && landscape != wide {
-                    (new.width, new.height) = (paper.height, paper.width);
-                }
+            if ui.button(tr("Apply to All Pages")).clicked() {
+                all = true;
             }
         });
-        ui.add_space(8.0);
-        ui.label(RichText::new(tr("Color")).small().weak());
-        ui.horizontal(|ui| {
-            for (c, name) in PAPERS {
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
-                ui.painter().circle_filled(rect.center(), 15.0, rgb(c));
-                let on = paper.color.0 == c;
-                ui.painter().circle_stroke(rect.center(), 15.0, if on { (3.0, accent()) } else { (1.0, Color32::from_gray(160)) });
-                if response.on_hover_text(tr(name)).clicked() {
-                    new.color = Color(c);
-                }
-            }
-        });
-        ui.add_space(12.0);
-        if ui.button(tr("Apply to All Pages")).clicked() {
-            all = true;
-        }
     });
     let mut changed = false;
     if template != page.template {
