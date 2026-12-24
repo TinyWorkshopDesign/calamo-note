@@ -74,8 +74,13 @@ impl Library {
         self.locked.iter().chain(self.deleted.iter().filter(|e| e.locked))
     }
 
+    /// The vault of every secure notebook, locked or not.
+    pub fn vaults(&self) -> impl Iterator<Item = &str> {
+        self.listed().chain(&self.deleted).filter_map(|e| e.vault.as_deref())
+    }
+
     pub fn has_secure(&self) -> bool {
-        !self.secure.is_empty() || !self.locked.is_empty() || self.deleted.iter().any(|e| e.vault.is_some())
+        self.vaults().next().is_some()
     }
 
     /// Forgets what is inside the secure ones.
@@ -564,7 +569,15 @@ mod tests {
         let crate::secure::Done::PasswordChanged(Ok(())) = crate::secure::change("a few words", "other words", dirs)() else { panic!("not changed") };
         vault::lock_all();
         let library = r.read("here", false).0.unwrap_or(library);
-        let crate::secure::Done::Unlocked(true) = crate::secure::unlock(&library, None, None, "other words")() else { panic!("new password") };
+        // A password chosen on another computer before the notebooks came there: a vault
+        // that has none is not the one to use, and gives its place to theirs.
+        let early = vault::create("chosen too early").unwrap();
+        let early = crate::secure::known(&early).unwrap();
+        vault::lock_all();
+        assert!(crate::secure::kept(&Library::default(), Some(&early)).is_some() && crate::secure::kept(&library, Some(&early)).is_none());
+        let crate::secure::Done::Unlocked(false) = crate::secure::unlock(&library, Some(&early), None, "chosen too early")() else { panic!("the empty one") };
+        let crate::secure::Done::Unlocked(true) = crate::secure::unlock(&library, Some(&early), None, "other words")() else { panic!("new password") };
+        assert_eq!(crate::secure::to_keep(&library, Some(&early)).unwrap().id, vault);
         vault::lock_all();
         fs::remove_dir_all(root).unwrap();
     }

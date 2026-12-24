@@ -55,10 +55,8 @@ pub enum Done {
 /// and the one most notebooks are in is taken.
 pub fn vault_in_use(library: &Library) -> Option<String> {
     let mut used: HashMap<String, usize> = HashMap::new();
-    for e in &library.secure {
-        if let Ok(Some(v)) = vault::vault_of(&e.dir) {
-            *used.entry(v).or_default() += 1;
-        }
+    for v in library.vaults() {
+        *used.entry(v.to_owned()).or_default() += 1;
     }
     vault::unlocked_vaults().into_iter().max_by_key(|v| (used.get(v).copied().unwrap_or(0), std::cmp::Reverse(v.clone())))
 }
@@ -66,6 +64,21 @@ pub fn vault_in_use(library: &Library) -> Option<String> {
 /// The lock of a vault, to be kept in the settings.
 pub fn known(vault_id: &str) -> Option<KnownVault> {
     vault::lock_of(vault_id).ok().map(|lock| KnownVault { id: vault_id.to_owned(), lock })
+}
+
+/// The vault kept in the settings. Not one without notebooks when others have some: a
+/// password was chosen here before those of the other devices had arrived.
+pub fn kept<'a>(library: &Library, known: Option<&'a KnownVault>) -> Option<&'a KnownVault> {
+    known.filter(|k| !library.has_secure() || library.vaults().any(|v| v == k.id))
+}
+
+/// What to keep in the settings once something was unlocked. One opened for a single
+/// notebook does not take the place of the one most are in.
+pub fn to_keep(library: &Library, before: Option<&KnownVault>) -> Option<KnownVault> {
+    let id = vault_in_use(library)?;
+    let count = |id: &str| library.vaults().filter(|v| *v == id).count();
+    let stays = kept(library, before).is_some_and(|k| k.id != id && count(&k.id) >= count(&id));
+    if stays { None } else { known(&id) }
 }
 
 /// Notebooks can be made secure without asking for the password: it is needed only to
@@ -89,7 +102,7 @@ pub fn unlock(library: &Library, known: Option<&KnownVault>, one: Option<&Path>,
         }
     }
     // That of a notebook counts more: the password can have been changed elsewhere.
-    let lock = known.filter(|k| one.is_none() && !doors.contains_key(&k.id)).map(|k| k.lock.clone());
+    let lock = kept(library, known).filter(|k| one.is_none() && !doors.contains_key(&k.id)).map(|k| k.lock.clone());
     let password = normal(password);
     move || {
         let opened = doors.values().filter(|(_, dir)| vault::unlock(dir, &password).is_ok()).count();

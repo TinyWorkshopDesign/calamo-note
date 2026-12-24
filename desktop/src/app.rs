@@ -362,9 +362,7 @@ impl App {
     }
 
     fn unlocked(&mut self) {
-        let vaults = notation_core::vault::unlocked_vaults();
-        let id = if vaults.len() == 1 { vaults.first().cloned() } else { secure::vault_in_use(&self.library) };
-        if let Some(known) = id.as_deref().and_then(secure::known) {
+        if let Some(known) = secure::to_keep(&self.library, self.config.settings.secure.vault.as_ref()) {
             self.config.settings.secure.vault = Some(known);
         }
         let _ = self.jobs.send(Job::Secure);
@@ -420,7 +418,7 @@ impl App {
     }
 
     pub fn can_protect(&self) -> bool {
-        secure::can_protect(self.config.settings.secure.vault.as_ref())
+        secure::can_protect(secure::kept(&self.library, self.config.settings.secure.vault.as_ref()))
     }
 
     pub fn create_secure(&mut self) {

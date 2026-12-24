@@ -191,7 +191,7 @@ impl App {
     /// protection away once they are unlocked. They stay in their folders. Each becomes a
     /// new one, checked before the old is removed.
     pub fn protect(&mut self, dirs: Vec<PathBuf>, secure: bool) {
-        let known = self.config.settings.secure.vault.as_ref().filter(|k| notation_core::vault::can_protect(&k.lock));
+        let known = secure::kept(&self.library, self.config.settings.secure.vault.as_ref()).filter(|k| notation_core::vault::can_protect(&k.lock));
         let how = match (secure, secure::vault_in_use(&self.library), known) {
             (false, ..) => Protection::None,
             (true, Some(vault), _) => Protection::Vault(vault),

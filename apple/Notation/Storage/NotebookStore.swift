@@ -1052,14 +1052,25 @@ final class NotebookStore: ObservableObject {
 
     /// Vault for new secure notebooks: devices set up apart can have made more than one.
     var vault: String? {
-        let unlocked = Core.unlockedVaults
-        let used = Dictionary(grouping: secure.compactMap { Core.identify($0.url)?.vault }) { $0 }.mapValues(\.count)
-        return unlocked.max { (used[$0] ?? 0, $1) < (used[$1] ?? 0, $0) }
+        let used = usedVaults
+        return Core.unlockedVaults.max { (used[$0] ?? 0, $1) < (used[$1] ?? 0, $0) }
+    }
+
+    /// How many notebooks each vault has, locked or not.
+    private var usedVaults: [String: Int] {
+        Dictionary(grouping: (listed + deleted).compactMap(\.vault)) { $0 }.mapValues(\.count)
+    }
+
+    /// The vault kept on this device. Not one without notebooks when others have some: a
+    /// password was chosen here before those of the other devices had arrived.
+    private var knownVault: (id: String, lock: String)? {
+        let used = usedVaults
+        return KnownVault.saved.flatMap { used.isEmpty || used[$0.id] != nil ? $0 : nil }
     }
 
     /// Notebooks can be made secure without asking for the password: it is needed only to
     /// open them. Not before this device has been given it once.
-    var canProtect: Bool { !Core.unlockedVaults.isEmpty || KnownVault.saved.map { Core.canProtect(lock: $0.lock) } ?? false }
+    var canProtect: Bool { !Core.unlockedVaults.isEmpty || knownVault.map { Core.canProtect(lock: $0.lock) } ?? false }
 
     /// The first password, for notebooks to come.
     func setUpVault(password: String, biometric: Bool) async throws {
@@ -1079,7 +1090,7 @@ final class NotebookStore: ObservableObject {
         _ = leaving
         let vaults = Dictionary(grouping: closed.filter { notebook == nil || $0.vault == notebook?.vault }, by: \.vault).mapValues { $0.map(\.url) }
         // That of a notebook counts more: the password can have been changed elsewhere.
-        let known = notebook == nil ? KnownVault.saved.flatMap { vaults[$0.id] == nil ? $0.lock : nil } : nil
+        let known = notebook == nil ? knownVault.flatMap { vaults[$0.id] == nil ? $0.lock : nil } : nil
         let isOpen = await Task.detached(priority: .userInitiated) {
             // One notebook of every vault, with its latest password.
             let doors = vaults.values.compactMap { $0.max { (Core.identify($0)?.revision ?? 0) < (Core.identify($1)?.revision ?? 0) } }
@@ -1094,7 +1105,7 @@ final class NotebookStore: ObservableObject {
     /// Face ID or Touch ID can open the notebooks that are locked.
     var hasBiometricKey: Bool {
         guard let vault = BiometricKey.vault else { return false }
-        return (KnownVault.saved?.id == vault || closed.contains { $0.vault == vault }) && BiometricKey.name != nil
+        return (knownVault?.id == vault || closed.contains { $0.vault == vault }) && BiometricKey.name != nil
     }
 
     /// The same for one of them.
@@ -1123,8 +1134,13 @@ final class NotebookStore: ObservableObject {
     }
 
     private func unlocked() {
-        // Until the list is read again it is not known which one is used most.
-        if let id = Core.unlockedVaults.count == 1 ? Core.unlockedVaults.first : vault { KnownVault.save(id) }
+        if let id = vault {
+            let used = usedVaults
+            // One opened for a single notebook does not take the place of the one most are in.
+            if knownVault.map({ $0.id == id || used[id] ?? 0 > used[$0.id] ?? 0 }) ?? true { KnownVault.save(id) }
+            // The face or the finger opened a vault without notebooks: now it opens this one.
+            if let old = BiometricKey.vault, old != id, used[id] != nil, used[old] == nil { try? BiometricKey.save(vault: id) }
+        }
         updateSecureState()
         refresh()
     }
@@ -1183,7 +1199,7 @@ final class NotebookStore: ObservableObject {
             how = .none
         } else if let vault {
             how = .vault(vault)
-        } else if let known = KnownVault.saved, Core.canProtect(lock: known.lock) {
+        } else if let known = knownVault, Core.canProtect(lock: known.lock) {
             how = .lock(known.lock, vault: known.id)
         } else {
             return
