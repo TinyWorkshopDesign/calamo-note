@@ -9,7 +9,7 @@
 //!   right X,Y                 the right button of the mouse
 //!   key [Ctrl+][Shift+]NAME   and `text TEXT`
 //!   open TITLE                a notebook of the list
-//!   wait SECONDS
+//!   wait SECONDS (of its clock), sleep SECONDS (really, for what others write meanwhile)
 
 use crate::app::{App, Phase};
 use crate::canvas::{Source, Touch};
@@ -184,6 +184,13 @@ impl Stage {
             }
             "wait" => {
                 self.time += rest.parse::<f64>().ok()?;
+                return Some(());
+            }
+            "sleep" => {
+                // Time for the thread that looks at the folder, too.
+                let seconds = rest.parse::<f64>().ok().filter(|s| (0.0..=60.0).contains(s))?;
+                std::thread::sleep(Duration::from_secs_f64(seconds));
+                self.time += seconds;
                 return Some(());
             }
             _ => return None,

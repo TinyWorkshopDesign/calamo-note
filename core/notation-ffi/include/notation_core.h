@@ -199,6 +199,13 @@ bool nt_library_change(const char *root, const char *device, const char *changes
 // result is true: all of it was found in `into`. False: error.
 bool nt_package_merge(const char *from, const char *into);
 
+// Text recognized in a notebook, for devices that can not do it (recognized.rs). `found`:
+// [{"type":"line","key":…,"languages":[…],"readings":[{"text","words","lines"}]}] for a line of
+// nt_notebook_ink_lines, {"type":"scan","asset","page","turns","reading":{…}} for a scanned
+// page. Returns how much of it was new, -1: error; with `only_look` it is not written. The
+// log is recognized/<device>.jsonl in the package. Secure notebooks get nothing.
+int32_t nt_recognized_add(const char *package, const char *device, const char *found, bool only_look);
+
 // Two folders kept the same (bridge.rs); `state` is a file where it is remembered what was
 // joined. The plan is {"join":[{"name","seen","copy"}],"gone":[name]}; NULL: error.
 // For each to join: nt_bridge_bring, then, if it is 1, nt_package_merge from `copy` to

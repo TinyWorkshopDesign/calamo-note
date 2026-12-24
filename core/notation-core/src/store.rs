@@ -183,7 +183,7 @@ pub(crate) fn last_written(dir: &Path) -> Option<u64> {
 
 /// Appends to this device's log what was changed in a secure notebook that is locked.
 pub(crate) fn append_listed(dir: &Path, device: &str, ops: &[Op]) -> io::Result<()> {
-    append_lines(&dir.join(OPS_DIR), device, ops, |op| vault::listed_line(op.to_line().trim_end()))
+    append_each(&dir.join(OPS_DIR), device, ops, |op| vault::listed_line(op.to_line().trim_end()))
 }
 
 /// Appends ops to this device's log. If the file does not end with a newline
@@ -203,7 +203,7 @@ pub fn append_ops_in<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>]) 
 }
 
 fn append_ops_to<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>], key: Option<&Key>) -> io::Result<()> {
-    append_lines(ops_dir, device, ops, |op| {
+    append_each(ops_dir, device, ops, |op| {
         let mut line = op.to_line();
         line.pop();
         match key {
@@ -213,28 +213,32 @@ fn append_ops_to<C: Serialize>(ops_dir: &Path, device: &str, ops: &[Op<C>], key:
     })
 }
 
-fn append_lines<C>(ops_dir: &Path, device: &str, ops: &[Op<C>], line: impl Fn(&Op<C>) -> io::Result<String>) -> io::Result<()> {
+fn append_each<C>(ops_dir: &Path, device: &str, ops: &[Op<C>], line: impl Fn(&Op<C>) -> io::Result<String>) -> io::Result<()> {
     if ops.is_empty() {
         return Ok(());
     }
-    fs::create_dir_all(ops_dir)?;
-    let path = ops_dir.join(format!("{device}.{LOG_EXTENSION}"));
-    let mut f = OpenOptions::new().read(true).append(true).create(true).open(&path)?;
-    let len = f.metadata()?.len();
     let mut buf = String::new();
-    if len > 0 {
-        let mut last = [0u8; 1];
-        f.seek(SeekFrom::Start(len - 1))?;
-        f.read_exact(&mut last)?;
-        if last[0] != b'\n' {
-            buf.push('\n');
-        }
-    }
     for op in ops {
         buf.push_str(&line(op)?);
         buf.push('\n');
     }
-    f.write_all(buf.as_bytes())?;
+    append_lines(ops_dir, device, &buf)
+}
+
+/// Appends complete lines to the log of a device in a directory, made if needed.
+pub(crate) fn append_lines(dir: &Path, device: &str, lines: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{device}.{LOG_EXTENSION}"));
+    let mut f = OpenOptions::new().read(true).append(true).create(true).open(&path)?;
+    let len = f.metadata()?.len();
+    let mut last = [b'\n'];
+    if len > 0 {
+        f.seek(SeekFrom::Start(len - 1))?;
+        f.read_exact(&mut last)?;
+    }
+    // In one write, also the end of a line cut short.
+    let start = if last[0] == b'\n' { "" } else { "\n" };
+    f.write_all(format!("{start}{lines}").as_bytes())?;
     f.sync_data()
 }
 

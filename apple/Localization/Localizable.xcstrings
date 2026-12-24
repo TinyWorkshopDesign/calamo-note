@@ -215,6 +215,17 @@
         }
       }
     },
+    "%lld pages not read yet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pagine ancora da leggere"
+          }
+        }
+      }
+    },
     "%lld pt" : {
       "shouldTranslate" : false
     },
@@ -315,6 +326,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 pagina"
+          }
+        }
+      }
+    },
+    "1 page not read yet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 pagina ancora da leggere"
           }
         }
       }
@@ -2159,6 +2181,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A mano"
+          }
+        }
+      }
+    },
+    "Handwriting and scans are read by a Mac with Always Ready on, which shares their text through the folder of the notebooks." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La scrittura a mano e le scansioni le legge un Mac con “Sempre pronta” attiva, che ne condivide il testo attraverso la cartella dei quaderni."
           }
         }
       }
@@ -6188,12 +6221,12 @@
         }
       }
     },
-    "A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Calamo Note is closed. It also keeps your notebooks the same in the second folder, if you chose one. Secure notes stay out of it." : {
+    "A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Calamo Note is closed. It also keeps your notebooks the same in the second folder, if you chose one. What it reads is kept in the notebooks, so that also computers that can not read handwriting find it. Secure notes stay out of it." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un piccolo servizio senza finestre si avvia con il Mac. Legge la scrittura e le scansioni che arrivano dagli altri tuoi dispositivi, così le trovi subito, e risponde alle app di AI anche quando Calamo Note è chiusa. Tiene anche uguali i quaderni nella seconda cartella, se ne hai scelta una. Le note sicure ne restano fuori."
+            "value" : "Un piccolo servizio senza finestre si avvia con il Mac. Legge la scrittura e le scansioni che arrivano dagli altri tuoi dispositivi, così le trovi subito, e risponde alle app di AI anche quando Calamo Note è chiusa. Tiene anche uguali i quaderni nella seconda cartella, se ne hai scelta una. Quello che legge resta nei quaderni, così lo trovano anche i computer che non sanno leggere la scrittura. Le note sicure ne restano fuori."
           }
         }
       }

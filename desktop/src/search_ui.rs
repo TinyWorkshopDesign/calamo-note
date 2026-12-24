@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::icons::Icon;
-use crate::lang::{tr, tr_args};
+use crate::lang::{tr, tr_args, tr_count};
 use crate::search::{LIMIT, Place, Search};
 use crate::texts;
 use crate::ui::icon_button;
@@ -72,6 +72,10 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
         ui.spinner();
     }
     ui.label(RichText::new(status).weak());
+    if s.unread > 0 && s.reading() == 0 && !s.dirty {
+        let count = if s.unread == 1 { tr("1 page not read yet") } else { tr_count("%lld pages not read yet", s.unread) };
+        ui.label(RichText::new(count).weak().small()).on_hover_text(tr("Handwriting and scans are read by a Mac with Always Ready on, which shares their text through the folder of the notebooks."));
+    }
     let some = !s.hits.is_empty();
     if icon_button(ui, Icon::Up, &tr("Previous Result"), some, false).clicked() {
         s.step(false);
@@ -138,7 +142,7 @@ pub fn marks(app: &App, ui: &Ui) {
         let f = c.frames[n];
         let page = (vec2(f.x, f.y) * k + origin).to_pos2();
         let rects: Vec<Rect> = match &hit.place {
-            Place::Document { rects } => rects.iter().map(|r| Rect::from_min_size(page + vec2(r[0], r[1]) * k, vec2(r[2], r[3]) * k)).collect(),
+            Place::Page { rects } => rects.iter().map(|r| Rect::from_min_size(page + vec2(r[0], r[1]) * k, vec2(r[2], r[3]) * k)).collect(),
             Place::Text { id, range } => {
                 let Some(t) = c.pages[n].texts.iter().find(|t| &t.id == id) else { continue };
                 if c.editing.as_ref().is_some_and(|e| e.text.id == t.id) {
