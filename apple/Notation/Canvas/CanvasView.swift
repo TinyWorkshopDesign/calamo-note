@@ -104,8 +104,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                       highlighterStyle: InkStyle(tool: .highlighter, color: 0xFFD60A66, width: 14),
                       eraserPartial: true, eraserRadius: 10)
     }
-    /// Debug: let finger touches draw (for the simulator, which has no Pencil).
-    var fingerDraws: Bool { UserDefaults.standard.bool(forKey: PencilSettings.fingerDrawsKey) }
+    var fingerDraws: Bool { PencilSettings.fingerDraws }
 
     /// The mouse of an iPhone touches like a finger: with the arrow it selects.
     private var fingerSelects: Bool { traitCollection.userInterfaceIdiom == .phone && currentTool().kind == .select }
@@ -201,7 +200,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// The same in the view, also outside the pages.
     private var pointer: CGPoint?
     private weak var activeTouch: UITouch?
+    private var touchBeganAt: TimeInterval = 0
+    /// A second finger this soon after the first one means scrolling, not writing.
+    private static let secondFingerDelay: TimeInterval = 0.3
     private var gesture: Gesture?
+    /// The eraser took something away since it touched the page.
+    private var hasErased = false
 
     // Hold to snap: the Pencil resting still at the end of a stroke.
     static let holdDuration: CFTimeInterval = 0.55
@@ -761,9 +765,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         let size = titleSize ?? titleButton.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: 40))
         titleSize = size
         // Zoomed in, it stays in view when the page's edge is not.
-        let x = max(first.minX * z, scrollView.contentOffset.x + 24)
+        let x = max(first.minX * z, scrollView.contentOffset.x + sides.left + 24)
         titleButton.frame = CGRect(x: x, y: first.minY * z - size.height,
-                                   width: min(size.width, bounds.width - 48), height: size.height)
+                                   width: min(size.width, bounds.width - sides.left - sides.right - 48), height: size.height)
     }
 
     private func updateDeskColor() {
@@ -840,13 +844,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         super.layoutSubviews()
         metalView.frame = bounds
         scrollView.frame = bounds
-        let scale = window?.screen.nativeScale ?? UIScreen.main.nativeScale
+        let scale = window?.windowScene?.screen.nativeScale ?? traitCollection.displayScale
         metalView.metalLayer.contentsScale = scale
         let size = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         if metalView.metalLayer.drawableSize != size {
             metalView.metalLayer.drawableSize = size
         }
-        let newFit = bounds.width / documentSize.width
+        let newFit = max(1, bounds.width - sides.left - sides.right) / documentSize.width
         if contentView.bounds.size == .zero {
             updateContentSize()
             fitZoom = newFit
@@ -867,7 +871,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         if !wasMoved {
             // A short document opens in the middle of the room below the bars, a long one at its top.
             let y = max(topInset, (scrollView.bounds.height + topInset - scrollView.contentSize.height) / 2)
-            scrollView.contentOffset = CGPoint(x: -freeSpace.width / 2, y: -y)
+            scrollView.contentOffset = CGPoint(x: -freeSpace.width / 2 - sides.left, y: -y)
         }
         setNeedsRender()
     }
@@ -922,7 +926,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         let free = freeSpace
         // A long column of pages does not drift sideways while scrolling.
         scrollView.isDirectionalLockEnabled = free.width > 0 && free.height == 0
-        let inset = UIEdgeInsets(top: max(free.height, topInset), left: free.width, bottom: max(free.height, keyboardHeight), right: free.width)
+        let inset = UIEdgeInsets(top: max(free.height, topInset), left: free.width + sides.left,
+                                 bottom: max(free.height, keyboardHeight), right: free.width + sides.right)
         guard scrollView.contentInset != inset else { return }
         scrollView.contentInset = inset
         // Under the fingers the scroll view takes care of the position.
@@ -931,9 +936,18 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
     }
 
+    /// What an iPhone has at the sides: the cameras, and the bars of the system on the iPhone
+    /// Duo. They can differ. The desk goes under them, pages at fit-to-width do not.
+    private var sides: UIEdgeInsets { safeAreaInsets }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
     /// Room left in the view by content smaller than it, in each direction.
     private var freeSpace: CGSize {
-        let w = scrollView.bounds.width - scrollView.contentSize.width, h = scrollView.bounds.height - scrollView.contentSize.height
+        let w = scrollView.bounds.width - sides.left - sides.right - scrollView.contentSize.width, h = scrollView.bounds.height - scrollView.contentSize.height
         // Not a rounding error at fit-to-width.
         return CGSize(width: w > 0.5 ? w : 0, height: h > 0.5 ? h : 0)
     }
@@ -1231,6 +1245,11 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     fileprivate func inputBegan(_ touches: Set<UITouch>, _ event: UIEvent?) {
         if touches.contains(where: { $0.type == .pencil || $0.type == .direct }) { PointerDevice.shared.otherWasUsed() }
+        if touches.contains(where: { $0.type == .pencil }) { PencilSettings.pencilWasUsed() }
+        if touches.contains(where: { $0.type == .direct }), fingersDown(event) > 1 {
+            if let t = activeTouch, t.type == .direct, (touches.first?.timestamp ?? 0) - touchBeganAt < Self.secondFingerDelay { abandonGesture() }
+            return
+        }
         guard activeTouch == nil, let session, let t = touches.first(where: accepts), event?.buttonMask.contains(.secondary) != true else { return }
         if let editor, t.view?.isDescendant(of: editor) == true { return }
         if isMac { becomeFirstResponder() }
@@ -1262,11 +1281,56 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             guard gesture != nil else { return }
         }
         activeTouch = t
+        touchBeganAt = t.timestamp
         // A resting palm or finger must not scroll the page while the Pencil is down.
-        scrollView.panGestureRecognizer.isEnabled = false
-        scrollView.pinchGestureRecognizer?.isEnabled = false
+        // After a finger, a second one still can for a moment (see `ingest`).
+        if t.type != .direct { setScrolling(false) }
         ruler.isMovable = false
         ingest(t, event)
+    }
+
+    private func setScrolling(_ on: Bool) {
+        scrollView.panGestureRecognizer.isEnabled = on
+        scrollView.pinchGestureRecognizer?.isEnabled = on
+    }
+
+    private func fingersDown(_ event: UIEvent?) -> Int {
+        event?.touches(for: contentView)?.filter { $0.type == .direct && $0.phase != .ended && $0.phase != .cancelled }.count ?? 0
+    }
+
+    /// What the first of two fingers did before the other came is taken back.
+    private func abandonGesture() {
+        guard let session else { return }
+        switch gesture {
+        case .ink:
+            session.core.cancelStroke()
+            activeMesh = nil
+            activePage = nil
+            inkGuide = nil
+            ruler.drawnLength = nil
+        case .erase:
+            session.core.endGroup()
+            if hasErased { session.core.undo() }
+            eraserCursor = nil
+        case .transform:
+            selectionDragging = false
+            selectionTransform = .identity
+            session.core.setSelectionTransform(.identity)
+            selectionDirty = true
+            refreshSelection()
+        case .lasso, .area:
+            lassoPath = nil
+            refreshSelection()
+        case .text, nil:
+            draggedText = nil
+        }
+        click = nil
+        gesture = nil
+        activeTouch = nil
+        ruler.isMovable = true
+        session.refreshInfo()
+        pages = session.info.pages
+        render()
     }
 
     /// Style of the ink a tool leaves at this zoom; nil for tools without ink.
@@ -1300,6 +1364,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             snapTried = inkGuide != nil
         case .eraser:
             core.beginGroup()
+            hasErased = false
             let p = pagePoint(t, page: page)
             gesture = .erase(page: page, last: p, partial: tool.eraserPartial, radius: tool.eraserRadius / scrollView.zoomScale)
         case .lasso:
@@ -1384,8 +1449,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
         gesture = nil
         activeTouch = nil
-        scrollView.panGestureRecognizer.isEnabled = true
-        scrollView.pinchGestureRecognizer?.isEnabled = true
+        setScrolling(true)
         ruler.isMovable = true
         session.didEdit()
         pages = session.info.pages
@@ -1394,6 +1458,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     private func ingest(_ t: UITouch, _ event: UIEvent?, predict: Bool = true) {
         guard let session, let gesture else { return }
+        if t.type == .direct, t.timestamp - touchBeganAt > Self.secondFingerDelay, scrollView.panGestureRecognizer.isEnabled { setScrolling(false) }
         var coalesced = event?.coalescedTouches(for: t) ?? []
         if coalesced.isEmpty { coalesced = [t] }
         switch gesture {
@@ -1424,6 +1489,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             self.gesture = .erase(page: page, last: last, partial: partial, radius: radius)
             eraserCursor = (page, last, radius)
             if changed {
+                hasErased = true
                 session.refreshInfo()
                 pages = session.info.pages
             }

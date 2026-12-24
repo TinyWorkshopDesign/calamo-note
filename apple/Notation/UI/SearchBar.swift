@@ -14,7 +14,7 @@ struct SearchBar: View {
     @State private var showingList = false
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: isPhone ? 11 : 14) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search", text: $search.query)
@@ -43,7 +43,7 @@ struct SearchBar: View {
 
             VStack(alignment: .trailing, spacing: 1) {
                 if !status.isEmpty { Text(status).appFont(.subheadline, digits: true) }
-                if let p = search.scanning {
+                if !isPhone, let p = search.scanning {
                     Text("Reading pages \(p.done + 1)/\(p.total)").appFont(.caption1, digits: true)
                 }
             }
@@ -57,14 +57,23 @@ struct SearchBar: View {
                 Button { search.next() } label: { Image(systemName: "chevron.down") }
                     .keyboardShortcut("g", modifiers: .command)
                     .accessibilityLabel("Next Result")
-                Button { showingList = true } label: { Image(systemName: "list.bullet") }
-                    .accessibilityLabel("All Results")
-                    .popover(isPresented: $showingList) { list }
+                // Without results it only takes room from the text.
+                if !isPhone || !search.hits.isEmpty {
+                    Button { showingList = true } label: { Image(systemName: "list.bullet") }
+                        .accessibilityLabel("All Results")
+                        .popover(isPresented: $showingList) { list }
+                }
             }
             .disabled(search.hits.isEmpty)
 
-            Button("Done", action: onClose)
-                .keyboardShortcut(.cancelAction)
+            Group {
+                if isPhone {
+                    Button(action: onClose) { Image(systemName: "xmark") }.accessibilityLabel("Done")
+                } else {
+                    Button("Done", action: onClose)
+                }
+            }
+            .keyboardShortcut(.cancelAction)
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 16)
@@ -105,6 +114,6 @@ struct SearchBar: View {
             .listStyle(.plain)
             .onAppear { if let c = search.current { proxy.scrollTo(c, anchor: .center) } }
         }
-        .frame(minWidth: 380, minHeight: 420)
+        .frame(minWidth: isPhone ? nil : 380, idealWidth: 380, minHeight: isPhone ? nil : 420, idealHeight: 420)
     }
 }

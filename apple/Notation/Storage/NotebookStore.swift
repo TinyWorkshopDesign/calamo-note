@@ -36,7 +36,7 @@ enum StorageLocation: Equatable {
             #if targetEnvironment(macCatalyst)
             return loc("On this Mac")
             #else
-            return loc("On this iPad")
+            return isPhone ? loc("On this iPhone") : loc("On this iPad")
             #endif
         }
     }

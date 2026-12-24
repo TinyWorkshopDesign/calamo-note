@@ -231,7 +231,7 @@ struct TextOptions: View {
             NavigationStack {
                 FontChooser(title: loc("Font"), selection: Binding(get: { look.style.font }, set: { tools.format(.font($0)) }))
             }
-            .frame(minWidth: 320, minHeight: 460)
+            .frame(minWidth: isPhone ? nil : 320, idealWidth: 320, minHeight: isPhone ? nil : 460, idealHeight: 460)
             .onDisappear(perform: onClose)
         }
         .accessibilityLabel("Font")
@@ -270,7 +270,7 @@ private struct TextColors: View {
     var body: some View {
         if other {
             SwatchColorPicker(initial: tools.shownLook.style.color) { tools.format(.color($0)) }
-                .frame(width: 340, height: 520)
+                .popoverSize(width: 340, height: 520)
         } else {
             VStack(spacing: 14) {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(36), spacing: 8), count: 5), spacing: 8) {

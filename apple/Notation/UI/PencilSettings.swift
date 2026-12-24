@@ -89,6 +89,20 @@ enum PencilSettings {
     /// Fingers draw too; scrolling then takes two fingers. (Also the
     /// `-fingerDraws YES` launch argument.)
     static let fingerDrawsKey = "fingerDraws"
+    /// A Pencil has written on this iPhone (the iPhone Duo takes one).
+    static let phonePencilKey = "pencil.usedOnPhone"
+
+    /// Unless it was chosen, fingers write on an iPhone, until a Pencil does.
+    static var fingerDraws: Bool {
+        let d = UserDefaults.standard
+        return d.object(forKey: fingerDrawsKey) == nil ? isPhone && !d.bool(forKey: phonePencilKey) : d.bool(forKey: fingerDrawsKey)
+    }
+
+    static func pencilWasUsed() {
+        guard isPhone, !UserDefaults.standard.bool(forKey: phonePencilKey) else { return }
+        UserDefaults.standard.set(true, forKey: phonePencilKey)
+    }
+
     /// A squeeze released sooner than this is a quick squeeze.
     static let quickSqueeze: TimeInterval = 0.35
 
@@ -115,22 +129,27 @@ struct PencilSettingsMenu: View {
     @AppStorage(PencilSettings.autoDeselectEraserKey) private var autoDeselectEraser = false
     @AppStorage(PencilSettings.shapesKey) private var shapes = true
     @AppStorage(PencilSettings.hoverKey) private var hover = true
-    @AppStorage(PencilSettings.fingerDrawsKey) private var fingerDraws = false
+    @AppStorage(PencilSettings.fingerDrawsKey) private var fingerDraws: Bool?
+    @AppStorage(PencilSettings.phonePencilKey) private var phonePencil = false
     @AppStorage(WritingHand.key) private var hand: String = WritingHand.right.rawValue
 
     var body: some View {
         Menu {
             if !isMac { gestures }
+            if !isMac { handPicker }
+            if !isMac { Divider() }
             Toggle(isOn: $shapes) {
                 Label("Shape Recognition", systemImage: "triangle")
-                Text(isMac ? "Hold the pointer still to straighten lines and shapes" : "Hold the Pencil still to straighten lines and shapes")
+                Text(isMac ? "Hold the pointer still to straighten lines and shapes" : isPhone ? "Hold still to straighten lines and shapes" : "Hold the Pencil still to straighten lines and shapes")
             }
-            Toggle(isOn: $hover) {
-                Label("Hover Preview", systemImage: "circle.dashed")
-                Text(isMac ? "Show the tool tip under the pointer" : "Show the tool tip before the Pencil touches")
+            if !isPhone || phonePencil {
+                Toggle(isOn: $hover) {
+                    Label("Hover Preview", systemImage: "circle.dashed")
+                    Text(isMac ? "Show the tool tip under the pointer" : "Show the tool tip before the Pencil touches")
+                }
             }
             if !isMac {
-                Toggle(isOn: $fingerDraws) {
+                Toggle(isOn: Binding(get: { fingerDraws ?? (isPhone && !phonePencil) }, set: { fingerDraws = $0 })) {
                     Label("Draw with Finger", systemImage: "hand.draw")
                     Text("Scroll and zoom with two fingers")
                 }
@@ -141,26 +160,32 @@ struct PencilSettingsMenu: View {
             }
             if !isMac { Text("Two-finger tap: undo · Three-finger tap: redo") }
         } label: {
-            if isMac { Label("Drawing", systemImage: "scribble") } else { Label("Apple Pencil", systemImage: "applepencil") }
+            if isMac || isPhone { Label("Drawing", systemImage: "scribble") } else { Label("Apple Pencil", systemImage: "applepencil") }
         }
     }
 
     @ViewBuilder
     private var gestures: some View {
-        Picker(selection: $doubleTap) {
-            ForEach(PencilAction.doubleTapChoices) { Label($0.title, systemImage: $0.symbol).tag($0) }
-        } label: {
-            Label("Double Tap", systemImage: "hand.tap")
-            Text(doubleTap.title)
+        // The Pencil of the iPhone Duo has neither.
+        if !isPhone {
+            Picker(selection: $doubleTap) {
+                ForEach(PencilAction.doubleTapChoices) { Label($0.title, systemImage: $0.symbol).tag($0) }
+            } label: {
+                Label("Double Tap", systemImage: "hand.tap")
+                Text(doubleTap.title)
+            }
+            .pickerStyle(.menu)
+            Picker(selection: $squeeze) {
+                ForEach(PencilAction.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+            } label: {
+                Label("Squeeze (Apple Pencil Pro)", systemImage: "hand.pinch")
+                Text(squeeze.title)
+            }
+            .pickerStyle(.menu)
         }
-        .pickerStyle(.menu)
-        Picker(selection: $squeeze) {
-            ForEach(PencilAction.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-        } label: {
-            Label("Squeeze (Apple Pencil Pro)", systemImage: "hand.pinch")
-            Text(squeeze.title)
-        }
-        .pickerStyle(.menu)
+    }
+
+    private var handPicker: some View {
         Picker(selection: $hand) {
             ForEach(WritingHand.allCases) { Text($0.title).tag($0.rawValue) }
         } label: {
@@ -168,7 +193,6 @@ struct PencilSettingsMenu: View {
             Text(WritingHand(rawValue: hand)?.title ?? "")
         }
         .pickerStyle(.menu)
-        Divider()
     }
 }
 
@@ -211,5 +235,31 @@ struct WritingHandSheet: View {
             .frame(width: 150, height: 130)
         }
         .buttonStyle(.bordered)
+    }
+}
+
+/// How fingers write and scroll, shown over the first notebook opened on an iPhone.
+struct FingerHint: View {
+    @AppStorage("hint.fingers") private var wasShown = false
+    @State private var visible = false
+
+    var body: some View {
+        Label("Write with one finger, scroll and zoom with two", systemImage: "hand.draw")
+            .appFont(.subheadline)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+            .barSurface(Capsule())
+            .padding(.horizontal, 16)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(false)
+            .task {
+                guard isPhone, PencilSettings.fingerDraws, !wasShown else { return }
+                withAnimation(.easeOut(duration: 0.2)) { visible = true }
+                try? await Task.sleep(for: .seconds(6))
+                guard !Task.isCancelled else { return }
+                wasShown = true
+                withAnimation(.easeOut(duration: 0.4)) { visible = false }
+            }
     }
 }

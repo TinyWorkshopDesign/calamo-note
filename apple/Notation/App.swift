@@ -65,6 +65,7 @@ extension NotebookSession: Identifiable {}
 ///   -font.interface <font>, -font.folders <font>  e.g. rounded, serif, "Avenir Next"
 ///   -showIcons YES   open the choice of the app icon
 ///   -testIcon <asset>  take that icon
+///   -testSize <w>x<h>,…  on the simulator of an iPad: the window of an iPhone, one size after the other
 ///   -selftest YES     draw synthetic strokes into the opened notebook
 ///   -fingerDraws YES  fingers draw too (simulator has no Pencil); scrolling then needs two fingers
 struct RootView: View {
@@ -84,8 +85,9 @@ struct RootView: View {
     @AppStorage("notation.sidebar") private var showsSidebar = true
     /// In a narrow window, one at a time.
     @State private var compactColumn = NavigationSplitViewColumn.detail
-    /// First launch: ask for the writing hand (skipped by the debug auto-open). The mouse has none.
-    @State private var askHand = !isMac && !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
+    /// First launch: ask for the writing hand (skipped by the debug auto-open). The mouse has none,
+    /// and on an iPhone fingers write: there it is only in the menu.
+    @State private var askHand = !isMac && !isPhone && !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
 
     // In two parts: the compiler gives up on all of it at once.
     var body: some View {
@@ -134,6 +136,7 @@ struct RootView: View {
         } message: {
             Text(openError ?? "")
         }
+        .task { await testSizes() }
         .task {
             #if targetEnvironment(macCatalyst)
             if UserDefaults.standard.bool(forKey: "testService") { await testService() }
@@ -237,6 +240,35 @@ struct RootView: View {
         NSLog("Service on: %d, test library forgotten: %d", service.isOn, d.persistentDomain(forName: domain)?["testLibrary"] == nil)
     }
     #endif
+
+    /// The window takes the sizes given, as when an iPhone Duo is opened and closed.
+    private func testSizes() async {
+        // `-testLandscape YES` turns the simulator of an iPhone on its side.
+        if UserDefaults.standard.bool(forKey: "testLandscape") {
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?
+                .requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+        }
+        // After the first notebook is open.
+        try? await Task.sleep(for: .seconds(1.5))
+        guard !isMac, let sizes = UserDefaults.standard.string(forKey: "testSize"),
+              let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.windows.first }).first,
+              let screen = window.windowScene?.screen.bounds else { return }
+        for (i, size) in sizes.split(separator: ",").enumerated() {
+            let s = size.split(separator: "x").compactMap { Double($0) }
+            guard s.count == 2 else { return }
+            if i > 0 { try? await Task.sleep(for: .seconds(8)) }
+            // The size classes Apple gives for the two displays.
+            let isOpen = min(s[0], s[1]) >= 600
+            window.traitOverrides.userInterfaceIdiom = .phone
+            window.traitOverrides.horizontalSizeClass = isOpen ? .regular : .compact
+            window.traitOverrides.verticalSizeClass = isOpen || s[1] > s[0] ? .regular : .compact
+            window.frame = CGRect(x: (screen.width - s[0]) / 2, y: 0, width: s[0], height: s[1])
+            // `-testEdge <n>`: taken on the right, as by the bars of the system on an iPhone Duo.
+            let edge = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: UserDefaults.standard.double(forKey: "testEdge"))
+            window.rootViewController?.additionalSafeAreaInsets = edge
+            window.rootViewController?.presentedViewController?.additionalSafeAreaInsets = edge
+        }
+    }
 
     private var browser: some View {
         NavigationSplitView(columnVisibility: Binding(get: { showsSidebar ? .all : .detailOnly }, set: { showsSidebar = $0 != .detailOnly }),

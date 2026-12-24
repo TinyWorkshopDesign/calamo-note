@@ -47,7 +47,7 @@ struct NotebookView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let inset = geo.safeAreaInsets.top + BarMetrics.height(width: geo.size.width, searching: searching)
+            let inset = geo.safeAreaInsets.top + BarMetrics.height(geo.size, searching: searching)
             ZStack(alignment: .top) {
                 CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset, title: title,
                                     titleFont: fonts.interface.font(size: 24, weight: .heavy), showsRuler: tools.showsRuler,
@@ -58,7 +58,7 @@ struct NotebookView: View {
                     .overlay { floatingPalette }
                     .ignoresSafeArea()
                 VStack(spacing: BarMetrics.spacing) {
-                    bars(compact: BarMetrics.isCompact(geo.size.width))
+                    bars(geo.size)
                     if searching {
                         SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } },
                                   startsTyping: search.query.isEmpty, onClose: endSearch)
@@ -71,6 +71,7 @@ struct NotebookView: View {
                 PageIndicator(page: shownPage, count: pages.count) { showingPages = true }
                     .padding(.bottom, 8)
             }
+            .overlay(alignment: .bottom) { if isPhone { FingerHint().padding(.bottom, 56) } }
         }
         // Cleared: the next search starts from the page now in view.
         .onChange(of: search.query) { if search.query.isEmpty { search.startPage = shownPage } }
@@ -427,34 +428,38 @@ struct NotebookView: View {
     }
     private var currentPage: PageInfo? { pages.indices.contains(shownPage) ? pages[shownPage] : pages.last }
 
-    private func bars(compact: Bool) -> some View {
-        BarLayout(compact: compact) {
+    private func bars(_ size: CGSize) -> some View {
+        let canSearch = pages.contains(where: \.hasSearchableText), isShort = BarMetrics.isShort(size)
+        let narrow = BarMetrics.narrowTools(size, buttons: isShort ? 3 : canSearch ? 6 : 5)
+        // Beside the tools when they have no line of their own.
+        let searchesInTools = canSearch && (narrow == nil || isShort)
+        return BarLayout(compact: BarMetrics.isCompact(size)) {
             Button(action: onClose) {
                 BarIcon(symbol: "arrow.left").frame(width: BarMetrics.row)
             }
             .accessibilityLabel("Notebooks")
             .barSurface(Circle())
 
-            ToolPanel(tools: tools, scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() }) {
+            ToolPanel(tools: tools, scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() }, narrow: narrow, extraCount: searchesInTools ? 2 : 1) {
                 insertMenu
-                if pages.contains(where: \.hasSearchableText) {
-                    Button { searching ? endSearch() : beginSearch() } label: { BarIcon(symbol: "magnifyingglass") }
-                        .accessibilityLabel("Search")
-                }
+                if searchesInTools { searchButton }
             }
 
             HStack(spacing: 0) {
+                if canSearch, !searchesInTools { searchButton }
                 Button { session.undo() } label: { BarIcon(symbol: "arrow.uturn.backward").opacity(session.info.canUndo ? 1 : 0.3) }
                     .disabled(!session.info.canUndo)
                     .accessibilityLabel("Undo")
                 Button { session.redo() } label: { BarIcon(symbol: "arrow.uturn.forward").opacity(session.info.canRedo ? 1 : 0.3) }
                     .disabled(!session.info.canRedo)
                     .accessibilityLabel("Redo")
-                moreMenu
-                Button(action: addPage) { BarIcon(symbol: "doc.badge.plus") }
-                    .accessibilityLabel("Add Page After")
-                Button { showingPages = true } label: { BarIcon(symbol: "square.on.square") }
-                    .accessibilityLabel("All Pages")
+                moreMenu(withPages: isShort)
+                if !isShort {
+                    Button(action: addPage) { BarIcon(symbol: "doc.badge.plus") }
+                        .accessibilityLabel("Add Page After")
+                    Button { showingPages = true } label: { BarIcon(symbol: "square.on.square") }
+                        .accessibilityLabel("All Pages")
+                }
             }
             .padding(.horizontal, 6)
             .barSurface(Capsule())
@@ -462,6 +467,11 @@ struct NotebookView: View {
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
         .tint(.primary)
+    }
+
+    private var searchButton: some View {
+        Button { searching ? endSearch() : beginSearch() } label: { BarIcon(symbol: "magnifyingglass") }
+            .accessibilityLabel("Search")
     }
 
     private func addPage() {
@@ -516,8 +526,12 @@ struct NotebookView: View {
         }
     }
 
-    private var moreMenu: some View {
+    /// `withPages`: also the pages, that have no button of their own.
+    private func moreMenu(withPages: Bool) -> some View {
         Menu {
+            if withPages {
+                Button { showingPages = true } label: { Label("All Pages", systemImage: "square.on.square") }
+            }
             if let page = currentPage {
                 Section("Page \(shownPage + 1) of \(pages.count)") {
                     Picker(selection: Binding(get: { page.template }, set: { session.setTemplate($0, page: page.id) })) {
@@ -616,7 +630,7 @@ struct ToolPalette: View {
         }
         .popover(item: $editingColor) { edit in
             SwatchColorPicker(initial: edit.rgba) { tools.setColor($0, at: edit.index) }
-                .frame(width: 340, height: 520)
+                .popoverSize(width: 340, height: 520)
         }
         .sheet(isPresented: $customizing) {
             ToolboxEditor(tools: tools)
@@ -953,12 +967,14 @@ struct SelectionMenu: View {
     @ObservedObject var tools: ToolState
     /// Height covered by the bars.
     var top: CGFloat
+    /// Half of the bar, that stays inside the window.
+    private var halfWidth: CGFloat { isPhone ? 190 : 230 }
 
     var body: some View {
         GeometryReader { geo in
             if let f = controller.selectionFrame {
                 bar
-                    .position(x: min(max(f.midX, 230), geo.size.width - 230),
+                    .position(x: min(max(f.midX, halfWidth), max(halfWidth, geo.size.width - halfWidth)),
                               y: f.minY > top + 90 ? f.minY - 60 : min(max(f.maxY + 40, top + 30), geo.size.height - 30))
             } else if let p = controller.pasteOffer {
                 Button {
@@ -978,7 +994,7 @@ struct SelectionMenu: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: isPhone ? 13 : 16) {
             action(loc("Cut"), "scissors") { controller.canvas?.cutSelection() }
             action(loc("Copy"), "doc.on.doc") { controller.canvas?.copySelection() }
             action(loc("Duplicate"), "plus.square.on.square") { controller.canvas?.duplicateSelection() }
