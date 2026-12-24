@@ -13,6 +13,12 @@ pub enum Icon {
     Highlighter,
     Eraser,
     Books,
+    Gear,
+    Lock,
+    LockOpen,
+    Ellipsis,
+    Check,
+    Chevron,
 }
 
 pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -68,6 +74,41 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             closed(&[(8.0, 4.0), (12.0, 4.0), (12.0, 20.0), (8.0, 20.0)]);
             closed(&[(13.5, 5.0), (17.0, 4.0), (20.5, 19.0), (17.0, 20.0)]);
         }
+        // Eight teeth around a ring.
+        Icon::Gear => {
+            let c = p(12.0, 12.0);
+            let points: Vec<Pos2> = (0..48)
+                .map(|i| {
+                    let a = i as f32 / 48.0 * std::f32::consts::TAU;
+                    let tooth = (i / 3) % 2 == 0;
+                    let r = if tooth { 8.6 } else { 6.6 } * k;
+                    c + egui::vec2(a.cos(), a.sin()) * r
+                })
+                .collect();
+            painter.add(Shape::closed_line(points, stroke));
+            painter.circle_stroke(c, 2.8 * k, stroke);
+        }
+        Icon::Lock | Icon::LockOpen => {
+            painter.rect_stroke(egui::Rect::from_min_max(p(5.0, 11.0), p(19.0, 20.5)), 2.0 * k, stroke, egui::StrokeKind::Middle);
+            // Open, the shackle is lifted out of its right side.
+            let (lift, right) = if icon == Icon::LockOpen { (3.0, 7.0) } else { (0.0, 11.0) };
+            let mut arc = vec![(8.0, 11.0)];
+            arc.extend((0..=12).map(|i| {
+                let a = std::f32::consts::PI + i as f32 / 12.0 * std::f32::consts::PI;
+                (12.0 + 4.0 * a.cos(), 7.5 - lift + 4.0 * a.sin())
+            }));
+            arc.push((16.0, right - lift));
+            line(&arc);
+            painter.circle_filled(p(12.0, 15.5), 1.3 * k, color);
+        }
+        Icon::Ellipsis => {
+            painter.circle_stroke(p(12.0, 12.0), 9.0 * k, stroke);
+            for x in [8.0, 12.0, 16.0] {
+                painter.circle_filled(p(x, 12.0), 1.3 * k, color);
+            }
+        }
+        Icon::Check => line(&[(5.0, 12.5), (10.0, 17.5), (19.5, 6.5)]),
+        Icon::Chevron => line(&[(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)]),
     }
 }
 

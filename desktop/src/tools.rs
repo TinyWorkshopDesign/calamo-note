@@ -64,15 +64,32 @@ pub struct Tools {
     /// Cuts strokes instead of removing them whole.
     pub partial: bool,
     choices: [Choice; 4],
+    /// The last that writes, to go back to after the eraser.
+    #[serde(skip)]
+    pub last_ink: Option<Kind>,
 }
 
 impl Default for Tools {
     fn default() -> Tools {
-        Tools { kind: Kind::Pen, pen: 0, partial: true, choices: [Choice { color: 0, size: 1 }; 4] }
+        Tools { kind: Kind::Pen, pen: 0, partial: true, choices: [Choice { color: 0, size: 1 }; 4], last_ink: None }
     }
 }
 
 impl Tools {
+    pub fn choose(&mut self, kind: Kind) {
+        if self.kind != Kind::Eraser {
+            self.last_ink = Some(self.kind);
+        }
+        self.kind = kind;
+    }
+
+    /// From the eraser to the pen used before it.
+    pub fn back_to_ink(&mut self) {
+        if self.kind == Kind::Eraser {
+            self.kind = self.last_ink.unwrap_or(Kind::Pen);
+        }
+    }
+
     pub fn choice(&mut self, kind: Kind) -> &mut Choice {
         &mut self.choices[kind as usize]
     }

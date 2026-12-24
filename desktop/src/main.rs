@@ -10,6 +10,8 @@ mod icons;
 mod lang;
 mod library;
 mod picture;
+mod secure;
+mod settings;
 mod tools;
 mod ui;
 mod window;

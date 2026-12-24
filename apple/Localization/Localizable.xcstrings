@@ -1083,6 +1083,17 @@
         }
       }
     },
+    "Choose the same folder on your other devices, in a place that is kept in sync, to have the same notebooks on all of them." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per avere gli stessi quaderni su tutti i tuoi dispositivi, scegli su ognuno la stessa cartella, in un posto sincronizzato."
+          }
+        }
+      }
+    },
     "Choose the same folder on your other devices, in iCloud Drive or in another place that is kept in sync, to have the same notebooks on all of them." : {
       "localizations" : {
         "it" : {
@@ -3326,6 +3337,17 @@
         }
       }
     },
+    "Notebooks you keep here are encrypted with a password of your choice. They open with it, and no search finds them." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I quaderni che tieni qui sono cifrati con una password scelta da te. Si aprono solo con quella, e nessuna ricerca li trova."
+          }
+        }
+      }
+    },
     "Notebooks you keep here are encrypted with a password of your choice. They open with it, or with %@, and no search finds them." : {
       "localizations" : {
         "it" : {
@@ -5379,6 +5401,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Titoli e contenuti"
+          }
+        }
+      }
+    },
+    "Titles on covers have their own." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I titoli sulle copertine hanno il loro."
           }
         }
       }

@@ -1,6 +1,7 @@
 //! An open notebook on screen: its pages one below the other, and what pens,
 //! mice and fingers do to them.
 
+use crate::config::Drawing;
 use crate::gfx::{Draw, Gfx, GpuMesh, Place};
 use crate::tools::Tools;
 use notation_core::notebook::PageInfo;
@@ -17,6 +18,8 @@ const MOUSE_PRESSURE: f32 = 0.12;
 /// Held still this long (seconds) within so many points, a stroke becomes a clean shape.
 const HOLD: f64 = 0.55;
 const HOLD_REACH: f32 = 3.0;
+/// A second finger this soon after the first means scrolling, not writing (seconds).
+const SECOND_FINGER: f64 = 0.25;
 /// Changes are written to the file once there are none for this long.
 const SAVE_AFTER: f64 = 0.6;
 
@@ -70,6 +73,11 @@ pub struct Canvas {
     /// Pixels covered by the bar.
     pub top: f32,
     gesture: Option<(Source, Gesture)>,
+    /// When the gesture began, and where its pointer was last (pixels).
+    started: f64,
+    last_at: (f32, f32),
+    pub drawing: Drawing,
+    secure: bool,
     fingers: Vec<(usize, (f32, f32))>,
     /// Of the fingers, pixels per second; goes on when they lift.
     speed: (f32, f32),
@@ -95,6 +103,10 @@ impl Canvas {
             pixels: 1.0,
             top: 0.0,
             gesture: None,
+            started: 0.0,
+            last_at: (0.0, 0.0),
+            drawing: Drawing::default(),
+            secure: false,
             fingers: Vec::new(),
             speed: (0.0, 0.0),
             moved: 0.0,
@@ -106,8 +118,14 @@ impl Canvas {
             edited: None,
             error: None,
         };
+        c.secure = notation_core::store::read_manifest(c.notebook.dir()).is_ok_and(|m| m.secure);
         c.refresh();
         c
+    }
+
+    /// Encrypted: it is closed when secure notes lock.
+    pub fn is_secure(&self) -> bool {
+        self.secure
     }
 
     /// After any change to the notebook.
@@ -281,12 +299,24 @@ impl Canvas {
     pub fn press(&mut self, t: Touch, tools: &Tools) {
         self.speed = (0.0, 0.0);
         if let Source::Finger(id) = t.source {
-            // A hand resting on the screen while the pen writes.
-            if self.gesture.is_none() {
-                self.fingers.push((id, (t.x, t.y)));
-                self.moved = t.time;
+            let writes = self.drawing.finger_draws && self.gesture.is_none() && self.fingers.is_empty();
+            if !writes {
+                match self.gesture {
+                    // Two fingers scroll: the first one was not writing.
+                    Some((Source::Finger(first), _)) if t.time - self.started < SECOND_FINGER => {
+                        self.cancel_gesture(t.time);
+                        self.fingers = vec![(first, self.last_at), (id, (t.x, t.y))];
+                        self.moved = t.time;
+                    }
+                    // A hand resting on the screen while the pen writes.
+                    None => {
+                        self.fingers.push((id, (t.x, t.y)));
+                        self.moved = t.time;
+                    }
+                    _ => {}
+                }
+                return;
             }
-            return;
         }
         self.fingers.clear();
         self.hover = None;
@@ -303,18 +333,22 @@ impl Canvas {
             Gesture::Erase { page, last: self.on_page(page, t.x, t.y), radius: tools.eraser() * self.pixels / self.view.scale, partial: tools.partial }
         };
         self.gesture = Some((t.source, gesture));
+        (self.started, self.last_at) = (t.time, (t.x, t.y));
         self.moved(t);
     }
 
     pub fn moved(&mut self, t: Touch) {
         if let Source::Finger(id) = t.source {
-            return self.finger_moved(id, &t);
+            if self.gesture.as_ref().is_none_or(|g| g.0 != t.source) {
+                return self.finger_moved(id, &t);
+            }
         }
         let Some((source, mut gesture)) = self.gesture.take() else {
             self.hover = Some(t);
             return;
         };
         if source == t.source {
+            self.last_at = (t.x, t.y);
             match &mut gesture {
                 Gesture::Ink { page, still, since, .. } => {
                     if (t.x - still.0).hypot(t.y - still.1) > HOLD_REACH * self.pixels {
@@ -336,17 +370,19 @@ impl Canvas {
         self.gesture = Some((source, gesture));
     }
 
-    pub fn release(&mut self, t: Touch) {
-        if let Source::Finger(id) = t.source {
+    /// True if it was erasing.
+    pub fn release(&mut self, t: Touch) -> bool {
+        let is_gesture = self.gesture.as_ref().is_some_and(|g| g.0 == t.source);
+        if let (Source::Finger(id), false) = (t.source, is_gesture) {
             self.fingers.retain(|f| f.0 != id);
             // Held still before lifting: nothing goes on.
             if t.time - self.moved > 0.08 || !self.fingers.is_empty() {
                 self.speed = (0.0, 0.0);
             }
-            return;
+            return false;
         }
-        if self.gesture.as_ref().is_none_or(|g| g.0 != t.source) {
-            return;
+        if !is_gesture {
+            return false;
         }
         // Lifting is not a point of the stroke: its pressure is none.
         match self.gesture.take() {
@@ -359,6 +395,24 @@ impl Canvas {
             Some((_, Gesture::Erase { .. })) => {
                 self.notebook.end_group();
                 self.edited(t.time);
+                return true;
+            }
+            None => {}
+        }
+        false
+    }
+
+    /// What a finger began was the start of scrolling.
+    fn cancel_gesture(&mut self, time: f64) {
+        match self.gesture.take() {
+            Some((_, Gesture::Ink { .. })) => {
+                self.notebook.cancel_stroke();
+                self.active = None;
+                self.active_changed = false;
+            }
+            Some((_, Gesture::Erase { .. })) => {
+                self.notebook.end_group();
+                self.edited(time);
             }
             None => {}
         }
@@ -368,10 +422,10 @@ impl Canvas {
     pub fn leave(&mut self, source: Source, time: f64) {
         self.hover = None;
         match source {
-            Source::Finger(id) => self.fingers.retain(|f| f.0 != id),
             _ if self.gesture.as_ref().is_some_and(|g| g.0 == source) => {
                 self.release(Touch { source, x: 0.0, y: 0.0, pressure: None, altitude: 0.0, azimuth: 0.0, time });
             }
+            Source::Finger(id) => self.fingers.retain(|f| f.0 != id),
             _ => {}
         }
     }
@@ -410,7 +464,7 @@ impl Canvas {
         let mut next: Option<f64> = None;
         let mut wait = |s: f64| next = Some(next.map_or(s, |n: f64| n.min(s)));
         if let Some((_, Gesture::Ink { since, tried, .. })) = &mut self.gesture {
-            if !*tried {
+            if !*tried && self.drawing.shapes {
                 let left = *since + HOLD - time;
                 if left <= 0.0 {
                     *tried = true;
@@ -476,7 +530,7 @@ impl Canvas {
 
     /// Where the pen or the mouse would write: a dot like its ink, or the outline of the eraser.
     fn tip(&self, tools: &Tools) -> Option<(usize, Mesh)> {
-        let t = self.hover?;
+        let t = self.hover.filter(|_| self.drawing.hover || self.gesture.is_some())?;
         let page = self.page_at(t.x, t.y)?;
         let (x, y) = self.on_page(page, t.x, t.y);
         let mut m = Mesh::new();
