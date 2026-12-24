@@ -14,6 +14,81 @@ pub struct Settings {
     /// Folder of the notebooks; none until it is chosen.
     pub library: Option<PathBuf>,
     pub tools: Tools,
+    pub drawing: Drawing,
+    pub fonts: Fonts,
+    pub secure: Secure,
+}
+
+/// How pens, the mouse and fingers write: the Drawing menu of a notebook.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Drawing {
+    /// Held still at the end, a stroke becomes a clean shape.
+    pub shapes: bool,
+    /// The tip of the tool under the pointer.
+    pub hover: bool,
+    /// One finger writes; two scroll and zoom.
+    pub finger_draws: bool,
+    /// Back to the last pen once the eraser was used.
+    pub auto_deselect_eraser: bool,
+}
+
+impl Default for Drawing {
+    fn default() -> Drawing {
+        Drawing { shapes: true, hover: true, finger_draws: false, auto_deselect_eraser: false }
+    }
+}
+
+/// Typefaces of the interface: `""` the system's, `serif`, `monospaced`, or the name of a
+/// family. Folders can also have `interface`, whatever that has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Fonts {
+    pub interface: String,
+    pub folders: String,
+}
+
+pub const SAME_AS_INTERFACE: &str = "interface";
+
+impl Default for Fonts {
+    fn default() -> Fonts {
+        Fonts { interface: String::new(), folders: SAME_AS_INTERFACE.into() }
+    }
+}
+
+impl Fonts {
+    /// Of the folders, as it is to be drawn.
+    pub fn of_folders(&self) -> &str {
+        if self.folders == SAME_AS_INTERFACE { &self.interface } else { &self.folders }
+    }
+}
+
+/// The vault in use, kept here: without it a password chosen before there is any
+/// secure notebook would be forgotten at the first lock.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KnownVault {
+    pub id: String,
+    /// Opens with the password alone (`vault::lock_of`).
+    pub lock: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Secure {
+    pub vault: Option<KnownVault>,
+    /// Seconds after the window is left until secure notes lock by themselves.
+    pub auto_lock: u32,
+}
+
+/// Choices of `auto_lock`, with their names in the catalog of texts.
+pub const AUTO_LOCK: [(u32, &str); 5] =
+    [(0, "Immediately"), (60, "After 1 minute"), (300, "After 5 minutes"), (900, "After 15 minutes"), (3600, "After 1 hour")];
+
+impl Default for Secure {
+    /// As on the Mac: another app is often used beside the note that is open.
+    fn default() -> Secure {
+        Secure { vault: None, auto_lock: 300 }
+    }
 }
 
 pub struct Config {

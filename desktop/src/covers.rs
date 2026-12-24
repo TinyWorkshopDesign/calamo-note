@@ -30,11 +30,15 @@ enum Picture {
 struct Item {
     title: Option<Title>,
     picture: Picture,
+    /// Of the fonts the title was laid out with.
+    fonts: u64,
 }
 
 #[derive(Default)]
 pub struct Covers {
     items: HashMap<String, Item>,
+    /// Counts the times fonts were given to egui: laid out text does not last longer.
+    fonts: u64,
 }
 
 /// Only photos and designs of newer versions show the first page instead.
@@ -57,18 +61,26 @@ impl Covers {
     pub fn show(&mut self, painter: &Painter, rect: Rect, e: &Entry, title: &str, jobs: &Sender<Job>) {
         let width = (rect.width() * painter.pixels_per_point()).round() as usize;
         let key = key(e, title, width);
+        let fonts = self.fonts;
         let item = self.items.entry(key.clone()).or_insert_with(|| {
             let cover = e.info.cover.clone();
             if is_drawn(&cover) {
                 let title = Title::fit(painter, title, &cover, rect.width());
                 let job = Job::Cover { key, cover, notebook: e.info.id.clone(), width, title: title.as_ref().map(Title::units) };
                 let _ = jobs.send(job);
-                Item { title, picture: Picture::Asked }
+                Item { title, picture: Picture::Asked, fonts }
             } else {
                 let _ = jobs.send(Job::FirstPage { key, dir: e.dir.clone() });
-                Item { title: None, picture: Picture::Asked }
+                Item { title: None, picture: Picture::Asked, fonts }
             }
         });
+        // The same fonts, but their glyphs are elsewhere now.
+        if item.fonts != fonts {
+            item.fonts = fonts;
+            if item.title.is_some() {
+                item.title = Title::fit(painter, title, &e.info.cover, rect.width());
+            }
+        }
         let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         match &item.picture {
             Picture::Asked | Picture::Missing => {
@@ -130,9 +142,14 @@ impl Covers {
         item.picture = Picture::Page { id, shape: page.0 / page.1 };
     }
 
+    /// Fonts were given to egui again.
+    pub fn fonts_changed(&mut self) {
+        self.fonts += 1;
+    }
+
     /// Forgets those of notebooks that changed or are no longer there.
     pub fn keep(&mut self, library: &Library, title: impl Fn(&Entry) -> String, renderer: &mut egui_wgpu::Renderer) {
-        let keys: Vec<String> = library.notebooks.iter().map(|e| key(e, &title(e), 0)).collect();
+        let keys: Vec<String> = library.notebooks.iter().chain(&library.secure).map(|e| key(e, &title(e), 0)).collect();
         // Whatever their width.
         let plain = |k: &str| -> String { k.split(' ').filter(|p| p.parse::<usize>().is_err()).collect::<Vec<_>>().join(" ") };
         let keys: std::collections::HashSet<String> = keys.iter().map(|k| plain(k)).collect();
@@ -174,7 +191,7 @@ impl Title {
         let designs = cover::catalog();
         let design = designs.iter().find(|d| d.id == cover.design)?;
         let label = if cover.label.is_empty() { design.label } else { cover.label.trim_end_matches("-round") };
-        let family = if design.group == "simple" && !matches!(label, "slip" | "plate") { fonts::bold() } else { fonts::serif() };
+        let family = if design.group == "simple" && !matches!(label, "slip" | "plate") { fonts::sans_bold() } else { fonts::serif() };
         let cover = vec2(width, width * TALL);
         let unit = width / WIDTH;
         let sides = |(w, h): (f32, f32)| {

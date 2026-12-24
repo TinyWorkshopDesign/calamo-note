@@ -1,16 +1,20 @@
 //! The app without its window: what is open, what pointers and keys do, and each frame.
 
 use crate::canvas::{Canvas, Source, Touch};
-use crate::config::Config;
+use crate::config::{Config, Fonts};
+use crate::fonts::FontBook;
+use crate::secure::{self, Done};
 use crate::covers::Covers;
 use crate::gfx::{Gfx, Overlay};
+use crate::lang::{tr, tr_args};
 use crate::library::{self, Entry, Job, Library, News};
 use crate::tools::Kind;
-use crate::{fonts, ui};
+use crate::{settings, ui};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use notation_core::Notebook;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +61,8 @@ pub struct App {
     pub covers: Covers,
     /// The one shown in the list; "" for all.
     pub folder: String,
+    /// Secure Notes are shown in place of a folder.
+    pub shows_secure: bool,
     pub canvas: Option<Canvas>,
     pub menu: Option<PageMenu>,
     /// The title being written.
@@ -66,6 +72,26 @@ pub struct App {
     /// A folder chosen in the dialog of the system.
     pub chosen: (Sender<PathBuf>, Receiver<PathBuf>),
     pub error: Option<String>,
+    pub fonts: FontBook,
+    fonts_given: Option<Fonts>,
+    /// The window of the settings, when it is open.
+    pub settings: Option<settings::View>,
+    /// Typed in the forms of secure notes.
+    pub form: settings::PasswordForm,
+    /// Asks for a new password (`Some(true)`: in place of the present one).
+    pub password_sheet: Option<bool>,
+    /// Asks for the password of notebooks still locked.
+    pub unlock_sheet: bool,
+    /// A folder chosen for the notebooks, waiting for an answer: copy them there?
+    pub moving_to: Option<PathBuf>,
+    /// Notebooks copied so far, of how many.
+    pub copying: Option<(usize, usize)>,
+    /// Something runs apart: a password is tried or set.
+    pub busy: bool,
+    tasks: (Sender<Done>, Receiver<Done>),
+    wake: Arc<dyn Fn() + Send + Sync>,
+    /// When the window was left, for secure notes to lock.
+    left_at: Option<f64>,
     events: Vec<Event>,
     pub modifiers: Modifiers,
     routes: HashMap<u64, Route>,
@@ -87,12 +113,13 @@ fn id_of(source: Source) -> u64 {
 
 impl App {
     /// `wake` is called, from another thread, when there is something new to show.
-    pub fn new(gfx: Gfx, config: Config, wake: impl Fn() + Send + 'static) -> Result<App, String> {
+    pub fn new(gfx: Gfx, config: Config, wake: impl Fn() + Send + Sync + 'static) -> Result<App, String> {
         let ctx = egui::Context::default();
-        ctx.set_fonts(fonts::load().ok_or("There are no fonts on this system.")?);
+        let fonts = FontBook::new().ok_or("There are no fonts on this system.")?;
         ui::set_style(&ctx);
         let renderer = egui_wgpu::Renderer::new(&gfx.device, gfx.format, Default::default());
-        let (jobs, news) = library::start(config.settings.device.clone(), wake);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let (jobs, news) = library::start(config.settings.device.clone(), { let wake = wake.clone(); move || wake() });
         let mut app = App {
             ctx,
             renderer,
@@ -104,12 +131,25 @@ impl App {
             loading: false,
             covers: Covers::default(),
             folder: String::new(),
+            shows_secure: false,
             canvas: None,
             menu: None,
             renaming: None,
             typed_library: "~/Notation".into(),
             chosen: std::sync::mpsc::channel(),
             error: None,
+            fonts,
+            fonts_given: None,
+            settings: None,
+            form: Default::default(),
+            password_sheet: None,
+            unlock_sheet: false,
+            moving_to: None,
+            copying: None,
+            busy: false,
+            tasks: std::sync::mpsc::channel(),
+            wake,
+            left_at: None,
             events: Vec::new(),
             modifiers: Modifiers::default(),
             routes: HashMap::new(),
@@ -138,8 +178,193 @@ impl App {
         self.config.settings.library = Some(root.to_owned());
         self.save_settings();
         self.folder.clear();
+        self.shows_secure = false;
         self.library = Library::default();
         self.watch(root.to_owned());
+    }
+
+    /// A folder chosen in the settings: the notebooks can be copied there first.
+    pub fn choose_library(&mut self, root: &Path) {
+        let Some(now) = self.config.settings.library.clone() else { return self.use_library(root) };
+        let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b) || a == b;
+        if same(&now, root) {
+            return;
+        }
+        if library::packages(&now).is_empty() {
+            self.use_library(root);
+        } else {
+            self.moving_to = Some(root.to_owned());
+        }
+    }
+
+    /// How many notebooks would be taken along to another folder.
+    pub fn movable(&self) -> usize {
+        self.config.settings.library.as_deref().map_or(0, |r| library::packages(r).len())
+    }
+
+    /// The answer about `moving_to`.
+    pub fn move_library(&mut self, copies: bool) {
+        let Some(to) = self.moving_to.take() else { return };
+        let (Some(from), true) = (self.config.settings.library.clone(), copies) else { return self.use_library(&to) };
+        if let Err(e) = std::fs::create_dir_all(&to) {
+            self.error = Some(tr_args("This folder can not be used: %@", &[&e.to_string()]));
+            return;
+        }
+        self.close();
+        self.copying = Some((0, self.movable()));
+        let (device, tell, wake) = (self.config.settings.device.clone(), self.tasks.0.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let outcome = library::copy_all(&from, &to, &device, |done, count| {
+                let _ = tell.send(Done::Copying(done, count));
+                wake();
+            });
+            let _ = tell.send(Done::Copied { to, outcome });
+            wake();
+        });
+    }
+
+    /// Runs apart from the window, and tells when it is done.
+    fn run(&mut self, job: impl FnOnce() -> Done + Send + 'static) {
+        self.busy = true;
+        let (tell, wake) = (self.tasks.0.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let _ = tell.send(job());
+            wake();
+        });
+    }
+
+    // MARK: - Secure notes
+
+    pub fn secure_state(&self) -> secure::State {
+        secure::state(&self.library, self.config.settings.secure.vault.as_ref())
+    }
+
+    pub fn unlock(&mut self) {
+        if self.busy || self.form.password.is_empty() {
+            return;
+        }
+        let job = secure::unlock(&self.library, self.config.settings.secure.vault.as_ref(), &self.form.password);
+        self.run(job);
+    }
+
+    /// The first password, or (`change`) another in place of the present one.
+    pub fn set_password(&mut self, change: bool) {
+        if self.busy || !self.form.is_ready(change) {
+            return;
+        }
+        let job: Box<dyn FnOnce() -> Done + Send> = if change {
+            Box::new(secure::change(&self.form.old, &self.form.password, self.library.secure.iter().map(|e| e.dir.clone()).collect()))
+        } else {
+            Box::new(secure::make(&self.form.password))
+        };
+        self.run(job);
+    }
+
+    fn unlocked(&mut self) {
+        let vaults = notation_core::vault::unlocked_vaults();
+        let id = if vaults.len() == 1 { vaults.first().cloned() } else { secure::vault_in_use(&self.library) };
+        if let Some(known) = id.as_deref().and_then(secure::known) {
+            self.config.settings.secure.vault = Some(known);
+        }
+        let _ = self.jobs.send(Job::Secure);
+    }
+
+    /// Closes what is secure and forgets the keys.
+    pub fn lock(&mut self) {
+        if notation_core::vault::unlocked_vaults().is_empty() {
+            return;
+        }
+        if self.canvas.as_ref().is_some_and(|c| c.is_secure()) {
+            self.close();
+        }
+        secure::lock();
+        self.form = Default::default();
+        (self.unlock_sheet, self.left_at) = (false, None);
+        self.library.secure.clear();
+        let _ = self.jobs.send(Job::Secure);
+    }
+
+    /// Secure notes do not stay unlocked once none of them is on the screen.
+    fn lock_if_not_shown(&mut self) {
+        let in_settings = self.settings.as_ref().is_some_and(|s| s.shows_secure());
+        let shown = self.canvas.as_ref().map_or(self.shows_secure, |c| c.is_secure()) || in_settings || self.password_sheet.is_some();
+        if !shown && !self.busy {
+            self.lock();
+        }
+    }
+
+    /// Forgets a password that no notebook has, for another to be chosen.
+    pub fn forget_unused_vault(&mut self) {
+        if self.library.locked.is_empty() && self.library.secure.is_empty() {
+            self.config.settings.secure.vault = None;
+            secure::lock();
+        }
+    }
+
+    pub fn create_secure(&mut self) {
+        let (Some(root), Some(vault)) = (self.config.settings.library.clone(), secure::vault_in_use(&self.library)) else { return };
+        match library::create(&root, &self.config.settings.device, "", "", Some(&vault)) {
+            Ok(nb) => self.show(nb),
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    /// The window was left or came back: secure notes lock some time after.
+    pub fn focused(&mut self, focused: bool) {
+        self.left_at = if focused { None } else { Some(self.time) };
+    }
+
+    fn take_tasks(&mut self) {
+        while let Ok(done) = self.tasks.1.try_recv() {
+            match done {
+                Done::Unlocked(opened) => {
+                    self.busy = false;
+                    self.form.password.clear();
+                    if opened {
+                        self.form.problem = None;
+                        self.unlock_sheet = false;
+                        self.unlocked();
+                    } else {
+                        self.form.problem = Some(tr("This is not the password."));
+                    }
+                }
+                Done::VaultMade(made) => {
+                    self.busy = false;
+                    match made.map(|id| secure::known(&id)) {
+                        Ok(known) => {
+                            self.config.settings.secure.vault = known;
+                            self.form = Default::default();
+                            self.password_sheet = None;
+                            let _ = self.jobs.send(Job::Secure);
+                        }
+                        Err(why) => self.form.problem = Some(why),
+                    }
+                }
+                Done::PasswordChanged(changed) => {
+                    self.busy = false;
+                    match changed {
+                        Ok(()) => {
+                            self.form = Default::default();
+                            self.password_sheet = None;
+                            self.unlocked();
+                        }
+                        Err(why) => self.form.problem = Some(why),
+                    }
+                }
+                Done::Copying(done, count) => self.copying = Some((done, count)),
+                Done::Copied { to, outcome } => {
+                    self.copying = None;
+                    if let Some(reason) = outcome.reason {
+                        self.error = Some(match outcome.failed {
+                            0 => reason,
+                            1 => tr_args("A notebook stayed where it was, nothing is lost: %@", &[&reason]),
+                            n => tr_args("%lld notebooks stayed where they were, nothing is lost: %@", &[&n.to_string(), &reason]),
+                        });
+                    }
+                    self.use_library(&to);
+                }
+            }
+        }
     }
 
     fn save_settings(&mut self) {
@@ -161,8 +386,11 @@ impl App {
     }
 
     pub fn create(&mut self) {
+        if self.shows_secure {
+            return self.create_secure();
+        }
         let Some(root) = self.config.settings.library.clone() else { return };
-        match library::create(&root, &self.config.settings.device, "", &self.folder) {
+        match library::create(&root, &self.config.settings.device, "", &self.folder, None) {
             Ok(nb) => self.show(nb),
             Err(e) => self.error = Some(e.to_string()),
         }
@@ -177,6 +405,11 @@ impl App {
             c.save();
             self.error = c.error.take().or(self.error.take());
             let _ = self.jobs.send(Job::Look);
+            // Secure notes always lock when one is closed.
+            if c.is_secure() {
+                drop(c);
+                self.lock();
+            }
         }
     }
 
@@ -240,13 +473,18 @@ impl App {
             Some(Route::Nothing) => {}
             Some(Route::Page) => {
                 let tools = &self.config.settings.tools;
+                let mut erased = false;
                 if let Some(c) = &mut self.canvas {
                     match phase {
                         Phase::Down => c.press(t, tools),
                         Phase::Move => c.moved(t),
-                        Phase::Up => c.release(t),
+                        Phase::Up => erased = c.release(t),
                         Phase::Gone => c.leave(t.source, t.time),
                     }
+                }
+                // The other end of the pen is an eraser of its own, and leaves the tool as it was.
+                if erased && t.source != Source::Eraser && self.config.settings.drawing.auto_deselect_eraser {
+                    self.config.settings.tools.back_to_ink();
                 }
             }
             // Near, without touching.
@@ -276,12 +514,16 @@ impl App {
 
     /// The pen came near: the fingers already on the page are its hand.
     fn lift_fingers(&mut self, time: f64) {
+        let mut lifted = Vec::new();
         for (id, route) in &mut self.routes {
             if *id >= 2 && *route == Route::Page {
                 *route = Route::Nothing;
+                lifted.push(Source::Finger((*id - 2) as usize));
             }
         }
         if let Some(c) = &mut self.canvas {
+            // Also one that was writing.
+            lifted.into_iter().for_each(|f| c.leave(f, time));
             c.drop_fingers();
             c.leave(Source::Mouse, time);
         }
@@ -366,6 +608,14 @@ impl App {
 
     fn shortcut(&mut self, key: Key) -> bool {
         let (ctrl, shift, time) = (self.modifiers.ctrl, self.modifiers.shift, self.time);
+        if ctrl && key == Key::Comma && self.config.settings.library.is_some() {
+            self.close();
+            self.settings = Some(settings::View::default());
+            return true;
+        }
+        if key == Key::Escape && (self.settings.is_some() || self.password_sheet.is_some() || self.unlock_sheet || self.moving_to.is_some()) {
+            return false;
+        }
         if self.canvas.is_none() {
             if ctrl && key == Key::N {
                 self.create();
@@ -384,10 +634,10 @@ impl App {
             (true, Key::Minus) => c.zoom_by(0.8, c.middle()),
             (true, Key::Num0) => c.show_whole_width(),
             (true, Key::W) => self.close(),
-            (false, Key::P) => tools.kind = Kind::Pen,
-            (false, Key::B) => tools.kind = Kind::Pencil,
-            (false, Key::H) => tools.kind = Kind::Highlighter,
-            (false, Key::E) => tools.kind = Kind::Eraser,
+            (false, Key::P) => tools.choose(Kind::Pen),
+            (false, Key::B) => tools.choose(Kind::Pencil),
+            (false, Key::H) => tools.choose(Kind::Highlighter),
+            (false, Key::E) => tools.choose(Kind::Eraser),
             (false, Key::ArrowDown) => c.pan(0.0, -60.0 * self.pixels),
             (false, Key::ArrowUp) => c.pan(0.0, 60.0 * self.pixels),
             (false, Key::ArrowLeft) => c.pan(60.0 * self.pixels, 0.0),
@@ -406,7 +656,11 @@ impl App {
     fn take_news(&mut self) {
         while let Ok(news) = self.news.try_recv() {
             match news {
-                News::Library(library) => {
+                News::Library(mut library) => {
+                    // Read before it was locked.
+                    if notation_core::vault::unlocked_vaults().is_empty() {
+                        library.secure.clear();
+                    }
                     self.covers.keep(&library, ui::title, &mut self.renderer);
                     self.library = library;
                     self.loading = false;
@@ -424,19 +678,44 @@ impl App {
             }
         }
         while let Ok(root) = self.chosen.1.try_recv() {
-            self.use_library(&root);
+            self.choose_library(&root);
+        }
+        self.take_tasks();
+    }
+
+    /// Fonts as chosen in the settings, given to egui again when they change.
+    fn give_fonts(&mut self) {
+        let wanted = &self.config.settings.fonts;
+        let samples = self.settings.as_ref().is_some_and(|s| s.lists_fonts());
+        if samples && !self.fonts.has_samples() {
+            self.fonts.add_samples();
+            self.fonts_given = None;
+        }
+        if self.fonts_given.as_ref() != Some(wanted) {
+            self.ctx.set_fonts(self.fonts.definitions(wanted));
+            self.fonts_given = Some(wanted.clone());
+            self.covers.fonts_changed();
         }
     }
 
     /// Still reading or drawing what the window shows.
     pub fn is_waiting(&self) -> bool {
-        self.loading || self.covers.is_waiting()
+        self.loading || self.covers.is_waiting() || self.busy || self.copying.is_some()
     }
 
     /// `pixels`: per point.
     pub fn frame(&mut self, target: &wgpu::TextureView, size: (u32, u32), pixels: f32, time: f64) -> Next {
         (self.pixels, self.time) = (pixels, time);
         self.take_news();
+        self.give_fonts();
+        let mut wait = None;
+        if secure::State::Unlocked == self.secure_state() {
+            match self.left_at.map(|at| at + self.config.settings.secure.auto_lock as f64 - time) {
+                Some(left) if left <= 0.0 => self.lock(),
+                Some(left) => wait = Some(left),
+                None => self.lock_if_not_shown(),
+            }
+        }
         let screen = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32) / pixels);
         let mut input = egui::RawInput {
             screen_rect: Some(screen),
@@ -447,11 +726,13 @@ impl App {
             ..Default::default()
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(pixels);
-        let mut wait = None;
         if let Some(c) = &mut self.canvas {
             c.top = self.bar_height * pixels;
+            c.drawing = self.config.settings.drawing.clone();
             c.resize((size.0 as f32, size.1 as f32), pixels);
-            wait = c.tick(time);
+            if let Some(w) = c.tick(time) {
+                wait = Some(wait.map_or(w, |v: f64| v.min(w)));
+            }
         }
         let ctx = self.ctx.clone();
         let mut output = ctx.run_ui(input, |ui| ui::show(self, ui));

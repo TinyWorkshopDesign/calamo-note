@@ -332,13 +332,17 @@ impl ApplicationHandler for Shell {
                     app.text(text.to_string());
                 }
             }
-            WindowEvent::Focused(false) => {
+            WindowEvent::Focused(focused) => {
+                let time = self.time();
+                let app = &mut self.shown.as_mut().unwrap().app;
+                app.time = time;
+                app.focused(focused);
                 // Changes are safe before something else is done.
-                if let Some(c) = self.shown.as_mut().unwrap().app.canvas.as_mut().filter(|c| !c.is_busy()) {
+                if let Some(c) = app.canvas.as_mut().filter(|c| !focused && !c.is_busy()) {
                     c.save();
                 }
             }
-            WindowEvent::ThemeChanged(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true) | WindowEvent::Occluded(false) => {}
+            WindowEvent::ThemeChanged(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {}
             _ => return,
         }
         let s = self.shown.as_mut().unwrap();

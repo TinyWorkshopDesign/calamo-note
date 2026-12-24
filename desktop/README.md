@@ -20,8 +20,16 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 - Opens notebooks, draws paper, ink and text boxes; writes with the four pens, the
   pencil and the highlighter; erases parts of strokes or whole ones; undoes and redoes;
   adds, turns and deletes pages; makes notebooks and renames them.
-- Not yet: imported documents (PDF), writing text boxes, the lasso, secure notebooks,
-  search, moving and deleting notebooks, choosing covers and papers, photo covers.
+- Settings (the gear, or Ctrl+,): the folder of the notebooks, which can be copied to
+  another one; the password of secure notes, the time after which they lock once the
+  window is left; the fonts of the interface and of the folders.
+- Secure Notes: notebooks encrypted with that password, listed while unlocked. They lock
+  when one is closed or their list is left.
+- The menu of a notebook (⋯): shape recognition, the tip under the pointer, writing with
+  one finger (two then scroll and zoom), back to the last pen after erasing.
+- Not yet: imported documents (PDF), writing text boxes, the lasso, making notebooks
+  secure or not, search and assistants, moving and deleting notebooks, choosing covers
+  and papers, photo covers.
 
 | | |
 | --- | --- |
@@ -35,6 +43,7 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 | P, B, H, E | pen, pencil, highlighter, eraser |
 | Page Up, Page Down, Home, End, arrows | move |
 | Ctrl+W | back to the list |
+| Ctrl+, | settings |
 
 The tool in use shows its other options when it is chosen again.
 
@@ -49,9 +58,11 @@ computer writes: it must not be copied to another one.
 | `app.rs` | what is open and where pointers go: the page or the interface; each frame |
 | `canvas.rs` | an open notebook: view, writing, erasing, saving, what to draw |
 | `gfx.rs`, `ink.wgsl` | meshes of the core drawn with wgpu |
-| `library.rs` | a thread that reads the folder and draws covers |
+| `library.rs` | a thread that reads the folder and draws covers; copying it elsewhere |
+| `secure.rs` | the password of secure notes, unlocking and locking |
+| `settings.rs` | the window of the settings, and the questions it asks |
 | `covers.rs` | covers in the list, with their titles |
-| `ui.rs`, `icons.rs`, `fonts.rs` | the interface, with the fonts of the system |
+| `ui.rs`, `icons.rs`, `fonts.rs` | the interface, with the fonts of the system or those chosen |
 | `lang.rs` | texts, from the catalog in `apple/Localization` |
 | `picture.rs` | the app without a window, for tests |
 

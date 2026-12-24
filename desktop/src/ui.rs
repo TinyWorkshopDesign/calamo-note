@@ -6,12 +6,14 @@ use crate::covers::TALL;
 use crate::icons::{self, Icon};
 use crate::lang::{tr, tr_count};
 use crate::library::Entry;
+use crate::secure::State;
+use crate::settings::{self, Screen};
 use crate::tools::{KINDS, Kind, PENS, Tools};
 use egui::{Align2, Color32, FontId, Frame, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use notation_core::text::TextAlign;
 use std::path::PathBuf;
 
-const ACCENT: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
+pub const ACCENT: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
 /// Width of a cover, points.
 const CARD: f32 = 150.0;
 
@@ -53,6 +55,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     } else {
         library(app, ui);
     }
+    settings::show(app, ui);
     if let Some(error) = app.error.clone().or(app.canvas.as_ref().and_then(|c| c.error.clone())) {
         egui::Area::new(egui::Id::unique("error")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -24.0)).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
             bubble(ui).show(ui, |ui| {
@@ -88,7 +91,7 @@ fn line(ui: &Ui, at: egui::Pos2, width: f32, text: &str, font: FontId, color: Co
 }
 
 /// A square button with a drawing.
-fn icon_button(ui: &mut Ui, icon: Icon, name: &str, enabled: bool, selected: bool) -> Response {
+pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, enabled: bool, selected: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(38.0), if enabled { Sense::click() } else { Sense::hover() });
     let color = if selected { Color32::WHITE } else { ui.visuals().text_color() };
     if selected {
@@ -103,7 +106,7 @@ fn icon_button(ui: &mut Ui, icon: Icon, name: &str, enabled: bool, selected: boo
 
 // MARK: - Where the notebooks are
 
-fn typed_path(text: &str) -> PathBuf {
+pub fn typed_path(text: &str) -> PathBuf {
     match text.trim().strip_prefix("~/") {
         Some(rest) => config::home().join(rest),
         None => PathBuf::from(text.trim()),
@@ -126,16 +129,15 @@ fn welcome(app: &mut App, ui: &mut Ui) {
             if ui.add_enabled(path.is_absolute(), egui::Button::selectable(true, tr("Use This Folder"))).clicked() || enter && path.is_absolute() {
                 app.use_library(&path);
             }
-            choose_folder(app, ui);
+            if cfg!(target_os = "linux") && ui.button(tr("Choose Folder…")).clicked() {
+                pick_folder(app, ui);
+            }
         });
     });
 }
 
 /// Opens the dialog of the system, on those where it can be opened beside the window.
-fn choose_folder(app: &App, ui: &mut Ui) {
-    if !cfg!(target_os = "linux") || !ui.button(tr("Choose Folder…")).clicked() {
-        return;
-    }
+pub fn pick_folder(app: &App, ui: &Ui) {
     #[cfg(target_os = "linux")]
     {
         let (chosen, ctx) = (app.chosen.0.clone(), ui.ctx().clone());
@@ -163,10 +165,17 @@ fn library(app: &mut App, ui: &mut Ui) {
         egui::Panel::left("folders").resizable(false).exact_size(230.0).frame(Frame::new().fill(fill).inner_margin(12)).show(ui, |ui| sidebar(app, ui));
     }
     egui::CentralPanel::default().frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(Margin::symmetric(24, 16))).show(ui, |ui| {
+        if app.shows_secure {
+            return secure_notes(app, ui, wide);
+        }
         ui.horizontal(|ui| {
-            let name = if app.folder.is_empty() { tr("Notebooks") } else { app.folder.replace('/', " › ") };
-            ui.label(RichText::new(name).heading().family(crate::fonts::bold()));
+            let (name, family) = if app.folder.is_empty() { (tr("Notebooks"), crate::fonts::bold()) } else { (app.folder.replace('/', " › "), crate::fonts::folders_bold()) };
+            ui.label(RichText::new(name).heading().family(family));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                settings_button(app, ui);
+                if !wide && icon_button(ui, Icon::Lock, &tr("Secure Notes"), true, false).clicked() {
+                    app.shows_secure = true;
+                }
                 if icon_button(ui, Icon::Plus, &tr("New Notebook"), true, false).clicked() {
                     app.create();
                 }
@@ -184,56 +193,156 @@ fn library(app: &mut App, ui: &mut Ui) {
                 };
             });
         }
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            // Room for the outline of the first row.
-            ui.add_space(6.0);
-            let gap = 26.0;
-            let columns = (((ui.available_width() + gap) / (CARD + gap)) as usize).max(1);
-            for row in entries.chunks(columns) {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for e in row {
-                        card(app, ui, e);
-                    }
-                });
-                ui.add_space(18.0);
-            }
-            if app.library.secure > 0 {
-                ui.label(RichText::new(tr_count("Secure notebooks that can not be opened here yet: %lld", app.library.secure)).small().weak());
-            }
-        });
+        grid(app, ui, &entries);
     });
 }
 
+fn settings_button(app: &mut App, ui: &mut Ui) {
+    if icon_button(ui, Icon::Gear, &tr("Settings"), true, false).clicked() {
+        app.settings = Some(settings::View::default());
+    }
+}
+
+fn grid(app: &mut App, ui: &mut Ui, entries: &[Entry]) {
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        // Room for the outline of the first row.
+        ui.add_space(6.0);
+        let gap = 26.0;
+        let columns = (((ui.available_width() + gap) / (CARD + gap)) as usize).max(1);
+        for row in entries.chunks(columns) {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for e in row {
+                    card(app, ui, e);
+                }
+            });
+            ui.add_space(18.0);
+        }
+    });
+}
+
+/// The secure notebooks: a password is chosen, then asked for, then they are listed.
+fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
+    let state = app.secure_state();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(tr("Secure Notes")).heading().family(crate::fonts::bold()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            settings_button(app, ui);
+            if !wide && icon_button(ui, Icon::Books, &tr("Notebooks"), true, false).clicked() {
+                app.shows_secure = false;
+            }
+            if state == State::Unlocked {
+                if icon_button(ui, Icon::LockOpen, &tr("Lock Now"), true, false).clicked() {
+                    app.lock();
+                }
+                if icon_button(ui, Icon::Plus, &tr("New Secure Notebook"), true, false).clicked() {
+                    app.create_secure();
+                }
+            }
+        });
+    });
+    ui.add_space(10.0);
+    match state {
+        State::None => {
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() * 0.22);
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
+                icons::draw(ui.painter(), rect, Icon::Lock, ui.visuals().weak_text_color());
+                ui.add_space(8.0);
+                ui.label(RichText::new(tr("No Secure Notes")).size(20.0).family(crate::fonts::bold()));
+                ui.add_space(4.0);
+                ui.set_max_width(420.0);
+                ui.label(RichText::new(tr("Notebooks you keep here are encrypted with a password of your choice. They open with it, and no search finds them.")).weak());
+                ui.add_space(14.0);
+                if ui.add(egui::Button::new(RichText::new(tr("Choose a Password…")).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                    app.form = Default::default();
+                    app.password_sheet = Some(false);
+                }
+            });
+        }
+        State::Locked => {
+            ui.add_space(ui.available_height() * 0.12);
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(420.0);
+                settings::unlock_form(app, ui);
+            });
+        }
+        State::Unlocked => {
+            let others = app.library.locked.len();
+            if others > 0 {
+                Frame::new().fill(ui.visuals().faint_bg_color.gamma_multiply(2.0)).corner_radius(12).inner_margin(12).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(if others == 1 { tr("A notebook has another password.") } else { tr_count("%lld notebooks have another password.", others) });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button(tr("Unlock…")).clicked() {
+                                app.form = Default::default();
+                                app.unlock_sheet = true;
+                            }
+                        });
+                    });
+                });
+                ui.add_space(10.0);
+            }
+            let entries = app.library.secure.clone();
+            if entries.is_empty() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.25);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
+                    icons::draw(ui.painter(), rect, Icon::LockOpen, ui.visuals().weak_text_color());
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(tr("No Secure Notes")).size(20.0).family(crate::fonts::bold()));
+                    ui.add_space(14.0);
+                    if ui.add(egui::Button::new(RichText::new(tr("New Secure Notebook")).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                        app.create_secure();
+                    }
+                });
+            }
+            grid(app, ui, &entries);
+        }
+    }
+}
+
 fn sidebar(app: &mut App, ui: &mut Ui) {
-    let row = |ui: &mut Ui, name: &str, depth: usize, count: usize, selected: bool, color: Option<Color32>| {
+    let row = |ui: &mut Ui, name: &str, depth: usize, count: usize, selected: bool, look: Result<Color32, Icon>| {
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
         if selected || response.hovered() {
             ui.painter().rect_filled(rect, 9.0, if selected { ui.visuals().widgets.active.weak_bg_fill } else { ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6) });
         }
         let left = rect.left() + 10.0 + depth as f32 * 18.0;
         let icon = Rect::from_center_size(pos2(left + 11.0, rect.center().y), Vec2::splat(22.0));
-        match color {
-            Some(c) => icons::folder(ui.painter(), icon, c),
-            None => icons::draw(ui.painter(), icon, Icon::Books, ACCENT),
-        }
+        let family = match look {
+            Ok(c) => {
+                icons::folder(ui.painter(), icon, c);
+                crate::fonts::folders()
+            }
+            Err(drawing) => {
+                icons::draw(ui.painter(), icon, drawing, ACCENT);
+                egui::FontFamily::Proportional
+            }
+        };
         let text = ui.visuals().text_color();
-        line(ui, pos2(left + 32.0, rect.center().y - 9.0), rect.right() - 34.0 - left - 32.0, name, FontId::proportional(15.0), text);
-        ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, count, FontId::proportional(12.0), text.gamma_multiply(0.5));
+        line(ui, pos2(left + 32.0, rect.center().y - 9.0), rect.right() - 34.0 - left - 32.0, name, FontId::new(15.0, family), text);
+        if count > 0 {
+            ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, count, FontId::proportional(12.0), text.gamma_multiply(0.5));
+        }
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, name));
         response.clicked()
     };
     let count = |folder: &str| app.library.notebooks.iter().filter(|e| e.info.folder == folder || e.info.folder.strip_prefix(folder).is_some_and(|r| r.starts_with('/'))).count();
     let mut chosen = None;
-    if row(ui, &tr("Notebooks"), 0, app.library.notebooks.len(), app.folder.is_empty(), None) {
+    if row(ui, &tr("Notebooks"), 0, app.library.notebooks.len(), app.folder.is_empty() && !app.shows_secure, Err(Icon::Books)) {
         chosen = Some(String::new());
+    }
+    let unlocked = app.secure_state() == State::Unlocked;
+    let secure_count = if unlocked { app.library.secure.len() } else { 0 };
+    if row(ui, &tr("Secure Notes"), 0, secure_count, app.shows_secure, Err(if unlocked { Icon::LockOpen } else { Icon::Lock })) {
+        app.shows_secure = true;
     }
     egui::Panel::bottom("place").frame(Frame::NONE).show_separator_line(false).show(ui, |ui| {
         let place = app.config.settings.library.as_deref().map(config::short).unwrap_or_default();
-        ui.label(RichText::new(&place).small().weak());
-        if ui.button(tr("Choose Another Folder…")).clicked() {
-            app.typed_library = place;
-            app.config.settings.library = None;
+        let link = egui::Button::new(RichText::new(&place).small().weak()).frame(false).truncate();
+        if ui.add(link).on_hover_text(tr("Notebooks Folder")).clicked() {
+            app.settings = Some(settings::View::on(Screen::Folder));
         }
     });
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -242,13 +351,14 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
             ui.label(RichText::new(tr("Folders")).small().weak());
         }
         for f in &app.library.folders {
-            if row(ui, f.name(), f.depth(), count(&f.path), app.folder == f.path, Some(color_of(&f.color))) {
+            if row(ui, f.name(), f.depth(), count(&f.path), app.folder == f.path && !app.shows_secure, Ok(color_of(&f.color))) {
                 chosen = Some(f.path.clone());
             }
         }
     });
     if let Some(folder) = chosen {
         app.folder = folder;
+        app.shows_secure = false;
     }
 }
 
@@ -298,6 +408,8 @@ fn notebook(app: &mut App, ui: &mut Ui) {
                         app.canvas.as_mut().into_iter().for_each(|c| c.undo(back, time));
                     }
                 }
+                ui.separator();
+                more(app, ui);
             });
         });
     });
@@ -309,18 +421,72 @@ fn notebook(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// The menu of the notebook: renaming it, and how pens, the mouse and fingers write.
+fn more(app: &mut App, ui: &mut Ui) {
+    let button = icon_button(ui, Icon::Ellipsis, &tr("More"), true, false);
+    let mut renames = false;
+    egui::Popup::menu(&button).gap(12.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_width(300.0);
+        if ui.add(egui::Button::new(tr("Rename…")).frame_when_inactive(false)).clicked() {
+            renames = true;
+            ui.close();
+        }
+        ui.separator();
+        ui.label(RichText::new(tr("Drawing")).small().weak());
+        let d = &mut app.config.settings.drawing;
+        for (on, name, note) in [
+            (&mut d.shapes, "Shape Recognition", "Hold the pointer still to straighten lines and shapes"),
+            (&mut d.hover, "Hover Preview", "Show the tool tip under the pointer"),
+            (&mut d.finger_draws, "Draw with Finger", "Scroll and zoom with two fingers"),
+            (&mut d.auto_deselect_eraser, "Auto-Deselect Eraser", "Back to the last pen after erasing"),
+        ] {
+            toggle(ui, on, &tr(name), &tr(note));
+        }
+    });
+    if renames {
+        app.renaming = app.canvas.as_ref().map(|c| c.title.clone());
+        ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::unique("rename now"), true));
+    }
+}
+
+/// A choice that is on or off, with what it does under its name.
+fn toggle(ui: &mut Ui, on: &mut bool, name: &str, note: &str) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 8.0, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
+    }
+    if response.clicked() {
+        *on = !*on;
+    }
+    let text = ui.visuals().text_color();
+    ui.painter().text(rect.left_center() + vec2(8.0, -1.0), Align2::LEFT_BOTTOM, name, FontId::proportional(15.0), text);
+    line(ui, rect.left_center() + vec2(8.0, 2.0), rect.width() - 70.0, note, FontId::proportional(11.5), text.gamma_multiply(0.55));
+    // A switch.
+    let track = Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(36.0, 20.0));
+    let t = ui.ctx().animate_bool(response.id, *on);
+    let off = ui.visuals().widgets.inactive.bg_fill;
+    ui.painter().rect_filled(track, 10.0, egui::lerp(egui::Rgba::from(off)..=egui::Rgba::from(ACCENT), t));
+    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 10.0..=track.right() - 10.0, t), track.center().y), 8.0, Color32::WHITE);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, name));
+}
+
 fn name(app: &mut App, ui: &mut Ui) {
     let Some(c) = &mut app.canvas else { return };
     let shown = if c.title.is_empty() { tr("Untitled") } else { c.title.clone() };
     let short: String = if shown.chars().count() > 22 { shown.chars().take(21).chain(['…']).collect() } else { shown };
     let button = ui.add(egui::Button::new(RichText::new(short).family(crate::fonts::bold())).frame(false)).on_hover_text(tr("Rename"));
+    // From the menu of the notebook.
+    let asked = ui.ctx().memory_mut(|m| m.data.remove_temp::<bool>(egui::Id::unique("rename now"))).unwrap_or(false);
+    if asked {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
+    }
     if button.clicked() {
         app.renaming = Some(c.title.clone());
     }
     egui::Popup::menu(&button).gap(12.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         let text = app.renaming.get_or_insert_default();
         let field = ui.add(egui::TextEdit::singleline(text).hint_text(tr("Title")).desired_width(260.0).margin(Margin::symmetric(10, 8)));
-        if button.clicked() {
+        if button.clicked() || asked {
             field.request_focus();
         }
         if field.changed() {
@@ -346,7 +512,7 @@ fn tools(app: &mut App, ui: &mut Ui, wide: bool) {
         let was = tools.kind == kind;
         let button = icon_button(ui, icon, &tr(kind.name()), true, was);
         if button.clicked() {
-            tools.kind = kind;
+            tools.choose(kind);
         }
         // Touched again, it shows what else there is.
         if (matches!(kind, Kind::Pen | Kind::Eraser) || !wide) && was {
@@ -479,8 +645,8 @@ fn texts(app: &App, ui: &Ui) {
             let family = match text.font.as_str() {
                 "serif" => crate::fonts::serif(),
                 "monospaced" => egui::FontFamily::Monospace,
-                _ if text.bold => crate::fonts::bold(),
-                _ => egui::FontFamily::Proportional,
+                _ if text.bold => crate::fonts::sans_bold(),
+                _ => crate::fonts::sans(),
             };
             let [r, g, b, a] = text.color.rgba();
             let size = text.size as f32 / 100.0 * k;
