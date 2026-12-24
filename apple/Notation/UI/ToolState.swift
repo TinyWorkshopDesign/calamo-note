@@ -205,6 +205,17 @@ final class ToolState: ObservableObject {
         kind = slot.kind
     }
 
+    /// Its button was tapped. The options of the tool in use open and close; where fingers write
+    /// on an iPhone they open with the tool, and close with the first line.
+    func tapped(_ slot: ToolSlot) {
+        if slot.id == selectedID {
+            showsOptions.toggle()
+        } else {
+            select(id: slot.id)
+            if isPhone, PencilSettings.fingerDraws { showsOptions = true }
+        }
+    }
+
     /// Selects the current tool if it is of this kind, else the first of the kind.
     func select(_ k: ToolKind) {
         if kind == k { return }

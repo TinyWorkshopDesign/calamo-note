@@ -346,6 +346,8 @@ for Notation alone in the system settings.
   zoom, and undo with a tap. A second finger soon after the first takes back the mark
   that one left. When a Pencil writes (iPhone Duo), fingers go back to scrolling; Draw
   with Finger, in the menu of the notebook, decides for good.
+- While fingers write, a tool opens its options as soon as it is chosen; the first line
+  closes them.
 - What depends on the room asks the window, never the model: an iPhone Duo goes from a
   narrow display to a wide one with the notebook open. Under 720 points the tools have a
   line of their own; where they do not fit in one piece, tools and options are as wide
@@ -437,7 +439,9 @@ for Notation alone in the system settings.
   or the eraser outline, follows the Pencil before it touches (can be turned off).
 
 Size presets are sizes on screen: a stroke started at 3x zoom is a third as
-wide on the page, for precise corrections (the eraser works the same way).
+wide on the page, for precise corrections (the eraser works the same way). What a finger
+writes on an iPhone has the same width on the page at any zoom, as there one always zooms in
+to write.
 Pencil grain scales with the stroke width.
 
 All width and opacity curves are in `core/notation-core/src/ink.rs`.
