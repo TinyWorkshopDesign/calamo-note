@@ -35,6 +35,8 @@ struct SecureNotesView: View {
                 if store.isLoaded { introduction } else { Color.clear }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { Rectangle().fill(.theme(\.background)).ignoresSafeArea() }
         .navigationTitle(isMac ? actions.notebookTitle ?? loc("Secure Notes") : loc("Secure Notes"))
         .barTitleFont()
         .toolbar { if isUnlocked { tools } }
@@ -309,7 +311,7 @@ struct NewPasswordSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 if isChange { Section { SecureField("Current Password", text: $old).textContentType(.password) } }
                 Section {
                     SecureField("Password", text: $password).textContentType(.newPassword)
@@ -468,7 +470,7 @@ struct SecureSettingsView: View {
     @State private var problem: String?
 
     var body: some View {
-        Form {
+        ThemedForm {
             switch store.secureState {
             case .none:
                 Section {

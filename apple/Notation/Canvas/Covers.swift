@@ -95,6 +95,9 @@ enum Covers {
 
     static let aspectRatio: CGFloat = 540.0 / 750.0
 
+    /// Designs with a drawing, proposed for new notebooks. Their titles have serifs.
+    static let motifs = ["rosette", "waves", "orbit", "leaf"]
+
     static func design(_ id: String) -> CoverDesign? { catalog.first { $0.id == id } }
 
     /// Label in use, whether chosen or the design's own.
@@ -109,7 +112,7 @@ enum Covers {
     /// nil if the design is not known or the picture is not there (yet). Thread safe.
     static func image(_ cover: CoverInfo, title: String, notebook: String?, photo: URL? = nil, width: Int) -> CGImage? {
         guard !cover.isFirstPage else { return nil }
-        let serif = label(of: cover) == .slip || label(of: cover) == .plate || design(cover.design).map { $0.group != .simple } == true
+        let serif = motifs.contains(cover.design) || label(of: cover) == .slip || label(of: cover) == .plate || design(cover.design).map { $0.group != .simple } == true
         let layout = TitleLayout(title, cover: cover, serif: serif, width: CGFloat(width))
         let size = layout?.fraction ?? NtTitleSize(width: 0, height: 0)
         let raw: UnsafeMutablePointer<NtCoverImage>?
@@ -339,11 +342,14 @@ struct CoverDraft: Equatable {
     var photo: URL?
 
     private static let nextKey = "notation.nextCover"
-    /// Cover proposed for a new notebook: plain, a different color each time.
+    /// Cover proposed for a new notebook: another drawing and color each time.
     static var next: CoverDraft {
-        guard let plain = Covers.catalog.first, !plain.variants.isEmpty else { return CoverDraft() }
-        let i = UserDefaults.standard.integer(forKey: nextKey)
-        return CoverDraft(cover: CoverInfo(design: plain.id, color: plain.variants[i % plain.variants.count].color))
+        let motifs = Covers.motifs.compactMap(Covers.design), i = UserDefaults.standard.integer(forKey: nextKey)
+        guard !motifs.isEmpty else { return CoverDraft() }
+        let design = motifs[i % motifs.count]
+        guard !design.variants.isEmpty else { return CoverDraft() }
+        // So that every drawing gets every color in the end.
+        return CoverDraft(cover: CoverInfo(design: design.id, color: design.variants[(i + i / 12) % design.variants.count].color))
     }
 
     static func advance() {

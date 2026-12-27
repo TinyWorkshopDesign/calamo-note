@@ -49,6 +49,19 @@ struct ToolSlot: Codable, Identifiable, Equatable {
         }
     }
 
+    /// Drawn for the app; types of pen without a drawing of their own have a symbol of the system.
+    var glyph: String? {
+        switch kind {
+        case .pen: return penType == .pen ? "GlyphPen" : nil
+        case .pencil: return "GlyphPencil"
+        case .highlighter: return "GlyphHighlighter"
+        case .eraser: return "GlyphEraser"
+        case .lasso: return "GlyphLasso"
+        case .select: return "GlyphSelect"
+        case .text: return "GlyphText"
+        }
+    }
+
     var title: String {
         switch kind {
         case .pen: return penType.title
@@ -406,6 +419,12 @@ final class ToolState: ObservableObject {
             if kind == .text { return format(.color(colors[newValue])) }
             current.color = colors[newValue]
         }
+    }
+
+    /// Writes in a color that is not one of the swatches, which stay as they are.
+    var ink: UInt32 {
+        get { kind == .text ? shownLook.style.color : current.color }
+        set { if kind == .text { format(.color(newValue)) } else { current.color = newValue } }
     }
 
     /// Replaces swatch `index` of the current kind with `rgba` (alpha set per
