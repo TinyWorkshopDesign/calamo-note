@@ -208,8 +208,20 @@ impl Document {
 
     pub fn apply(&mut self, op: &Op) {
         let id = op.id();
+        let mut hidden = None;
         for change in &op.changes {
             self.apply_change(change, &id);
+            if let Change::SetPageVisible { page, visible: false } = change {
+                hidden = self.page_index.get(page).copied().or(hidden);
+            }
+        }
+        // Concurrent deletions can each be valid locally but hide every page
+        // together. In total log order keep the last page, including its ink.
+        // Check the whole operation so a grouped replacement stays atomic.
+        if let Some(i) = hidden {
+            if self.pages[i].visible.stamp == id && !self.pages.iter().any(|p| p.visible.value) {
+                self.pages[i].visible.value = true;
+            }
         }
     }
 

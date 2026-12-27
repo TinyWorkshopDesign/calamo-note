@@ -150,6 +150,8 @@ pub struct App {
     /// A list of fonts is open: each is written in itself.
     pub lists_fonts: bool,
     pub finding: Option<Finding>,
+    search_generation: u64,
+    searching: bool,
     finder: (Sender<crate::library_search::Job>, Receiver<crate::library_search::News>),
     /// Files chosen in the dialogs of the system.
     pub files: (Sender<crate::files::Chosen>, Receiver<crate::files::Chosen>),
@@ -176,7 +178,6 @@ pub struct Finding {
     pub query: String,
     /// The query the results are for.
     asked: String,
-    generation: u64,
     pub found: Vec<crate::library_search::Found>,
     /// Notebooks read, of how many; None once done.
     pub progress: Option<(usize, usize)>,
@@ -213,6 +214,8 @@ impl App {
             lists_fonts: false,
             finding: None,
             finder,
+            search_generation: 0,
+            searching: false,
             files: std::sync::mpsc::channel(),
             working: None,
             documents,
@@ -237,7 +240,7 @@ impl App {
             renaming: None,
             typed_library: "~/Notation".into(),
             chosen: std::sync::mpsc::channel(),
-            error: None,
+            error: crate::library_search::remove_old_index().err().map(|e| format!("Could not clear the old document index: {e}")),
             fonts,
             fonts_given: None,
             settings: None,
@@ -437,33 +440,45 @@ impl App {
         }
     }
 
+    fn clear_search_index(&mut self) {
+        if !self.searching { return; }
+        self.searching = false;
+        self.search_generation += 1;
+        if let Some(f) = &mut self.finding {
+            f.asked.clear();
+            f.found.clear();
+            f.progress = None;
+        }
+        let _ = self.finder.0.send(crate::library_search::Job {
+            generation: self.search_generation, query: String::new(), notebooks: Vec::new(),
+        });
+    }
+
     /// Searches again when the query changed, and takes what was found.
     fn take_found(&mut self) {
         use crate::library_search::{Job, News};
-        let notebooks: Vec<crate::library_search::Searched> = self
-            .library
-            .listed()
-            .map(|e| crate::library_search::Searched { dir: e.dir.clone(), title: e.info.title.clone(), modified: e.info.modified, secure: e.vault.is_some() })
-            .collect();
-        let Some(f) = &mut self.finding else {
+        if self.finding.as_ref().is_none_or(|f| f.query.trim().is_empty()) {
+            self.clear_search_index();
             while self.finder.1.try_recv().is_ok() {}
             return;
-        };
+        }
+        let Some(f) = &mut self.finding else { return };
         if f.query.trim() != f.asked {
+            let notebooks: Vec<_> = self.library.listed()
+                .map(|e| crate::library_search::Searched { dir: e.dir.clone(), title: e.info.title.clone(), modified: e.info.modified, secure: e.vault.is_some() })
+                .collect();
             f.asked = f.query.trim().to_string();
-            f.generation += 1;
+            self.search_generation += 1;
+            self.searching = true;
             f.found.clear();
-            f.progress = None;
-            if !f.asked.is_empty() {
-                f.progress = Some((0, notebooks.len()));
-                let _ = self.finder.0.send(Job { generation: f.generation, query: f.asked.clone(), notebooks });
-            }
+            f.progress = Some((0, notebooks.len()));
+            let _ = self.finder.0.send(Job { generation: self.search_generation, query: f.asked.clone(), notebooks });
         }
         while let Ok(news) = self.finder.1.try_recv() {
             match news {
-                News::Found { generation, found } if generation == f.generation => f.found.push(found),
-                News::Progress { generation, done, total } if generation == f.generation => f.progress = Some((done, total)),
-                News::Done { generation } if generation == f.generation => f.progress = None,
+                News::Found { generation, found } if generation == self.search_generation => f.found.push(found),
+                News::Progress { generation, done, total } if generation == self.search_generation => f.progress = Some((done, total)),
+                News::Done { generation } if generation == self.search_generation => f.progress = None,
                 _ => {}
             }
         }
@@ -620,6 +635,7 @@ impl App {
                     }
                 }
                 Done::Converted(done) => {
+                    self.clear_search_index();
                     self.busy = false;
                     if let Err(why) = done {
                         self.error = Some(why);
@@ -1089,6 +1105,7 @@ impl App {
         while let Ok(news) = self.news.try_recv() {
             match news {
                 News::Library(mut library) => {
+                    self.clear_search_index();
                     // Read before it was locked.
                     if notation_core::vault::unlocked_vaults().is_empty() {
                         library.lock();
