@@ -1,7 +1,7 @@
 import PhotosUI
 import SwiftUI
 
-/// A cover drawn in the background.
+/// A cover drawn in the background, or what the theme shows for it.
 struct CoverView: View {
     var cover: CoverInfo
     var title: String
@@ -13,6 +13,7 @@ struct CoverView: View {
     var sketchFirst = false
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.appTheme) private var theme
     @State private var image: CGImage?
 
     private struct Key: Equatable {
@@ -20,6 +21,14 @@ struct CoverView: View {
     }
 
     var body: some View {
+        if LeonardoCover.suits(cover, theme: theme) {
+            LeonardoCover(title: title).frame(width: width)
+        } else {
+            drawn
+        }
+    }
+
+    private var drawn: some View {
         Group {
             if let image {
                 Image(decorative: image, scale: displayScale).resizable()
@@ -42,6 +51,88 @@ struct CoverView: View {
             }.value
             if !Task.isCancelled { image = drawn }
         }
+    }
+}
+
+/// The motifs where a cover is too small for its cloth, its title and all of the lines: after the
+/// small versions in `assets/calamo-v2/covers`.
+struct MiniCover: View {
+    var cover: CoverInfo
+    var width: CGFloat
+
+    /// Whether the cover has one, and is to be shown so small.
+    static func suits(_ cover: CoverInfo, width: CGFloat) -> Bool { width < 80 && Covers.motifs.contains(cover.design) }
+
+    var body: some View {
+        let color = (Covers.design(cover.design)?.variants).flatMap { all in all.first { $0.color == cover.color } ?? all.first }?.rgba ?? 0x135954FF
+        Canvas { ctx, size in
+            let whole = CGRect(origin: .zero, size: size)
+            ctx.fill(Path(whole), with: .color(Color(rgba: color)))
+            let fold: [Gradient.Stop] = [.init(color: .black.opacity(0.27), location: 0), .init(color: .black.opacity(0), location: 0.04),
+                                         .init(color: .black.opacity(0.2), location: 0.07), .init(color: .white.opacity(0.13), location: 0.08),
+                                         .init(color: .white.opacity(0), location: 0.11)]
+            ctx.fill(Path(whole), with: .linearGradient(Gradient(stops: fold), startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
+            ctx.scaleBy(x: size.width / 540, y: size.width / 540)
+            ctx.fill(Path(CGRect(x: 464, y: 0, width: 27, height: 750)), with: .color(Color(rgb: 0x141718).opacity(0.36)))
+            ctx.translateBy(x: 0, y: 30)
+            ctx.scaleBy(x: 3, y: 3)
+            ctx.stroke(Self.lines(cover.design), with: .color(Color(rgb: 0xFFF1CE)), style: StrokeStyle(lineWidth: 2.8, lineJoin: .round))
+        }
+        .frame(width: width, height: width / Covers.aspectRatio)
+        .clipShape(CoverShape(size: width))
+        .shadow(color: .black.opacity(0.22), radius: width / 40, y: width / 70)
+    }
+
+    /// One in three of the lines, on a grid of 180 x 230.
+    private static func lines(_ design: String) -> Path {
+        var out = Path()
+        func turned(_ path: Path, _ degrees: Double, about c: CGPoint) {
+            out.addPath(path, transform: CGAffineTransform(translationX: c.x, y: c.y).rotated(by: degrees * .pi / 180).translatedBy(x: -c.x, y: -c.y))
+        }
+        for i in stride(from: 0, to: 15, by: 3) {
+            let j = Double(i)
+            switch design {
+            case "rosette": turned(Path(ellipseIn: CGRect(x: 28, y: 89, width: 120, height: 50)), 12 * j, about: CGPoint(x: 88, y: 114))
+            case "orbit": turned(Path(CGRect(x: 45, y: 71, width: 87, height: 87)), 4 * j, about: CGPoint(x: 89, y: 114))
+            case "waves":
+                let y = 65 + 7 * j
+                out.move(to: CGPoint(x: 25, y: y))
+                out.addQuadCurve(to: CGPoint(x: 87, y: y - 8), control: CGPoint(x: 60, y: y - 62))
+                out.addQuadCurve(to: CGPoint(x: 155, y: y - 18), control: CGPoint(x: 114, y: y + 46))
+            default:
+                out.move(to: CGPoint(x: 89, y: 184))
+                out.addQuadCurve(to: CGPoint(x: 90, y: 40), control: CGPoint(x: 15 + 10 * j, y: 120))
+                out.addQuadCurve(to: CGPoint(x: 89, y: 184), control: CGPoint(x: 170 - 9 * j, y: 100))
+            }
+        }
+        return out
+    }
+}
+
+/// What the Leonardo theme shows for a cover the app gave and nobody chose. It is not one of the
+/// covers that can be saved.
+struct LeonardoCover: View {
+    var title: String
+
+    static func suits(_ cover: CoverInfo, theme: AppTheme) -> Bool { theme == .leonardo && cover.isGiven }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, isMini = w < 80
+            Image(isMini ? "LeonardoCoverMini" : "LeonardoCover").resizable()
+                .overlay(alignment: .bottom) {
+                    if !isMini {
+                        Text(title).font(.custom("Georgia-Bold", fixedSize: w * 0.07)).lineLimit(2).multilineTextAlignment(.center)
+                            .foregroundStyle(Color(rgb: 0x573419))
+                            .frame(maxWidth: w * 0.71)
+                            .padding(.bottom, w * 0.06)
+                            .offset(x: -w * 0.011)
+                    }
+                }
+                .clipShape(CoverShape(size: w))
+        }
+        .aspectRatio(Covers.aspectRatio, contentMode: .fit)
+        .shadow(color: .black.opacity(0.13), radius: 4, y: 3)
     }
 }
 
@@ -146,16 +237,17 @@ struct CoverChooser: View {
     }
 
     private func setLabel(_ label: CoverLabel, round: Bool) {
+        draft.cover.automatic = false
         draft.cover.label = label.rawValue + (round && label.hasCorners ? CoverLabel.round : "")
     }
 
     private var designs: some View {
         ForEach(Covers.catalog.filter { $0.group == tab.group }) { d in
             let selected = d.id == draft.cover.design
-            let cover = selected ? draft.cover : CoverInfo(design: d.id, color: color(for: d))
+            let cover = selected ? draft.cover.chosen : CoverInfo(design: d.id, color: color(for: d))
             Button {
                 // Lifting the finger after a long press is not a choice.
-                if !selected, zoomed == nil { draft = CoverDraft(cover: cover) }
+                if !selected || draft.cover.automatic, zoomed == nil { draft = CoverDraft(cover: cover) }
             } label: {
                 item(d.name, selected: selected) { CoverView(cover: cover, title: title, notebook: notebook, width: 84) }
             }
@@ -220,6 +312,7 @@ struct CoverChooser: View {
         return HStack(spacing: 14) {
             ForEach(design.variants) { v in
                 Button {
+                    draft.cover.automatic = false
                     draft.cover.color = v.color
                 } label: {
                     Circle()

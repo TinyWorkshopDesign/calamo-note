@@ -20,7 +20,8 @@ final class Thumbnails: @unchecked Sendable {
 
     /// Changes whenever the picture in the list can look different.
     static func key(_ info: NotebookInfo) -> String {
-        if !info.cover.isFirstPage { return "cover|\(info.cover.json)|\(info.title)" }
+        // The first page takes the place of a design this version does not know.
+        if info.cover.isPhoto || Covers.design(info.cover.design) != nil { return "cover|\(info.cover.json)|\(info.title)" }
         guard let p = info.pages.first else { return "empty" }
         return "\(p.id)|\(p.template.rawValue)|\(p.strokeCount)|\(info.modified)|\(info.pages.count)|\(p.paper.width)x\(p.paper.height)|\(p.paper.color)"
     }

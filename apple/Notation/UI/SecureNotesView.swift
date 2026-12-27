@@ -36,7 +36,7 @@ struct SecureNotesView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { Rectangle().fill(.theme(\.background)).ignoresSafeArea() }
+        .themedScreen()
         .navigationTitle(isMac ? actions.notebookTitle ?? loc("Secure Notes") : loc("Secure Notes"))
         .barTitleFont()
         .toolbar { if isUnlocked { tools } }

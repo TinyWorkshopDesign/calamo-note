@@ -114,7 +114,7 @@ struct NotebookListView: View {
         Group {
             if search.isActive { results } else { content }
         }
-        .background { Rectangle().fill(.theme(\.background)).ignoresSafeArea() }
+        .themedScreen()
         // They would not be seen among the favorites.
         .listDrop(isTargeted: $filesOver, files: place == .favorites ? nil : { store.take($0, into: folder ?? "") })
         .searchable(text: $search.query, isPresented: $searchShown, prompt: "Titles and contents")
@@ -252,18 +252,18 @@ struct NotebookListView: View {
     private var content: some View {
         let folders = folders, notebooks = notebooks
         ScrollView {
+            if place == .main, let location = store.location {
+                Label(location.title, systemImage: location.symbol)
+                    .appFont(.subheadline)
+                    .foregroundStyle(.theme(\.secondary))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 4)
+            }
             if place == .main, selection == nil, let last = store.recents.first(where: { !$0.isSecure && !$0.info.pages.isEmpty }) {
                 ResumeCard(notebook: last) { openFound(last.url, FoundText(query: "", pageID: $0, hit: "")) }
                     .contextMenu { notebookMenu(last) }
                     .padding(.horizontal, isPhone ? 20 : 28)
-                    .padding(.top, 8)
-            }
-            if place == .main, let location = store.location {
-                Label(location.title, systemImage: location.symbol)
-                    .appFont(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 28)
                     .padding(.top, 4)
             }
             if let folder {
@@ -705,6 +705,7 @@ struct NotebookCard: View {
     var showsCreated = false
     /// nil when not selecting.
     var isSelected: Bool?
+    @Environment(\.appTheme) private var theme
 
     private var date: Date { showsCreated ? notebook.info.createdDate : notebook.info.modifiedDate }
 
@@ -759,7 +760,9 @@ struct NotebookCard: View {
 
     @ViewBuilder
     private var picture: some View {
-        if notebook.showsCover, let image = notebook.thumbnail {
+        if LeonardoCover.suits(notebook.info.cover, theme: theme) {
+            LeonardoCover(title: notebook.title)
+        } else if notebook.showsCover, let image = notebook.thumbnail {
             Image(uiImage: image)
                 .resizable()
                 .aspectRatio(Covers.aspectRatio, contentMode: .fit)
@@ -879,6 +882,22 @@ struct NewNotebookSheet: View {
             ThemedForm {
                 TextField("Title", text: $title)
                 Section("Cover") {
+                    // As the list will show it.
+                    Group {
+                        if cover.cover.isFirstPage {
+                            TemplatePreview(template: template)
+                                .frame(width: 120, height: 120 / Covers.aspectRatio)
+                                .background(.white)
+                                .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                        } else {
+                            CoverView(cover: cover.cover, title: name, photo: cover.photo, width: 120)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .accessibilityElement()
+                    .accessibilityLabel("Cover")
+                    .accessibilityIdentifier("coverPreview")
                     CoverChooser(draft: $cover, title: name)
                 }
                 Section("Paper") {
