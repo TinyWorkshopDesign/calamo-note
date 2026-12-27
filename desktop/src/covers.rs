@@ -1,6 +1,7 @@
 //! Covers of the notebooks in the list: drawn by the core, with the title written
 //! here, or the first page. Also pages shown small, to go on writing and in the search.
 
+use crate::cover_art;
 use crate::fonts;
 use crate::gfx::{Draw, Gfx, Place};
 use crate::library::{Entry, FirstPage, Job, Library};
@@ -55,9 +56,16 @@ pub fn is_drawn(cover: &Cover) -> bool {
     cover::catalog().iter().any(|d| d.id == cover.design)
 }
 
+/// Whether the winch of the theme Leonardo is shown instead of this cover.
+fn has_winch(c: &Cover) -> bool {
+    crate::theme::now().sepia && cover_art::is_given(c)
+}
+
 fn key(e: &Entry, title: &str, width: usize) -> String {
     let c = &e.info.cover;
-    if is_drawn(c) {
+    if has_winch(c) {
+        format!("{} winch {width} {title}", e.info.id)
+    } else if is_drawn(c) {
         format!("{} {} {} {} {width} {title}", e.info.id, c.design, c.color, c.label)
     } else {
         let page = e.info.pages.first();
@@ -66,16 +74,35 @@ fn key(e: &Entry, title: &str, width: usize) -> String {
     }
 }
 
+/// The edge of the pages, that shows under a cover, and its shadow.
+fn pages_under(painter: &Painter, rect: Rect) {
+    let edge = rect.width() / 75.0;
+    painter.rect_filled(rect.translate(vec2(0.0, 2.0 * edge)), cover_art::corners(rect.width()), Color32::from_black_alpha(70));
+    painter.rect_filled(rect.translate(vec2(0.0, 1.4 * edge)), cover_art::corners(rect.width()), Color32::from_rgb(0xFF, 0xF7, 0xE0));
+}
+
 impl Covers {
     /// Shows the cover of a notebook in `rect`; asks for it if it is not there yet.
     /// `on_pages`: the families text boxes can be written in.
     pub fn show(&mut self, painter: &Painter, rect: Rect, e: &Entry, title: &str, jobs: &Sender<Job>, on_pages: &BTreeSet<String>) {
+        let winch = has_winch(&e.info.cover);
+        if cover_art::is_small(rect.width()) && (winch || crate::actions::MOTIFS.contains(&e.info.cover.design.as_str())) {
+            pages_under(painter, rect);
+            if winch {
+                cover_art::winch(painter, rect);
+            } else {
+                cover_art::small_motif(painter, rect, &e.info.cover);
+            }
+            return;
+        }
+        // The title goes over the winch where it is under a motif.
+        let cover = if winch { Cover { design: crate::actions::MOTIFS[0].into(), ..Default::default() } } else { e.info.cover.clone() };
         let width = (rect.width() * painter.pixels_per_point()).round() as usize;
         let key = key(e, title, width);
         let fonts = self.fonts;
         let item = self.items.entry(key.clone()).or_insert_with(|| {
-            let cover = e.info.cover.clone();
             if is_drawn(&cover) {
+                let cover = cover.clone();
                 let title = Title::fit(painter, title, &cover, rect.width());
                 let job = Job::Cover { key, cover, notebook: e.info.id.clone(), width, title: title.as_ref().map(Title::units) };
                 let _ = jobs.send(job);
@@ -91,7 +118,7 @@ impl Covers {
         if item.fonts != fonts {
             item.fonts = fonts;
             if item.title.is_some() {
-                item.title = Title::fit(painter, title, &e.info.cover, rect.width());
+                item.title = Title::fit(painter, title, &cover, rect.width());
             }
         }
         let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -105,14 +132,16 @@ impl Covers {
                 painter.rect_filled(rect, 4.0, crate::theme::now().button);
             }
             Picture::Cover { texture, area } => {
-                // The pages show under it.
-                let round = egui::CornerRadius { nw: 3, sw: 3, ne: 7, se: 7 };
-                let edge = rect.width() / 75.0;
-                painter.rect_filled(rect.translate(vec2(0.0, 2.0 * edge)), round, Color32::from_black_alpha(70));
-                painter.rect_filled(rect.translate(vec2(0.0, 1.4 * edge)), round, Color32::from_rgb(0xFF, 0xF7, 0xE0));
-                painter.add(egui::epaint::RectShape::filled(rect, round, Color32::WHITE).with_texture(texture.id(), all));
+                pages_under(painter, rect);
+                let mut area = *area;
+                if winch {
+                    cover_art::winch(painter, rect);
+                    area.color = u32::from_be_bytes(cover_art::SEPIA.to_array());
+                } else {
+                    painter.add(egui::epaint::RectShape::filled(rect, cover_art::corners(rect.width()), Color32::WHITE).with_texture(texture.id(), all));
+                }
                 if let Some(t) = &item.title {
-                    t.draw(painter, rect, area);
+                    t.draw(painter, rect, &area);
                 }
             }
             Picture::Page { id, shape, .. } => {

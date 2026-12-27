@@ -228,7 +228,7 @@ fn cover_fields(app: &mut App, ui: &mut Ui, entry: &Entry, title: &mut String, d
         let (first, rest): (Vec<_>, Vec<_>) = catalog.iter().partition(|d| crate::actions::MOTIFS.contains(&d.id));
         for d in first.into_iter().chain(rest) {
             let selected = draft.design == d.id;
-            let cover = with_design(draft, d);
+            let cover = taken(with_design(draft, d), d);
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), 52.0), Sense::click());
             if selected || response.hovered() || response.has_focus() {
                 ui.painter().rect_filled(rect, crate::theme::CORNER, if selected { crate::theme::now().tint } else { crate::theme::now().hover });
@@ -273,6 +273,14 @@ fn with_design(now: &Cover, d: &cover::Design) -> Cover {
     }
     let color = d.variants.iter().find(|v| format!("#{:06x}", v.color) == now.color).or(d.variants.first());
     Cover { design: d.id.into(), color: color.map(|v| format!("#{:06x}", v.color)).unwrap_or_default(), ..Default::default() }
+}
+
+/// A cover someone chose: with its color written, also when the app had given the same one.
+fn taken(mut cover: Cover, d: &cover::Design) -> Cover {
+    if let (true, Some(first)) = (cover.color.is_empty(), d.variants.first()) {
+        cover.color = format!("#{:06x}", first.color);
+    }
+    cover
 }
 
 /// A cover drawn for the list, but with another design.
@@ -338,8 +346,8 @@ fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'stat
                     let cover = with_design(draft, d);
                     let (art, response) = cell(ui, &tr(d.name), selected);
                     preview(app, ui, art, entry, &cover, title);
-                    if response.clicked() && !selected {
-                        *draft = cover;
+                    if response.clicked() {
+                        *draft = taken(cover, d);
                     }
                 }
             } else {
@@ -711,5 +719,10 @@ mod tests {
         let leaf = with_design(&photo, find("leaf"));
         assert_eq!((leaf.design.as_str(), leaf.asset.as_deref()), ("leaf", None));
         assert!(!leaf.color.is_empty());
+        // One the app gave becomes chosen when it is clicked.
+        let given = Cover { design: "rosette".into(), ..Default::default() };
+        assert_eq!(with_design(&given, find("rosette")), given);
+        assert_eq!(taken(given, find("rosette")).color, "#135954");
+        assert_eq!(taken(now.clone(), find("rosette")), now);
     }
 }
