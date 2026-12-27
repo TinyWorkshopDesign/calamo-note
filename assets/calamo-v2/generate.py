@@ -115,4 +115,3 @@ for name, ground, tint, radius in [
   <path d="M15 83L47 51" stroke="{ground}" stroke-width="5"/>
 </svg>
 ''')
-
