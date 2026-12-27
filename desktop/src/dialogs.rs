@@ -4,7 +4,7 @@
 use crate::app::{App, Place};
 use crate::folders::{self, COLORS, SYMBOLS};
 use crate::fonts;
-use crate::icons;
+use crate::icons::{self, FolderState};
 use crate::lang::{tr, tr_args, tr_count};
 use crate::library::Entry;
 use crate::secure::State;
@@ -511,12 +511,12 @@ fn new_notebook(app: &mut App, ctx: &egui::Context, title: &mut String, template
 // MARK: - Folders
 
 /// A folder in its color, with its symbol on it.
-pub fn folder_icon(ui: &Ui, rect: Rect, color: &str, symbol: &str) {
+pub fn folder_icon(ui: &Ui, rect: Rect, color: &str, symbol: &str, state: FolderState) {
     let c = crate::ui::color_of(color);
-    icons::folder(ui.painter(), rect, c);
-    if !symbol.is_empty() {
-        let s = rect.width() * 0.42;
-        icons::symbol(ui.painter(), Rect::from_center_size(rect.center() + vec2(0.0, rect.width() * 0.1), Vec2::splat(s)), symbol, Color32::WHITE);
+    let front = icons::folder(ui.painter(), rect, c, state);
+    // Chosen, a check is there.
+    if !symbol.is_empty() && state != FolderState::Selected {
+        icons::symbol(ui.painter(), front, symbol, Color32::WHITE);
     }
 }
 
@@ -541,7 +541,7 @@ fn folder_sheet(
         sheet_body(ui, |ui| {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(72.0, 60.0), Sense::hover());
-                folder_icon(ui, rect, color, symbol);
+                folder_icon(ui, rect, color, symbol, FolderState::Closed);
                 ui.add_space(10.0);
                 let field = ui.add(egui::TextEdit::singleline(name).hint_text(tr("Name")).font(egui::FontId::new(18.0, fonts::folders())).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)));
                 done |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !folders::clean(name).is_empty();

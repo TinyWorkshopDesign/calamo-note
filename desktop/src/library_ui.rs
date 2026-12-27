@@ -7,7 +7,7 @@ use crate::config::SORTS;
 use crate::covers::TALL;
 use crate::dialogs::{Dialog, folder_icon};
 use crate::folders::{self, MAX_DEPTH};
-use crate::icons::{self, Icon};
+use crate::icons::{self, FolderState, Icon};
 use crate::lang::{tr, tr_args, tr_count};
 use crate::library::{Entry, Folder};
 use crate::secure::State;
@@ -64,7 +64,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
     if wide {
         let fill = ui.visuals().faint_bg_color;
-        let width = (ui.available_width() * 0.2).clamp(210.0, 272.0);
+        let width = (ui.available_width() * 0.2).clamp(236.0, 272.0);
         egui::Panel::left("folders").resizable(false).exact_size(width).frame(Frame::new().fill(fill).inner_margin(12)).show(ui, |ui| sidebar(app, ui));
     }
     if app.selection.is_some() {
@@ -509,8 +509,14 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind, width: f32) {
         }
         let (detail, family) = match item {
             Item::Folder(f) => {
-                folder_icon(ui, cover, &f.color, &f.symbol);
                 let count = app.folders().count(&f.path, app.library.listed());
+                let state = match chosen {
+                    Some(true) => FolderState::Selected,
+                    _ if highlighted => FolderState::Open,
+                    _ if count > 0 => FolderState::Full,
+                    _ => FolderState::Closed,
+                };
+                folder_icon(ui, cover.shrink(6.0), &f.color, &f.symbol, state);
                 let inside = app.folders().inside(&f.path).len();
                 let detail = match (count, inside) {
                     (0, 0) => tr("Empty Folder"),
@@ -690,7 +696,7 @@ fn move_menu(app: &mut App, ui: &mut Ui, keys: &[String], now: &str) {
                 ui.painter().rect_filled(rect, crate::theme::CORNER, ui.visuals().widgets.hovered.weak_bg_fill);
             }
             let left = rect.left() + 6.0 + f.depth() as f32 * 16.0;
-            folder_icon(ui, Rect::from_center_size(pos2(left + 10.0, rect.center().y), Vec2::splat(18.0)), &f.color, &f.symbol);
+            folder_icon(ui, Rect::from_center_size(pos2(left + 10.0, rect.center().y), Vec2::splat(18.0)), &f.color, &f.symbol, if response.hovered() { FolderState::Open } else { FolderState::Closed });
             line(ui, pos2(left + 26.0, rect.center().y - 8.0), rect.right() - left - 30.0, f.name(), FontId::new(14.0, crate::fonts::folders()), ui.visuals().text_color());
             if response.clicked() {
                 target = Some(f.path.clone());
@@ -809,7 +815,7 @@ fn row(ui: &mut Ui, name: &str, depth: usize, count: usize, selected: bool, look
     let icon = Rect::from_center_size(pos2(left + 11.0, rect.center().y), Vec2::splat(22.0));
     let family = match look {
         Ok(f) => {
-            folder_icon(ui, icon, &f.color, &f.symbol);
+            folder_icon(ui, icon, &f.color, &f.symbol, if selected { FolderState::Open } else { FolderState::Closed });
             crate::fonts::folders()
         }
         Err(drawing) => {

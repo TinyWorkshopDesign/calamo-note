@@ -67,7 +67,7 @@ macro_rules! files {
 
 fn file(icon: AppIcon) -> &'static [u8] {
     let all: [&[u8]; 3] = match icon.drawing {
-        Drawing::Nib => [include_bytes!("../assets/pennino-light.png"), include_bytes!("../assets/pennino-dark.png"), include_bytes!("../assets/pennino-tinted.png")],
+        Drawing::Nib => [include_bytes!("../../assets/calamo-v2/app/linux.png"), include_bytes!("../../assets/calamo-v2/app/linux-dark.png"), include_bytes!("../../assets/calamo-v2/app/linux-tinted.png")],
         Drawing::Blueprint => files!("IconBlueprint"),
         Drawing::Anime => files!("IconAnime"),
         Drawing::Terminal => files!("IconTerminal"),
