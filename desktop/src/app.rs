@@ -735,7 +735,7 @@ impl App {
             Place::Deleted => {}
             _ => {
                 let cover = self.next_cover();
-                self.dialog = Some(crate::dialogs::Dialog::NewNotebook { title: String::new(), template: notation_core::PageTemplate::Lined, cover, tab: "" });
+                self.dialog = Some(crate::dialogs::Dialog::NewNotebook { id: crate::config::uuid(), title: String::new(), template: notation_core::PageTemplate::Lined, cover, tab: "" });
             }
         }
     }
