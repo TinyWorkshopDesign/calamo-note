@@ -68,9 +68,8 @@ fn key(e: &Entry, title: &str, width: usize) -> String {
     } else if is_drawn(c) {
         format!("{} {} {} {} {width} {title}", e.info.id, c.design, c.color, c.label)
     } else {
-        let page = e.info.pages.first();
-        let document = page.and_then(|p| p.background.as_ref().map(|b| format!("{}:{}:{}", b.asset, b.page, p.rotation)));
-        format!("{} page r{} {:?} {document:?} {width}", e.info.id, page.map_or(0, |p| p.revision ^ p.ink), page.map(|p| (p.template, p.stroke_count)))
+        let page = e.info.pages.first().map(state);
+        format!("{} page {page:?} {width}", e.info.id)
     }
 }
 
@@ -85,6 +84,12 @@ impl Covers {
     /// Shows the cover of a notebook in `rect`; asks for it if it is not there yet.
     /// `on_pages`: the families text boxes can be written in.
     pub fn show(&mut self, painter: &Painter, rect: Rect, e: &Entry, title: &str, jobs: &Sender<Job>, on_pages: &BTreeSet<String>) {
+        // Check before looking in the cache, even when the snapshot still has pages.
+        if (e.locked || e.vault.is_some()) && !is_drawn(&e.info.cover) {
+            painter.rect_filled(rect, 0.0, Color32::WHITE);
+            painter.rect_stroke(rect, 0.0, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Outside);
+            return;
+        }
         let winch = has_winch(&e.info.cover);
         if cover_art::is_small(rect.width()) && (winch || crate::actions::MOTIFS.contains(&e.info.cover.design.as_str())) {
             pages_under(painter, rect);
@@ -107,8 +112,6 @@ impl Covers {
                 let job = Job::Cover { key, cover, notebook: e.info.id.clone(), width, title: title.as_ref().map(Title::units) };
                 let _ = jobs.send(job);
                 Item { title, picture: Picture::Asked, fonts, page: None }
-            } else if e.locked {
-                Item { title: None, picture: Picture::Missing, fonts, page: None }
             } else {
                 let _ = jobs.send(Job::FirstPage { key, dir: e.dir.clone(), width });
                 Item { title: None, picture: Picture::Asked, fonts, page: None }
@@ -123,11 +126,6 @@ impl Covers {
         }
         let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         match &item.picture {
-            // Nothing of a page can be shown: a blank one.
-            Picture::Missing if e.locked => {
-                painter.rect_filled(rect, 0.0, Color32::WHITE);
-                painter.rect_stroke(rect, 0.0, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Outside);
-            }
             Picture::Asked | Picture::Missing => {
                 painter.rect_filled(rect, 4.0, crate::theme::now().button);
             }
@@ -374,6 +372,28 @@ impl Title {
 mod tests {
     use super::*;
     use crate::theme::{self, Appearance, Desktop};
+
+    #[test]
+    fn secure_covers_cannot_fall_back_to_a_cached_or_requested_page() {
+        let ctx = egui::Context::default();
+        let mut covers = Covers::default();
+        let (jobs, requests) = std::sync::mpsc::channel();
+        let mut entry = crate::dialogs::sample("Study");
+        entry.vault = Some("vault".into());
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0 * TALL));
+            for locked in [false, true] {
+                entry.locked = locked;
+                for design in ["", cover::PHOTO, "future"] {
+                    entry.info.cover.design = design.into();
+                    covers.show(ui.painter(), rect, &entry, "Study", &jobs, &BTreeSet::new());
+                }
+            }
+        });
+        output.textures_delta.clear();
+        assert!(requests.try_recv().is_err());
+        assert!(covers.items.is_empty());
+    }
 
     #[test]
     fn only_automatic_covers_change_with_the_theme() {

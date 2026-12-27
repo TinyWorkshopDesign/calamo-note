@@ -160,7 +160,7 @@ pub struct FirstPage {
 
 /// Reads the first page of a notebook, to be shown `width` pixels wide at most.
 fn first_page(dir: &Path, device: &str, width: usize) -> Option<FirstPage> {
-    let nb = Notebook::open(dir, device).ok()?;
+    let nb = Notebook::open(dir, device).ok().filter(|nb| !nb.is_secure())?;
     let page = nb.info().pages.into_iter().next()?;
     let (w, h, width) = (page.paper.width, page.paper.height, width.max(1) as f32);
     drawn(nb, page, (width / w).min(width * crate::covers::TALL / h))
@@ -650,6 +650,7 @@ mod tests {
             }
         }
         // Nor is a page of it drawn small, for the search or to go on writing.
+        assert!(first_page(nb.dir(), "reader", 200).is_none());
         assert!(page(nb.dir(), "reader", &nb.page_ids()[0], 200).is_none());
         let plain = create(&root, "here", "Plain", "", None).unwrap();
         assert_eq!(page(plain.dir(), "reader", &plain.page_ids()[0], 200).unwrap().pixels.0, 200);
