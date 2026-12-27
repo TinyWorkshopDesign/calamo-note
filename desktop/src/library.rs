@@ -130,6 +130,8 @@ pub enum Job {
     Secure,
     /// Draws a cover this wide, with room for a title of that size (fractions of the cover).
     Cover { key: String, cover: Cover, notebook: String, width: usize, title: Option<(f32, f32)> },
+    /// A first-page cover before the notebook exists.
+    NewPage { key: String, template: notation_core::PageTemplate, paper: notation_core::Paper, width: usize },
     /// Draws what is on the first page, for a card this wide (pixels).
     FirstPage { key: String, dir: PathBuf, width: usize },
     /// Draws a page (by id) of a notebook that is not secure, this wide (pixels).
@@ -162,8 +164,17 @@ pub struct FirstPage {
 fn first_page(dir: &Path, device: &str, width: usize) -> Option<FirstPage> {
     let nb = Notebook::open(dir, device).ok().filter(|nb| !nb.is_secure())?;
     let page = nb.info().pages.into_iter().next()?;
-    let (w, h, width) = (page.paper.width, page.paper.height, width.max(1) as f32);
-    drawn(nb, page, (width / w).min(width * crate::covers::TALL / h))
+    let scale = cover_scale(page.paper, width);
+    drawn(nb, page, scale)
+}
+
+fn page_pixels(paper: notation_core::Paper, scale: f32) -> (u32, u32) {
+    ((paper.width * scale).round().max(1.0) as u32, (paper.height * scale).round().max(1.0) as u32)
+}
+
+fn cover_scale(paper: notation_core::Paper, width: usize) -> f32 {
+    let width = width.max(1) as f32;
+    (width / paper.width).min(width * crate::covers::TALL / paper.height)
 }
 
 /// A page for the search or to go on writing. Of a secure notebook there is none, also
@@ -179,7 +190,7 @@ fn page(dir: &Path, device: &str, id: &str, width: usize) -> Option<FirstPage> {
 
 fn drawn(mut nb: Notebook, page: notation_core::notebook::PageInfo, scale: f32) -> Option<FirstPage> {
     let size = (page.paper.width, page.paper.height);
-    let pixels = ((size.0 * scale).round().max(1.0) as u32, (size.1 * scale).round().max(1.0) as u32);
+    let pixels = page_pixels(page.paper, scale);
     let document = page.background.as_ref().and_then(|b| {
         let bytes = vault::read_asset(nb.dir(), &b.asset).ok()?;
         crate::pdf::page_picture(bytes, b.page, page.rotation / 90 % 4, size, pixels)
@@ -295,6 +306,15 @@ fn work(device: &str, todo: &Receiver<Job>, tell: impl Fn(News)) {
             }
             Ok(Job::Cover { key, cover, notebook, width, title }) => {
                 tell(News::Cover { key, image: cover::render(&cover, cover::seed_of(&notebook), width, title) });
+            }
+            Ok(Job::NewPage { key, template, paper, width }) => {
+                let scale = cover_scale(paper, width);
+                let page = FirstPage {
+                    size: (paper.width, paper.height),
+                    pixels: page_pixels(paper, scale),
+                    paper: mesh::paper_mesh(template, &paper), document: None, ink: Mesh::default(), is_complete: true,
+                };
+                tell(News::FirstPage { key, page: Some(page) });
             }
             Ok(Job::FirstPage { key, dir, width }) => {
                 let page = first_page(&dir, device, width);

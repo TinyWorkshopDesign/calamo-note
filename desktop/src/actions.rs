@@ -194,11 +194,11 @@ impl App {
     }
 
     /// Makes a notebook as chosen in its sheet, and opens it.
-    pub fn make_notebook(&mut self, title: &str, template: notation_core::PageTemplate, cover: Cover) {
+    pub fn make_notebook(&mut self, id: &str, title: &str, template: notation_core::PageTemplate, cover: Cover) {
         let Some(root) = self.root() else { return };
         let vault = if self.place == Place::Secure { secure::vault_in_use(&self.library) } else { None };
         let folder = self.place.folder().to_owned();
-        let made = library::make(&root, &self.device(), &crate::config::uuid(), title.trim(), &folder, vault.as_deref(), template, cover, crate::theme::now().sepia);
+        let made = library::make(&root, &self.device(), id, title.trim(), &folder, vault.as_deref(), template, cover, crate::theme::now().sepia);
         match made {
             Ok(nb) => {
                 if !folder.is_empty() {

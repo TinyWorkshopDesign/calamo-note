@@ -36,7 +36,7 @@ pub enum Dialog {
     Rename { dir: PathBuf, text: String },
     /// Of a notebook of the list, or of the open one.
     Cover { entry: Entry, title: String, draft: Cover },
-    NewNotebook { title: String, template: PageTemplate, cover: Cover, tab: &'static str },
+    NewNotebook { id: String, title: String, template: PageTemplate, cover: Cover, tab: &'static str },
     /// Makes a folder (`path` None) or changes one; `items` of the selection go into a new one.
     Folder { path: Option<String>, name: String, parent: String, color: String, symbol: String, items: Vec<String>, at_top: bool },
     DeleteFolders { paths: Vec<String>, notebooks: Vec<PathBuf> },
@@ -109,7 +109,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let keep = match &mut dialog {
         Dialog::Rename { dir, text } => rename(app, ctx, dir, text),
         Dialog::Cover { entry, title, draft } => cover_sheet(app, ctx, entry, title, draft),
-        Dialog::NewNotebook { title, template, cover, tab } => new_notebook(app, ctx, title, template, cover, tab),
+        Dialog::NewNotebook { id, title, template, cover, tab } => new_notebook(app, ctx, id, title, template, cover, tab),
         Dialog::Folder { path, name, parent, color, symbol, items, at_top } => folder_sheet(app, ctx, path, name, parent, color, symbol, items, *at_top),
         Dialog::DeleteFolders { paths, notebooks } => delete_folders(app, ctx, paths, notebooks),
         Dialog::Protect(dirs) => protect(app, ctx, dirs),
@@ -312,6 +312,22 @@ pub fn sample(title: &str) -> Entry {
     Entry { dir: PathBuf::new(), info, vault: None, locked: false }
 }
 
+/// Use the eventual notebook id for the paper texture, and the chosen template
+/// for a first-page cover. No package is written until Create.
+fn new_entry(id: &str, title: &str, template: PageTemplate, warm: bool) -> Entry {
+    let mut entry = sample(title);
+    entry.info.id = id.to_owned();
+    let mut paper = notation_core::Paper::default();
+    if warm {
+        paper.color = notation_core::Color(crate::page_ui::WARM);
+    }
+    entry.info.pages.push(notation_core::notebook::PageInfo {
+        id: String::new(), template, paper, revision: 0, stroke_count: 0, ink: 0,
+        rotation: 0, background: None, texts: Vec::new(),
+    });
+    entry
+}
+
 /// Design, color and title of a cover.
 fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'static str, title: &str, entry: &Entry) {
     let catalog = cover::catalog();
@@ -319,7 +335,7 @@ fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'stat
     if tab.is_empty() && design.is_some() {
         *tab = design.map_or("", |d| d.group);
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for (group, name) in TABS {
             let selected = *tab == group || group.is_empty() && !TABS[..3].iter().any(|t| t.0 == *tab);
             if ui.selectable_label(selected, tr(name)).clicked() {
@@ -341,22 +357,22 @@ fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'stat
                 (art, response)
             };
             if TABS[..3].iter().any(|t| t.0 == *tab) {
-                for d in catalog.iter().filter(|d| d.group == *tab) {
-                    let selected = d.id == draft.design;
-                    // Simple designs share their colors: the chosen one is kept.
-                    let cover = with_design(draft, d);
+                let (motifs, others): (Vec<_>, Vec<_>) = catalog.iter().filter(|d| d.group == *tab).partition(|d| crate::actions::MOTIFS.contains(&d.id));
+                for d in motifs.into_iter().chain(others) {
+                    // Each button shows what clicking it selects. The preview alone
+                    // shows the automatic artwork until a choice is made.
+                    let selected = d.id == draft.design && !crate::covers::has_winch(draft);
+                    let cover = taken(with_design(draft, d), d);
                     let (art, response) = cell(ui, &tr(d.name), selected);
                     preview(app, ui, art, entry, &cover, title);
                     if response.clicked() {
-                        *draft = taken(cover, d);
+                        *draft = cover;
                     }
                 }
             } else {
                 let selected = draft.design.is_empty();
                 let (art, response) = cell(ui, &tr("First Page"), selected);
-                ui.painter().rect_filled(art, crate::theme::CORNER, Color32::WHITE);
-                ui.painter().rect_stroke(art, 4.0, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Inside);
-                template_drawing(ui, art.shrink(4.0), entry.info.pages.first().map_or(PageTemplate::Lined, |p| p.template));
+                preview(app, ui, art, entry, &Cover::default(), title);
                 if response.clicked() {
                     *draft = Cover::default();
                 }
@@ -421,6 +437,14 @@ fn title_style(ui: &mut Ui, draft: &mut Cover) {
     }
 }
 
+fn new_paper(ui: &Ui, rect: Rect, template: PageTemplate) {
+    let [r, g, b, _] = crate::page_ui::WARM.to_be_bytes();
+    let paper = if crate::theme::now().sepia { Color32::from_rgb(r, g, b) } else { Color32::WHITE };
+    ui.painter().rect_filled(rect, 3.0, paper);
+    template_drawing(ui, rect, template);
+    ui.painter().rect_stroke(rect, 3.0, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Inside);
+}
+
 /// A small drawing of the paper of a page.
 pub fn template_drawing(ui: &Ui, r: Rect, template: PageTemplate) {
     let p = ui.painter();
@@ -476,10 +500,8 @@ pub fn template_drawing(ui: &Ui, r: Rect, template: PageTemplate) {
     }
 }
 
-fn new_notebook(app: &mut App, ctx: &egui::Context, title: &mut String, template: &mut PageTemplate, draft: &mut Cover, tab: &mut &'static str) -> bool {
+fn new_notebook(app: &mut App, ctx: &egui::Context, id: &str, title: &mut String, template: &mut PageTemplate, draft: &mut Cover, tab: &mut &'static str) -> bool {
     let (mut cancel, mut done) = (false, false);
-    let shown = if title.trim().is_empty() { tr("Untitled") } else { title.trim().to_owned() };
-    let entry = sample(&shown);
     let modal = egui::Modal::new(egui::Id::unique("new notebook")).frame(sheet_frame(ctx)).show(ctx, |ui| {
         ui.set_width(540.0_f32.min(ctx.content_rect().width() - 40.0));
         done = header(ui, &tr(if app.place == Place::Secure { "New Secure Notebook" } else { "New Notebook" }), &tr("Create"), true, &mut cancel);
@@ -491,7 +513,18 @@ fn new_notebook(app: &mut App, ctx: &egui::Context, title: &mut String, template
             }
             ui.add_space(10.0);
             ui.label(RichText::new(tr("Cover")).small().weak());
-            cover_chooser(app, ui, draft, tab, &shown, &entry);
+            let shown = if title.trim().is_empty() { tr("Untitled") } else { title.trim().to_owned() };
+            let entry = new_entry(id, &shown, *template, crate::theme::now().sepia);
+            let width = if ui.available_width() >= 510.0 { 150.0 } else { 100.0 };
+            let layout = if ui.available_width() >= 460.0 { Layout::left_to_right(Align::Min) } else { Layout::top_down(Align::Min) };
+            ui.with_layout(layout, |ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(width, width * crate::covers::TALL), Sense::hover());
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    cover_chooser(app, ui, draft, tab, &shown, &entry);
+                });
+                preview(app, ui, rect, &entry, draft, &shown);
+            });
             ui.add_space(10.0);
             ui.label(RichText::new(tr("Paper")).small().weak());
             egui::ScrollArea::horizontal().id_salt("papers").show(ui, |ui| {
@@ -499,8 +532,7 @@ fn new_notebook(app: &mut App, ctx: &egui::Context, title: &mut String, template
                     for (t, name) in TEMPLATES {
                         let (rect, response) = ui.allocate_exact_size(vec2(78.0, 128.0), Sense::click());
                         let page = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(70.0, 99.0));
-                        ui.painter().rect_filled(page, 3.0, Color32::WHITE);
-                        template_drawing(ui, page, t);
+                        new_paper(ui, page, t);
                         let selected = *template == t;
                         ui.painter().rect_stroke(page, 4.0, if selected { (3.0, accent()) } else { (1.0, Color32::from_gray(190)) }, egui::StrokeKind::Outside);
                         ui.painter().text(pos2(rect.center().x, page.bottom() + 14.0), egui::Align2::CENTER_CENTER, tr(name), egui::FontId::proportional(11.0), ui.visuals().text_color());
@@ -514,7 +546,7 @@ fn new_notebook(app: &mut App, ctx: &egui::Context, title: &mut String, template
     });
     if done {
         let (title, template, cover) = (title.clone(), *template, draft.clone());
-        app.make_notebook(&title, template, cover);
+        app.make_notebook(id, &title, template, cover);
     }
     !(done || cancel || modal.should_close())
 }
@@ -708,6 +740,34 @@ fn remove(app: &mut App, ctx: &egui::Context, dirs: &[PathBuf]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leonardo_preview_survives_creation_and_selecting_the_same_motif() {
+        use crate::theme::{self, Appearance, Desktop};
+        let ctx = egui::Context::default();
+        let before = theme::now();
+        theme::wear(&ctx, Desktop::default().palette(Appearance::Leonardo));
+        let root = std::env::temp_dir().join(format!("notation-preview-{}", crate::config::uuid()));
+        let catalog = cover::catalog();
+        let rosette = catalog.iter().find(|d| d.id == "rosette").unwrap();
+        let given = Cover { design: "rosette".into(), color: "#135954".into(), automatic: true, ..Default::default() };
+        let clicked = taken(with_design(&given, rosette), rosette);
+        assert_eq!(given.color, clicked.color);
+        for (draft, winch) in [(given, true), (clicked, false), (Cover::default(), false)] {
+            let id = crate::config::uuid();
+            let entry = new_entry(&id, "Study", PageTemplate::Grid, true);
+            assert_eq!(crate::covers::has_winch(&draft), winch);
+            let nb = crate::library::make(&root, "here", &id, "Study", "", None, PageTemplate::Grid, draft.clone(), true).unwrap();
+            let info = notation_core::Notebook::open(nb.dir(), "there").unwrap().info();
+            assert_eq!(info.id, entry.info.id);
+            assert_eq!(info.cover, draft);
+            assert_eq!(crate::covers::has_winch(&info.cover), winch);
+            assert_eq!(info.pages[0].template, entry.info.pages[0].template);
+            assert_eq!(info.pages[0].paper, entry.info.pages[0].paper);
+        }
+        theme::wear(&ctx, before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn another_motif_keeps_the_color_it_can() {

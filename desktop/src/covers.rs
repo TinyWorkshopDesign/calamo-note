@@ -57,7 +57,7 @@ pub fn is_drawn(cover: &Cover) -> bool {
 }
 
 /// Whether the winch of the theme Leonardo is shown instead of this cover.
-fn has_winch(c: &Cover) -> bool {
+pub fn has_winch(c: &Cover) -> bool {
     crate::theme::now().sepia && cover_art::is_given(c)
 }
 
@@ -113,7 +113,11 @@ impl Covers {
                 let _ = jobs.send(job);
                 Item { title, picture: Picture::Asked, fonts, page: None }
             } else {
-                let _ = jobs.send(Job::FirstPage { key, dir: e.dir.clone(), width });
+                let job = match e.info.pages.first() {
+                    Some(p) if e.dir.as_os_str().is_empty() => Job::NewPage { key, template: p.template, paper: p.paper, width },
+                    _ => Job::FirstPage { key, dir: e.dir.clone(), width },
+                };
+                let _ = jobs.send(job);
                 Item { title: None, picture: Picture::Asked, fonts, page: None }
             }
         });
