@@ -67,6 +67,8 @@ pub struct Search {
     /// Pages of documents read, None if they could not be.
     texts: HashMap<PageKey, Option<Arc<PageText>>>,
     asked: HashSet<PageKey>,
+    /// A file arrived while a previous read was still running.
+    retry_if_missing: HashSet<PageKey>,
     /// What was read in handwriting and scans, and the state of its files then.
     recognized: Texts,
     stamp: Vec<(String, u64)>,
@@ -92,9 +94,22 @@ impl Search {
         self.asked.iter().filter(|k| !self.texts.contains_key(*k)).count()
     }
 
+    pub fn package_changed(&mut self) {
+        self.retry_if_missing.extend(self.asked.iter().filter(|k| !self.texts.contains_key(*k)).cloned());
+        self.texts.retain(|key, text| {
+            if text.is_none() { self.asked.remove(key); }
+            text.is_some()
+        });
+        self.dirty = true;
+    }
+
     pub fn text_done(&mut self, key: PageKey, text: Option<Arc<PageText>>) {
         if self.asked.contains(&key) {
-            self.texts.insert(key, text);
+            if self.retry_if_missing.remove(&key) && text.is_none() {
+                self.asked.remove(&key);
+            } else {
+                self.texts.insert(key, text);
+            }
             self.dirty = true;
         }
     }
@@ -283,6 +298,34 @@ mod tests {
         search.update(&book.info().pages, &book, None, 0);
         assert_eq!(search.hits.len(), LIMIT);
         assert_eq!(search.hits.last().unwrap().found, "é");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn retries_missing_documents_once_per_change_even_during_a_read() {
+        let dir = std::env::temp_dir().join(format!("notation-late-pdf-{}", crate::config::uuid()));
+        let mut book = Notebook::create(&dir, "test", "book", "", notation_core::PageTemplate::Blank).unwrap();
+        book.insert_document_pages(None, "assets/page.pdf", &[(500.0, 600.0)]);
+        let pages = book.info().pages;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut s = Search::new();
+        s.query = "test".into();
+        s.update(&pages, &book, Some(&tx), 0);
+        let pdf::Job::Text { key } = rx.try_recv().unwrap() else { panic!() };
+        s.text_done(key.clone(), None);
+        s.update(&pages, &book, Some(&tx), 0);
+        assert!(rx.try_recv().is_err());
+        s.package_changed();
+        s.update(&pages, &book, Some(&tx), 0);
+        assert!(rx.try_recv().is_ok());
+        s.package_changed();
+        s.text_done(key.clone(), None);
+        s.update(&pages, &book, Some(&tx), 0);
+        assert!(rx.try_recv().is_ok());
+        s.text_done(key, Some(Arc::new(PageText::default())));
+        s.package_changed();
+        s.update(&pages, &book, Some(&tx), 0);
+        assert!(rx.try_recv().is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
