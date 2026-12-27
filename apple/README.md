@@ -19,6 +19,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Storage/ScanDocument.swift`, `Notation/UI/DocumentCamera.swift` | document camera, photos to PDF |
 | `Notation/Storage/LibrarySearch.swift`, `Notation/UI/LibraryResults.swift` | search of the whole library: titles and contents |
 | `Notation/UI/AppCommands.swift` | menu bar and keyboard shortcuts |
+| `Notation/UI/MacWindow.swift` | the window of the Mac: the app stays when it is closed, and there is only one |
 | `Notation/UI/TextFormatMenu.swift`, `Notation/Canvas/TextFormatting.swift` | formatting of text: menus and options, and the changes themselves |
 | `Notation/UI/PointerDevice.swift` | whether a mouse is connected |
 | `Notation/Storage/Handwriting.swift` | on-device text recognition of handwriting, its cache and search |
@@ -185,12 +186,26 @@ delete.
   as text recognition does. Tests did not show it, because a program started by hand or
   with `launchctl` is not treated so before it asks. `NotationSearch` has the identifier
   of the app, and with it its folder, preferences and texts; when the app finds a service of
-  another build, it registers it again.
+  another build, it registers it again. Only the tool's embedded Info.plist sets
+  `LSBackgroundOnly`. Without it, macOS can give the service a second Dock icon
+  when it starts processing text.
 
   To try it, start it as a child of something else, with a library and a port of its own:
   `sh -c '…/Notation.app/Contents/MacOS/NotationSearch -testLibrary t -testPort 47899
   -notation.assist.server YES -notation.assist.key k; true'`, and give it a scan with Arabic
-  text, which is what makes the system look at it.
+  text, which is what makes the system look at it. After searching, check
+  `lsappinfo list` for the two executable paths. `NotationSearch` should stay
+  `BackgroundOnly` while the app quits and reopens. Only `Notation` should be
+  `Foreground` while open.
+
+### The window of the Mac
+
+The red button closes the window and the app stays in the Dock; a click there makes the
+window again, and only Quit ends the app. Mac Catalyst ends an app that declares one scene
+when its window is closed, so on the Mac, and only there, `NOTATION_KEEPS_RUNNING` declares
+that there can be more. `MacWindow` still keeps it to one: two could open the same notebook
+and write to the same log. With the window the open notebook is saved and closed and the
+secure notes are locked; a notebook that can not be saved is kept for the next window.
 
 ### A signed build for the Mac
 

@@ -98,6 +98,8 @@ targets:
         # The identifier of the app: it is what gives it the folder and the preferences of the app.
         PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation
         PRODUCT_NAME: NotationSearch
+        # The launch agent must never appear as another app in the Dock.
+        INFOPLIST_KEY_LSBackgroundOnly: YES
         GENERATE_INFOPLIST_FILE: YES
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         MARKETING_VERSION: "1.0"
@@ -187,7 +189,10 @@ targets:
         UIPrefersShowingLanguageSettings: true
         UIApplicationSupportsIndirectInputEvents: true
         UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
+          # Only on the Mac, where an app with one scene ends with its window (UI/MacWindow.swift).
+          UIApplicationSupportsMultipleScenes: $(NOTATION_KEEPS_RUNNING)
+        # Nor does the Mac end the app by itself when it has no window.
+        NSSupportsAutomaticTermination: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -243,6 +248,8 @@ targets:
         # Touch ID needs a keychain, that only builds signed by a developer can have: for
         # those pass NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed (see apple/README.md).
         NOTATION_MAC_ENTITLEMENTS: Notation-Mac
+        NOTATION_KEEPS_RUNNING: "NO"
+        "NOTATION_KEEPS_RUNNING[sdk=macosx*]": "YES"
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements
         "LIBRARY_SEARCH_PATHS[sdk=macosx*]": $(NOTATION_BUILD_DIR)/lib/maccatalyst
         MARKETING_VERSION: "1.0"
