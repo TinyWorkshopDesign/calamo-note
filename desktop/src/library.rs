@@ -530,7 +530,24 @@ mod tests {
         let vault = vault::create("a few words").unwrap();
         let mut nb = create(&root, "here", "Diary", "", Some(&vault)).unwrap();
         nb.set_title("Secret");
+        let text = serde_json::json!({ "page": nb.page_ids()[0], "x": 5000, "y": 5000, "width": 20000,
+            "height": 2000, "text": "Private contents", "size": 1700, "color": "#1c1c1eff" });
+        nb.add_text(serde_json::from_value(text).unwrap()).unwrap();
         nb.flush().unwrap();
+        // A stale library snapshot must not let an unlocked secure book into the index.
+        {
+            use crate::library_search::{start, Job, News, Searched};
+            let (send, results) = start("reader".into(), || {});
+            let item = Searched { dir: nb.dir().to_owned(), title: "Secret".into(), modified: 1, secure: false };
+            send.send(Job { generation: 1, query: "Private contents".into(), notebooks: vec![item] }).unwrap();
+            loop {
+                match results.recv_timeout(std::time::Duration::from_secs(5)).unwrap() {
+                    News::Done { .. } => break,
+                    News::Found { .. } => panic!("secure contents indexed"),
+                    News::Progress { .. } => {}
+                }
+            }
+        }
         create(&root, "here", "Plain", "", None).unwrap();
         let mut r = Reader { root: root.clone(), folders: Vec::new(), packages: HashMap::new() };
         let library = r.read("here", true).0.unwrap();

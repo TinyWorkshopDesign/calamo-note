@@ -1,7 +1,6 @@
 //! Searching all notebooks at once: their titles, text boxes, imported documents and
-//! handwriting that was read by another device. Runs in a thread of its own; what was read is kept for the next
-//! search, and the text of documents in the cache folder of this computer, as
-//! imported files never change.
+//! handwriting that was read by another device. Search text stays in memory
+//! only while searching this library. A notebook may become secure elsewhere.
 
 use crate::search::{around, find};
 use crate::written;
@@ -67,7 +66,6 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
     let (outbox, news) = channel();
     std::thread::spawn(move || {
         let mut known: HashMap<PathBuf, (Stamp, Vec<Contents>)> = HashMap::new();
-        let mut documents: HashMap<String, Vec<String>> = HashMap::new();
         let mut next: Option<Job> = None;
         loop {
             let job = match next.take() {
@@ -77,8 +75,17 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
                     Err(_) => return,
                 },
             };
-            // Only the last search matters.
-            let job = inbox.try_iter().last().unwrap_or(job);
+            // A new query can supersede an earlier one, never a request to
+            // discard the index when the library or protection changed.
+            let mut job = job;
+            for newer in inbox.try_iter() {
+                if job.query.is_empty() { known.clear(); }
+                job = newer;
+            }
+            let public: std::collections::HashSet<_> = job.notebooks.iter()
+                .filter(|n| !n.secure).map(|n| n.dir.as_path()).collect();
+            known.retain(|dir, _| public.contains(dir.as_path()));
+            if job.query.is_empty() { continue; }
             let total = job.notebooks.len();
             let mut shown = 0;
             for (n, Searched { dir, title, modified, secure }) in job.notebooks.iter().enumerate() {
@@ -98,7 +105,7 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
                 if *secure {
                     known.insert(dir.clone(), (stamp, Vec::new()));
                 } else if !fresh {
-                    let Some(contents) = read(dir, &device, &mut documents) else { continue };
+                    let Some(contents) = read(dir, &device) else { continue };
                     known.insert(dir.clone(), (stamp, contents));
                 }
                 let contents = &known[dir].1;
@@ -137,17 +144,20 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
 }
 
 /// The texts of a notebook, page by page.
-fn read(dir: &Path, device: &str, documents: &mut HashMap<String, Vec<String>>) -> Option<Vec<Contents>> {
+fn read(dir: &Path, device: &str) -> Option<Vec<Contents>> {
     let notebook = Notebook::open(dir, device).ok()?;
+    // A queued job may predate the change of protection.
+    if notebook.is_secure() { return None; }
     let info = notebook.info();
-    let read = if notebook.is_secure() { Default::default() } else { written::load(dir) };
+    let read = written::load(dir);
+    let mut documents = HashMap::new();
     Some(
         info.pages
             .iter()
             .map(|p| {
                 let mut texts: Vec<String> = Vec::new();
                 if let Some(bg) = &p.background {
-                    if let Some(pages) = document_text(dir, &bg.asset, documents) {
+                    if let Some(pages) = document_text(dir, &bg.asset, &mut documents) {
                         let own = pages.get(bg.page as usize).cloned().unwrap_or_default();
                         let scan = read.scan(&bg.asset, bg.page, p.rotation / 90 % 4).filter(|r| written::is_scan(&own) && !r.text.is_empty());
                         texts.push(scan.map_or(own, |r| r.text.clone()));
@@ -164,29 +174,55 @@ fn read(dir: &Path, device: &str, documents: &mut HashMap<String, Vec<String>>) 
 
 /// The text of each page of a document, read once.
 fn document_text<'a>(dir: &Path, asset: &str, known: &'a mut HashMap<String, Vec<String>>) -> Option<&'a Vec<String>> {
-    let name = Path::new(asset).file_stem()?.to_string_lossy().into_owned();
-    if !known.contains_key(&name) {
-        let file = cache_dir().map(|d| d.join(format!("{name}.json")));
-        let cached = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok());
-        let texts = match cached {
-            Some(t) => t,
-            None => {
-                let texts = crate::pdf::texts(vault::read_asset(dir, asset).ok()?)?;
-                // Those of secure notebooks are not written in clear.
-                let secure = notation_core::store::read_manifest(dir).is_ok_and(|m| m.secure);
-                if let (Some(file), false) = (&file, secure) {
-                    let _ = std::fs::create_dir_all(file.parent()?);
-                    let _ = std::fs::write(file, serde_json::to_vec(&texts).ok()?);
-                }
-                texts
-            }
-        };
-        known.insert(name.clone(), texts);
+    if !known.contains_key(asset) {
+        let texts = crate::pdf::texts(vault::read_asset(dir, asset).ok()?)?;
+        known.insert(asset.to_owned(), texts);
     }
-    known.get(&name)
+    known.get(asset)
+}
+
+/// Old versions indexed documents before they were made secure. Their old
+/// package may be gone, so there is no reliable mapping to current notebooks.
+pub fn remove_old_index() -> std::io::Result<()> {
+    if let Some(dir) = cache_dir() { clear_index(&dir)?; }
+    Ok(())
+}
+
+fn clear_index(dir: &Path) -> std::io::Result<()> {
+    use std::fs;
+    use std::io::ErrorKind;
+    let metadata = match fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    if !metadata.is_dir() { return Err(std::io::Error::other("Invalid document cache directory")); }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() && entry.path().extension().is_some_and(|ext| ext == "json") {
+            match fs::remove_file(entry.path()) {
+                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 fn cache_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
     Some(base.join("notation").join("document-text-1"))
+}
+
+#[test]
+fn old_document_indexes_are_removed_without_touching_other_files() {
+    let dir = std::env::temp_dir().join(format!("notation-index-{}", crate::config::uuid()));
+    clear_index(&dir).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("asset.json"), b"[\"old text\"]").unwrap();
+    std::fs::write(dir.join("other.txt"), b"keep").unwrap();
+    clear_index(&dir).unwrap();
+    clear_index(&dir).unwrap();
+    assert!(!dir.join("asset.json").exists());
+    assert_eq!(std::fs::read(dir.join("other.txt")).unwrap(), b"keep");
+    std::fs::remove_dir_all(dir).unwrap();
 }

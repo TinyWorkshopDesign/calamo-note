@@ -240,3 +240,33 @@ fn folders_do_without_a_library_and_with_one_set_aside() {
     fs::write(&log, start).unwrap();
     assert_eq!(library::folders(&t.0).unwrap().len(), 2);
 }
+
+#[test]
+fn concurrent_deletions_keep_the_same_last_page_and_its_ink() {
+    let t = Temp::new("last-page");
+    let (a, b) = (t.0.join("a.notation"), t.0.join("b.notation"));
+    let mut left = Notebook::create(&a, "left", "id", "title", PageTemplate::Blank).unwrap();
+    let second = left.add_page(PageTemplate::Grid);
+    write(&mut left, &second, 20.0);
+    left.flush().unwrap();
+    transfer::merge_package(&a, &b).unwrap();
+    let mut right = Notebook::open(&b, "right").unwrap();
+    let first = left.page_ids()[0].clone();
+    assert!(left.delete_page(&first));
+    assert!(right.delete_page(&second));
+    left.flush().unwrap();
+    right.flush().unwrap();
+    transfer::merge_package(&a, &b).unwrap();
+    transfer::merge_package(&b, &a).unwrap();
+    left.reload().unwrap();
+    right.reload().unwrap();
+    assert_eq!(shown(&left), shown(&right));
+    for path in [&a, &b] {
+        let reopened = Notebook::open(path, "reader").unwrap();
+        assert_eq!(reopened.page_ids(), [second.clone()]);
+        assert_eq!(reopened.info().pages[0].stroke_count, 1);
+    }
+    left.add_page(PageTemplate::Blank);
+    left.flush().unwrap();
+    assert_eq!(Notebook::open(&a, "left").unwrap().page_ids().len(), 2);
+}

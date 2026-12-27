@@ -12,6 +12,13 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 `sudo pacman -S --needed rust base-devel`, and the Vulkan driver of the graphics card
 (`vulkan-intel`, `vulkan-radeon`…). It installs for the user only, in `~/.local`.
 
+## Search privacy
+
+The library search keeps extracted PDF text in memory during the search.
+Starting the app removes the JSON indexes written by earlier versions in
+`$XDG_CACHE_HOME/notation/document-text-1` (normally under `~/.cache`).
+Secure notebooks are searched by title only in the library.
+
 ## What it does
 
 - Shows the notebooks of a folder, with their covers. The folder is chosen the first

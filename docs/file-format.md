@@ -117,7 +117,7 @@ Pages, strokes and text boxes are named after the operation that created them:
 | `setPagePaper` | `page`, `paper` | sets size, color and ruling spacing (register) |
 | `setPageRotation` | `page`, `rotation` | shows the page turned clockwise by 0, 90, 180 or 270 degrees (register) |
 | `setPageTemplate` | `page`, `template` | sets the page template (register) |
-| `setPageVisible` | `page`, `visible` | hides (deletes) or restores a page (register) |
+| `setPageVisible` | `page`, `visible` | hides (deletes) or restores a page (register). In total operation order, if a whole operation would hide the last visible page, that page stays visible |
 | `addStroke` | `stroke` | creates a stroke, visible |
 | `setStrokeVisible` | `stroke`, `visible` | hides (erases) or restores a stroke (register) |
 | `addText` | `text` | creates a text box, visible |
