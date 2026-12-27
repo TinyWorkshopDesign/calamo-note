@@ -102,20 +102,19 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
                     known.insert(dir.clone(), (stamp, contents));
                 }
                 let contents = &known[dir].1;
-                let in_title = !find(title, &job.query).is_empty();
+                let in_title = find(title, &job.query).next().is_some();
                 let mut matches = Vec::new();
                 'pages: for (page, on_page) in contents.iter().enumerate() {
                     for text in &on_page.texts {
-                        for range in find(text, &job.query) {
-                            if shown + matches.len() >= LIMIT {
-                                break 'pages;
-                            }
+                        if shown + matches.len() >= LIMIT { break 'pages; }
+                        for range in find(text, &job.query).take(LIMIT - shown - matches.len()) {
                             let (before, found, after) = around(text, range);
                             matches.push(Match { page, before, found, after });
                         }
                     }
+                    if shown + matches.len() >= LIMIT { break 'pages; }
                     let lines: Vec<Vec<&Reading>> = on_page.written.iter().map(|l| l.iter().collect()).collect();
-                    for w in written::find_written(&lines, &job.query) {
+                    for w in written::find_written(&lines, &job.query, LIMIT - shown - matches.len()) {
                         if shown + matches.len() >= LIMIT {
                             break 'pages;
                         }

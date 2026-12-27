@@ -114,6 +114,8 @@ pub struct Editing {
 }
 
 pub struct Canvas {
+    /// Dialogs belong to one opening, even if the same notebook is reopened.
+    pub session: String,
     pub notebook: Notebook,
     pub title: String,
     pub pages: Vec<PageInfo>,
@@ -174,6 +176,7 @@ struct Picture {
 impl Canvas {
     pub fn new(notebook: Notebook) -> Canvas {
         let mut c = Canvas {
+            session: crate::config::uuid(),
             notebook,
             title: String::new(),
             pages: Vec::new(),

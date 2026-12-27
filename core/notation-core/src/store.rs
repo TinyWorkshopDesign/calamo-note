@@ -256,20 +256,56 @@ pub(crate) fn append_lines(dir: &Path, device: &str, lines: &str) -> io::Result<
 pub(crate) fn replace(dest: &Path, content: &mut dyn Read) -> io::Result<()> {
     let dir = dest.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid destination"))?;
     fs::create_dir_all(dir)?;
-    // With a name Syncthing takes for one of its own and does not send: files that come
-    // and go at every change would end up as conflicts.
-    let part = dir.join(format!(".syncthing.notation-{}.tmp", dest.file_name().unwrap_or_default().to_string_lossy()));
-    let mut f = File::create(&part)?;
-    io::copy(content, &mut f)?;
-    f.flush()?;
-    f.sync_all()?;
-    drop(f);
-    fs::rename(&part, dest)
+    write_atomic(dest, |file| io::copy(content, file).map(|_| ()))
+}
+
+/// Write beside the destination so even a failed export leaves the old file
+/// intact. Syncthing ignores the temporary name, including for large assets.
+pub fn write_atomic(dest: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (part, mut file) = loop {
+        let part = dest.with_file_name(format!(".syncthing.notation-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&part) {
+            Ok(f) => break (part, f),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let result = write(&mut file).and_then(|_| file.sync_all());
+    drop(file);
+    let result = result.and_then(|_| fs::rename(&part, dest));
+    if result.is_err() { let _ = fs::remove_file(part); }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_write_preserves_the_previous_export() {
+        let dir = std::env::temp_dir().join(format!("notation-export-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.pdf");
+        fs::write(&path, "original").unwrap();
+        assert!(write_atomic(&path, |f| {
+            f.write_all(b"partial")?;
+            Err(io::Error::other("disk full"))
+        }).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        write_atomic(&path, |f| f.write_all(b"complete")).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"complete");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_file_being_replaced_is_not_sent_by_syncthing() {

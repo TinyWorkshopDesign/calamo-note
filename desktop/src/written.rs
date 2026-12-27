@@ -37,7 +37,8 @@ pub struct Written {
 
 /// Where `query` is in lines of handwriting, each with its different readings. A word
 /// that one gets wrong is often right in another; a place found in several counts once.
-pub fn find_written(lines: &[Vec<&Reading>], query: &str) -> Vec<Written> {
+pub fn find_written(lines: &[Vec<&Reading>], query: &str, limit: usize) -> Vec<Written> {
+    if limit == 0 { return Vec::new(); }
     // The best readings one after the other: for the text around, and what goes on in the next line.
     let (mut starts, mut whole, mut length) = (Vec::new(), String::new(), 0);
     for line in lines {
@@ -52,6 +53,7 @@ pub fn find_written(lines: &[Vec<&Reading>], query: &str) -> Vec<Written> {
     let mut add = |text: &str, range: (usize, usize), rects: Vec<[f32; 4]>| {
         let (before, found, after) = around(text, range);
         out.push(Written { rects, before, found, after });
+        out.len() == limit
     };
     for (line, start) in lines.iter().zip(&starts) {
         let mut places: Vec<[f32; 4]> = Vec::new();
@@ -63,11 +65,12 @@ pub fn find_written(lines: &[Vec<&Reading>], query: &str) -> Vec<Written> {
                     continue;
                 }
                 places.push(place);
-                if n == 0 {
-                    add(&whole, (start + range.0, start + range.1), rects);
+                let full = if n == 0 {
+                    add(&whole, (start + range.0, start + range.1), rects)
                 } else {
-                    add(&reading.text, range, rects);
-                }
+                    add(&reading.text, range, rects)
+                };
+                if full { return out; }
             }
         }
     }
@@ -82,8 +85,8 @@ pub fn find_written(lines: &[Vec<&Reading>], query: &str) -> Vec<Written> {
                 }
             }
             // Those in one line were found above.
-            if rects.len() > 1 {
-                add(&whole, range, rects);
+            if rects.len() > 1 && add(&whole, range, rects) {
+                return out;
             }
         }
     }
@@ -114,26 +117,34 @@ mod tests {
     fn looks_in_every_reading_and_counts_a_place_once() {
         let (best, other, next) = (reading("the lens equatlon", 50), reading("the lens equation", 50), reading("of light", 90));
         let lines = vec![vec![&best, &other], vec![], vec![&next]];
-        let hits = find_written(&lines, "LENS");
+        let hits = find_written(&lines, "LENS", 500);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].rects, vec![[40.0, 50.0, 40.0, 20.0]]);
         assert_eq!((hits[0].before.as_str(), hits[0].after.as_str()), ("the ", " equatlon of light "));
-        let hits = find_written(&lines, "equation");
+        let hits = find_written(&lines, "equation", 500);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].before, "the lens ");
         // Part of a word.
-        assert_eq!(find_written(&lines, "igh")[0].rects, vec![[40.0, 90.0, 30.0, 20.0]]);
-        assert!(find_written(&lines, "prism").is_empty());
+        assert_eq!(find_written(&lines, "igh", 500)[0].rects, vec![[40.0, 90.0, 30.0, 20.0]]);
+        assert!(find_written(&lines, "prism", 500).is_empty());
+    }
+
+    #[test]
+    fn stops_after_the_remaining_number_of_places() {
+        let a = reading("lens lens lens", 50);
+        let lines = [vec![&a]];
+        assert_eq!(find_written(&lines, "lens", 2).len(), 2);
+        assert!(find_written(&lines, "lens", 0).is_empty());
     }
 
     #[test]
     fn what_goes_on_in_the_next_line_is_found() {
         let (a, b) = (reading("speed", 50), reading("of light", 90));
-        let hits = find_written(&[vec![&a], vec![&b]], "speed of light");
+        let hits = find_written(&[vec![&a], vec![&b]], "speed of light", 500);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].rects, vec![[0.0, 50.0, 50.0, 20.0], [0.0, 90.0, 80.0, 20.0]]);
         // In one line it is not found twice.
-        assert_eq!(find_written(&[vec![&b]], "of light").len(), 1);
+        assert_eq!(find_written(&[vec![&b]], "of light", 500).len(), 1);
     }
 
     #[test]

@@ -18,7 +18,8 @@ enum Exporter {
         guard let first = pages.first?.paper.size else { return nil }
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "Calamo Note"]
-        return UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first), format: format).pdfData { ctx in
+        var complete = true
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first), format: format).pdfData { ctx in
             func begin(_ size: CGSize) -> CGRect {
                 // The media box is given explicitly: a page the size of the system
                 // default (US Letter) would otherwise inherit the document's size.
@@ -30,23 +31,29 @@ enum Exporter {
             if let cover {
                 cover.draw(in: begin(CGSize(width: first.width, height: first.width * cover.size.height / cover.size.width)))
             }
-            for p in pages { autoreleasepool {
-                draw(p, of: nb, package: package, width: pixels(p, dpi), in: begin(p.paper.size), ctx.cgContext)
-            } }
-        }
-    }
-
-    private static func draw(_ p: PageInfo, of nb: CoreNotebook, package: URL, width: Int, in rect: CGRect, _ cg: CGContext) {
-        // Typed text stays text; the ink goes over it.
-        let drawWriting = {
-            TextDrawing.draw(p.texts, in: cg)
-            // Pages without ink add no image to the file.
-            if p.strokeCount > 0,
-               let ink = Thumbnails.shared.renderInk(nb, page: p, pixelWidth: width, transparent: true, texts: false) {
-                UIImage(cgImage: ink).draw(in: rect)
+            for p in pages {
+                complete = autoreleasepool {
+                    draw(p, of: nb, package: package, width: pixels(p, dpi), in: begin(p.paper.size), ctx.cgContext)
+                }
+                if !complete { break }
             }
         }
-        if let bg = p.background, let pdfPage = PdfAssets.page(package: package, background: bg) {
+        return complete ? data : nil
+    }
+
+    private static func draw(_ p: PageInfo, of nb: CoreNotebook, package: URL, width: Int, in rect: CGRect, _ cg: CGContext) -> Bool {
+        // Typed text stays text; the ink goes over it.
+        let drawWriting = { () -> Bool in
+            TextDrawing.draw(p.texts, in: cg)
+            // Pages without ink add no image to the file.
+            if p.strokeCount > 0 {
+                guard let ink = Thumbnails.shared.renderInk(nb, page: p, pixelWidth: width, transparent: true, texts: false) else { return false }
+                UIImage(cgImage: ink).draw(in: rect)
+            }
+            return true
+        }
+        if let bg = p.background {
+            guard let pdfPage = PdfAssets.page(package: package, background: bg) else { return false }
             // Imported page stays vector (text remains selectable).
             cg.setFillColor(PdfAssets.cgColor(p.paper.color))
             cg.fill(rect)
@@ -55,12 +62,14 @@ enum Exporter {
             cg.scaleBy(x: 1, y: -1)
             PdfAssets.draw(pdfPage, size: rect.size, in: cg)
             cg.restoreGState()
-            drawWriting()
+            return drawWriting()
         } else if !p.texts.isEmpty, let paper = Thumbnails.shared.renderPaper(page: p, pixelWidth: width) {
             UIImage(cgImage: paper).draw(in: rect)
-            drawWriting()
+            return drawWriting()
         } else if let cg = Thumbnails.shared.renderCGImage(nb, page: p, package: package, pixelWidth: width) {
             UIImage(cgImage: cg).draw(in: rect)
+            return true
         }
+        return false
     }
 }

@@ -76,9 +76,8 @@ final class Thumbnails: @unchecked Sendable {
         let size = CGSize(width: w, height: h)
         ctx.setFillColor(PdfAssets.cgColor(paper.color))
         ctx.fill(CGRect(origin: .zero, size: size))
-        if let pdfPage = PdfAssets.page(package: package, background: background) {
-            PdfAssets.draw(pdfPage, size: size, in: ctx)
-        }
+        guard let pdfPage = PdfAssets.page(package: package, background: background) else { return nil }
+        PdfAssets.draw(pdfPage, size: size, in: ctx)
         return ctx.makeImage()
     }
 
@@ -88,9 +87,8 @@ final class Thumbnails: @unchecked Sendable {
         guard let ctx = PdfAssets.bitmap(width: image.width, height: image.height) else { return nil }
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         ctx.draw(image, in: rect)
-        if let ink = renderInk(nb, page: page, pixelWidth: image.width, transparent: true) {
-            ctx.draw(ink, in: rect)
-        }
+        guard let ink = renderInk(nb, page: page, pixelWidth: image.width, transparent: true) else { return nil }
+        ctx.draw(ink, in: rect)
         return ctx.makeImage()
     }
 

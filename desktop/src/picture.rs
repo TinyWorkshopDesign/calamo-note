@@ -174,11 +174,12 @@ impl Stage {
             "import" | "insert" | "export" | "picture" => {
                 use crate::files::Chosen;
                 let path = std::path::PathBuf::from(rest);
+                let canvas = self.app.canvas.as_ref();
                 self.app.chosen_file(match what {
                     "import" => Chosen::Import(vec![path]),
-                    "insert" => Chosen::Insert(path),
-                    "export" => Chosen::ExportPdf(path),
-                    _ => Chosen::ExportPng(path, self.app.canvas.as_ref().map_or(0, |c| c.shown_page())),
+                    "insert" => Chosen::Insert(path, canvas?.session.clone()),
+                    "export" => Chosen::ExportPdf(path, canvas?.session.clone()),
+                    _ => Chosen::ExportPng(path, canvas?.session.clone(), canvas?.pages.get(canvas?.shown_page())?.id.clone()),
                 });
                 return Some(());
             }

@@ -645,11 +645,11 @@ pub fn add_asset(package: &Path, path: &str, source: &Path) -> io::Result<()> {
 
 fn copy_asset(source: &Path, dest: &Path, copy: impl Fn(&mut dyn Read, &mut dyn Write) -> io::Result<()>) -> io::Result<()> {
     fs::create_dir_all(dest.parent().ok_or_else(|| invalid("invalid document name"))?)?;
-    let part = dest.with_file_name(format!(".{}.part", dest.file_name().unwrap_or_default().to_string_lossy()));
-    let mut out = io::BufWriter::new(File::create(&part)?);
-    copy(&mut io::BufReader::new(File::open(source)?), &mut out)?;
-    out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-    fs::rename(part, dest)
+    store::write_atomic(dest, |file| {
+        let mut out = io::BufWriter::new(file);
+        copy(&mut io::BufReader::new(File::open(source)?), &mut out)?;
+        out.flush()
+    })
 }
 
 // MARK: - Making a notebook secure, or not any more
