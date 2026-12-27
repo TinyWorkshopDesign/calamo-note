@@ -1132,10 +1132,7 @@ impl App {
                 }
                 News::Changed(dir) => {
                     if let Some(c) = self.canvas.as_mut().filter(|c| c.notebook.dir() == dir) {
-                        if !c.reload() {
-                            // In the middle of a stroke: later.
-                            let _ = self.jobs.send(Job::Look);
-                        }
+                        c.reload();
                     }
                 }
                 News::Cover { key, image } => self.covers.drawn(&self.ctx, &key, image),

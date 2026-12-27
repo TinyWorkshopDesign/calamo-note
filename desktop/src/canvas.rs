@@ -131,6 +131,7 @@ pub struct Canvas {
     /// Frames left in which the bar takes its place: the pages start below it.
     opening: u8,
     gesture: Option<(Source, Gesture)>,
+    reload_pending: bool,
     /// When the gesture began, and where its pointer was last (pixels).
     started: f64,
     last_at: (f32, f32),
@@ -187,6 +188,7 @@ impl Canvas {
             top: 0.0,
             opening: 3,
             gesture: None,
+            reload_pending: false,
             started: 0.0,
             last_at: (0.0, 0.0),
             drawing: Drawing::default(),
@@ -289,20 +291,19 @@ impl Canvas {
     }
 
     /// Takes what other devices wrote; not in the middle of a stroke.
-    pub fn reload(&mut self) -> bool {
-        if self.gesture.is_some() {
-            return false;
-        }
-        // Also when only what was read in it is new.
+    pub fn reload(&mut self) {
+        // The watcher already consumed this change. A second scan need not
+        // produce another notification, so keep it until the gesture ends.
+        self.reload_pending = self.gesture.is_some();
+        if self.reload_pending { return; }
         if let Some(s) = &mut self.search {
-            s.dirty = true;
+            s.package_changed();
         }
         match self.notebook.reload() {
             Ok(true) => self.refresh(),
             Ok(false) => {}
             Err(e) => self.error = Some(e.to_string()),
         }
-        true
     }
 
     pub fn undo(&mut self, back: bool, time: f64) {
@@ -712,6 +713,7 @@ impl Canvas {
 
     /// What goes on by itself. Returns in how many seconds to be called again, if at all.
     pub fn tick(&mut self, time: f64) -> Option<f64> {
+        if self.reload_pending && self.gesture.is_none() { self.reload(); }
         let mut next: Option<f64> = None;
         let mut wait = |s: f64| next = Some(next.map_or(s, |n: f64| n.min(s)));
         if let Some((_, Gesture::Ink { since, tried, .. })) = &mut self.gesture {
@@ -1267,6 +1269,24 @@ mod tests {
         for i in 0..fingers {
             c.release(at(Source::Finger(i), 300.0, 300.0, time + 0.1));
         }
+    }
+
+    #[test]
+    fn a_change_during_a_stroke_needs_no_second_notification() {
+        let (dir, mut c) = canvas("during-stroke");
+        c.save();
+        line(&mut c, Source::Mouse, &Tools::default(), (200.0, 300.0), (500.0, 300.0), 1.0);
+        let mut remote = Notebook::open(&dir, "other").unwrap();
+        remote.set_title("Remote");
+        remote.flush().unwrap();
+        c.reload();
+        c.tick(1.15);
+        assert_ne!(c.title, "Remote");
+        c.release(at(Source::Mouse, 500.0, 300.0, 1.2));
+        c.tick(1.3);
+        assert_eq!(c.title, "Remote");
+        assert!(!strokes(&mut c).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
