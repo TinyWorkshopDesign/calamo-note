@@ -44,6 +44,32 @@ struct NotebookView: View {
     /// has all of the height.
     private var hasToolsAtSide: Bool { usesSystemBar && barEdge != nil && widthClass == .compact && heightClass == .regular }
     @State private var customizing = false
+    @StateObject private var thumbnails = PageThumbnails()
+    /// The pages beside the canvas; in a narrow window, a line of them that a choice closes.
+    @AppStorage("notation.pagesRail") private var showsRail = true
+    @State private var showsStrip = false
+    /// The cover is shown instead of the pages, and may be being changed.
+    @State private var coverEdit: CoverEdit?
+    /// What was to happen when it turned out that the cover is not saved.
+    @State private var afterCover: Leaving?
+    private struct Leaving { var action: () -> Void }
+    @AppStorage(DockEdge.key(.regular)) private var regularDock = DockEdge.usual(.regular)
+    @AppStorage(DockEdge.key(.compact)) private var compactDock = DockEdge.usual(.compact)
+    @AppStorage(DockEdge.key(.short)) private var shortDock = DockEdge.usual(.short)
+    @State private var dockRoom = DockEdge.Room.regular
+    @Environment(\.palette) private var palette
+
+    private func dock(_ room: DockEdge.Room) -> Binding<DockEdge> {
+        switch room {
+        case .regular: return $regularDock
+        case .compact: return $compactDock
+        case .short: return $shortDock
+        }
+    }
+
+    private static func room(_ size: CGSize) -> DockEdge.Room {
+        BarMetrics.isShort(size) ? .short : BarMetrics.isCompact(size) ? .compact : .regular
+    }
 
     init(session: NotebookSession, onClose: @escaping () -> Void) {
         self.session = session
@@ -80,7 +106,7 @@ struct NotebookView: View {
     @ToolbarContentBuilder
     private var systemBar: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button(action: onClose) { Label("Notebooks", systemImage: "arrow.left") }
+            Button(action: leave) { Label("Notebooks", image: "GlyphBack") }
         }
         if hasToolsAtSide { sideTools } else { sideActions }
     }
@@ -94,7 +120,7 @@ struct NotebookView: View {
                 Toggle(isOn: Binding(get: { slot.id == tools.selectedID }, set: { _ in
                     tools.tapped(slot)
                 })) {
-                    Label(slot.title, systemImage: slot.symbol)
+                    if let glyph = slot.glyph { Label(slot.title, image: glyph) } else { Label(slot.title, systemImage: slot.symbol) }
                 }
             }
         }
@@ -143,18 +169,27 @@ struct NotebookView: View {
             // Half open like a laptop: the page above, the canvas to write on below; when a text is
             // written the keyboard goes there, and the canvas above.
             let fold = geo.laptopFold, isDesk = fold != nil && !canvas.isWriting
-            let inset = (isDesk ? 0 : geo.safeAreaInsets.top) + BarMetrics.height(geo.size, searching: searching, isToolsOnly: usesSystemBar, isToolless: hasToolsAtSide)
+            // The tools stay away from the folds of an iPhone Duo, or are in the bar of the system.
+            let hasDock = !hasToolsAtSide && fold == nil && !(usesSystemBar && geo.foldX != nil)
+            let room = Self.room(geo.size), edge = dock(room).wrappedValue
+            let rail = hasRail(room) ? PagesRail.width : 0
+            let isStrip = hasStrip(room)
+            let covered = usesSystemBar ? BarMetrics.top + (hasDock || hasToolsAtSide ? 0 : BarMetrics.row)
+                : BarMetrics.header(geo.size) + (isStrip ? PagesRail.height : 0)
+            let inset = (isDesk ? 0 : geo.safeAreaInsets.top) + covered + (searching ? BarMetrics.search : 0)
+                + (hasDock ? edge.insets.top : 0) + (showsTitle(room) ? BarMetrics.title : 0)
             ZStack(alignment: .top) {
                 if let fold {
-                    Color(uiColor: CanvasView.deskColor).ignoresSafeArea()
+                    Rectangle().fill(.theme(\.desk)).ignoresSafeArea()
                     if isDesk {
                         Overview(controller: canvas)
                             .frame(height: max(1, fold.minY))
                             .frame(maxHeight: .infinity, alignment: .top)
                     }
                 }
-                CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset, title: title,
-                                    titleFont: fonts.interface.font(size: 22, weight: .semibold), showsRuler: tools.showsRuler,
+                CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset,
+                                    toolInsets: hasDock ? toolInsets(edge) : .zero, title: showsTitle(room) ? title : "",
+                                    titleFont: palette.titleFont(fonts.interface).font(size: 22, weight: .semibold), palette: palette, showsRuler: tools.showsRuler,
                                     shownPage: $shownPage, scrollRequest: $scrollRequest,
                                     onPencilGesture: handlePencil, onFinishedErasing: finishedErasing, onTitle: rename)
                     .onDrop(of: FileDrop.pages, delegate: PageDrop(page: { canvas.canvas?.page(near: $0) }, target: $dropPage, insert: insertDropped))
@@ -163,28 +198,25 @@ struct NotebookView: View {
                     .padding(.top, isDesk ? geo.safeAreaInsets.top + (fold?.maxY ?? 0) : 0)
                     .frame(maxHeight: isDesk ? nil : fold.map { geo.safeAreaInsets.top + $0.minY }, alignment: .top)
                     .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.leading, rail)
                     .ignoresSafeArea()
+                    .accessibilityHidden(coverEdit != nil)
                     .onChange(of: isDesk, initial: true) {
                         // After the canvas has its new size.
                         DispatchQueue.main.async { canvas.canvas?.setDesk(isDesk) }
                     }
-                VStack(spacing: BarMetrics.spacing) {
-                    if hasToolsAtSide {
-                        if tools.hasOptions { toolsOnly(geo, isDesk: false) }
-                    } else if usesSystemBar { toolsOnly(geo, isDesk: isDesk) } else { bars(geo.size, start: geo.windowButtons) }
-                    if searching {
-                        SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } },
-                                  startsTyping: search.query.isEmpty, onClose: endSearch)
+                VStack(spacing: 0) {
+                    if !usesSystemBar { header(geo, room: room) }
+                    HStack(spacing: 0) {
+                        if rail > 0 { pagesRail(.vertical) }
+                        VStack(spacing: 0) {
+                            if isStrip { pagesRail(.horizontal) }
+                            page(geo, room: room, hasDock: hasDock, isDesk: isDesk)
+                        }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, BarMetrics.top + (isDesk ? fold?.maxY ?? 0 : 0))
             }
-            .overlay(alignment: .bottom) {
-                PageIndicator(page: shownPage, count: pages.count) { showingPages = true }
-                    .padding(.bottom, 8)
-            }
-            .overlay(alignment: .bottom) { if isPhone { FingerHint().padding(.bottom, 56) } }
+            .onChange(of: room, initial: true) { dockRoom = room }
         }
         // Cleared: the next search starts from the page now in view.
         .onChange(of: search.query) { if search.query.isEmpty { search.startPage = shownPage } }
@@ -214,19 +246,34 @@ struct NotebookView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: tools.adjustingSize)
-        .background(Color(uiColor: .systemBackground))
+        .background { Rectangle().fill(.theme(\.background)).ignoresSafeArea() }
         .onReceive(AppActions.shared.notebook, perform: run)
+        .task(id: shownPage) {
+            // Where Continue Writing goes back to.
+            guard (try? await Task.sleep(for: .seconds(0.6))) != nil else { return }
+            keepPlace()
+        }
         // The mouse is gone, and its tool with it.
         .onReceive(PointerDevice.shared.$isConnected) { if !$0, tools.kind == .select { tools.returnToInk() } }
         .onChange(of: title, initial: true) { AppActions.shared.notebookTitle = title }
-        .onDisappear { AppActions.shared.closed(tools) }
+        .onDisappear {
+            keepPlace()
+            AppActions.shared.closed(tools)
+        }
         .onAppear {
             AppActions.shared.opened(tools)
+            thumbnails.isDrawing = { [weak canvas] in canvas?.canvas?.isDrawing == true }
+            // Debug: `-showCoverEditor YES` shows the cover instead of the page.
+            if UserDefaults.standard.bool(forKey: "showCoverEditor") { openCover() }
             if let found = session.found, let page = pages.firstIndex(where: { $0.id == found.pageID }) {
                 session.found = nil
+                // Before the canvas has scrolled there.
+                shownPage = page
                 scrollRequest = ScrollRequest(page: page)
-                search.open(at: page, query: found.query, showing: found.hit)
-                searching = true
+                if !found.query.isEmpty {
+                    search.open(at: page, query: found.query, showing: found.hit)
+                    searching = true
+                }
             }
             // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze).
             if UserDefaults.standard.bool(forKey: "showPalette") { paletteAt = CGPoint(x: 420, y: 560) }
@@ -380,9 +427,12 @@ struct NotebookView: View {
             if let i = await session.insertPDF(from: pdf, after: currentPage?.id) { scrollRequest = ScrollRequest(page: i) }
         }
         .sheet(isPresented: $showingPages) {
-            PageManagerView(session: session, current: shownPage) { index in
+            PageManagerView(session: session, thumbnails: thumbnails, current: coverEdit == nil ? shownPage : -1) {
                 showingPages = false
-                scrollRequest = ScrollRequest(page: index)
+                openCover()
+            } open: { index in
+                showingPages = false
+                show(page: index)
             }
         }
         .sheet(isPresented: $showingPaper) {
@@ -408,6 +458,14 @@ struct NotebookView: View {
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
+        }
+        .alert("Save the changes to the cover?", isPresented: Binding(get: { afterCover != nil }, set: { if !$0 { afterCover = nil } }), presenting: afterCover) { leaving in
+            Button("Save") { if saveCover() { leaving.action() } }
+            Button("Don't Save", role: .destructive) {
+                coverEdit = nil
+                leaving.action()
+            }
+            Button("Cancel", role: .cancel) {}
         }
         .alert("Rename Notebook", isPresented: $renaming) {
             TextField("Title", text: $newTitle)
@@ -452,7 +510,10 @@ struct NotebookView: View {
         switch action {
         case .undo: session.undo()
         case .redo: session.redo()
-        case .close: onClose()
+        case .close: leave()
+        case .dock(let edge): withAnimation(.snappy(duration: 0.28)) { dock(dockRoom).wrappedValue = edge }
+        case .cover: openCover()
+        case .pagesRail: togglePages(dockRoom)
         case .find: if !searching, pages.contains(where: \.hasSearchableText) { beginSearch() }
         case .addPage: addPage()
         case .allPages: showingPages = true
@@ -554,7 +615,7 @@ struct NotebookView: View {
         let width = half ?? room
         return HStack(alignment: .top, spacing: BarMetrics.spacing) {
             ToolPanel(tools: tools, scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() },
-                      narrow: width < BarMetrics.narrowTools ? width : nil, showsTools: !hasToolsAtSide) { insertMenu }
+                      narrow: width < BarMetrics.narrowTools ? width : nil, extraCount: 1, showsTools: !hasToolsAtSide) { insertMenu }
             // Near the hand: the bar of the system is on the other half.
             if isDesk { undoButtons.padding(.horizontal, 6).barSurface(Capsule()) }
         }
@@ -564,55 +625,163 @@ struct NotebookView: View {
             .frame(maxWidth: .infinity, alignment: half == nil ? .center : .leading)
     }
 
-    private func bars(_ size: CGSize, start: CGFloat) -> some View {
-        let canSearch = pages.contains(where: \.hasSearchableText), isShort = BarMetrics.isShort(size)
-        let narrow = BarMetrics.narrowTools(size, buttons: isShort ? 3 : canSearch ? 6 : 5)
-        // Beside the tools when they have no line of their own.
-        let searchesInTools = canSearch && (narrow == nil || isShort)
-        return BarLayout(compact: BarMetrics.isCompact(size), start: start) {
-            Button(action: onClose) {
-                BarIcon(symbol: "arrow.left").frame(width: BarMetrics.row)
-            }
-            .accessibilityLabel("Notebooks")
-            .barSurface(Circle())
+    // MARK: - Around the page
 
-            ToolPanel(tools: tools, scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() }, narrow: narrow, extraCount: searchesInTools ? 2 : 1) {
-                insertMenu
-                if searchesInTools { searchButton }
-            }
+    private func hasRail(_ room: DockEdge.Room) -> Bool { !usesSystemBar && room == .regular && showsRail }
+    private func hasStrip(_ room: DockEdge.Room) -> Bool { !usesSystemBar && room == .compact && showsStrip }
+    /// Above the first page, where the header has no room for it (or the window has it, on the Mac).
+    private func showsTitle(_ room: DockEdge.Room) -> Bool { usesSystemBar || room != .regular || isMac }
 
-            HStack(spacing: 0) {
-                if canSearch, !searchesInTools { searchButton }
-                undoButtons
-                moreMenu(withPages: isShort)
-                if !isShort {
-                    Button(action: addPage) { BarIcon(symbol: "doc.badge.plus") }
-                        .accessibilityLabel("Add Page After")
-                    Button { showingPages = true } label: { BarIcon(symbol: "square.on.square") }
-                        .accessibilityLabel("All Pages")
+    private func toolInsets(_ edge: DockEdge) -> UIEdgeInsets {
+        var out = edge.insets
+        out.top = 0
+        // Those of a text are at the bottom then.
+        if edge.isVertical, tools.kind == .text, tools.hasOptions { out.bottom = DockEdge.thickness }
+        return out
+    }
+
+    private func pagesRail(_ axis: Axis) -> some View {
+        PagesRail(session: session, thumbnails: thumbnails, axis: axis, current: coverEdit == nil ? shownPage : nil, openCover: openCover,
+                  open: { show(page: $0) }, addPage: addPage, showAll: { showingPages = true })
+    }
+
+    /// Over the page: the tools and the search, or the cover in its place.
+    private func page(_ geo: GeometryProxy, room: DockEdge.Room, hasDock: Bool, isDesk: Bool) -> some View {
+        ZStack(alignment: .top) {
+            if let edit = coverEdit {
+                CoverEditor(session: session, thumbnails: thumbnails, edit: Binding(get: { coverEdit ?? edit }, set: { coverEdit = $0 })) {
+                    coverEdit = nil
+                } save: {
+                    saveCover()
+                }
+            } else {
+                VStack(spacing: BarMetrics.spacing) {
+                    if !hasDock, !hasToolsAtSide || tools.hasOptions { toolsOnly(geo, isDesk: isDesk) }
+                    if searching {
+                        SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } },
+                                  startsTyping: search.query.isEmpty, onClose: endSearch)
+                    }
+                    if hasDock {
+                        ToolDock(tools: tools, edge: dock(room), scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() })
+                            .padding(.horizontal, -12)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, hasDock ? (searching ? 6 : 0) : BarMetrics.top + (isDesk ? geo.laptopFold?.maxY ?? 0 : 0))
+                .frame(maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .bottom) {
+                    let above = hasDock && dock(room).wrappedValue == .bottom ? DockEdge.thickness : 0
+                    VStack(spacing: 10) {
+                        if isPhone { FingerHint() }
+                        // The header says it already.
+                        if showsTitle(room), !isMac { PageIndicator(page: shownPage, count: pages.count) { showingPages = true } }
+                    }
+                    .padding(.bottom, 8 + above)
                 }
             }
-            .padding(.horizontal, 6)
-            .barSurface(Capsule())
+        }
+    }
+
+    /// Back, pages, title, and what is done to all of the notebook.
+    private func header(_ geo: GeometryProxy, room: DockEdge.Room) -> some View {
+        let height = BarMetrics.header(geo.size), isNarrow = geo.size.width < 350
+        let showsPages = room == .regular ? showsRail : room == .compact && showsStrip
+        return HStack(spacing: 0) {
+            Button(action: leave) { BarIcon(glyph: "GlyphBack", height: height) }
+                .accessibilityLabel("Notebooks")
+            Button { togglePages(room) } label: {
+                BarIcon(glyph: "GlyphPages", height: height)
+                    .background { if showsPages { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.theme(\.selection)).frame(width: 38, height: 36) } }
+            }
+            .accessibilityLabel(room == .short ? "All Pages" : showsPages ? "Hide Pages" : "Show Pages")
+            if room == .regular, !isMac {
+                Button(action: rename) {
+                    Text(title).themeTitle(.headline).lineLimit(1).padding(.horizontal, 10).frame(height: height).contentShape(Rectangle())
+                }
+                .accessibilityHint("Rename")
+            }
+            Spacer(minLength: 0)
+            if coverEdit == nil {
+                if room == .regular {
+                    Text("\(shownPage + 1) of \(pages.count)").appFont(.subheadline, digits: true).foregroundStyle(.theme(\.secondary)).lineLimit(1).fixedSize()
+                        .padding(.trailing, 8)
+                        .accessibilityLabel("Page \(shownPage + 1) of \(pages.count)")
+                }
+                undoButtons
+                if pages.contains(where: \.hasSearchableText) { searchButton }
+                if !isNarrow { insertMenu }
+                Menu {
+                    if isNarrow { Menu { insertItems } label: { Label("Insert", systemImage: "plus.circle") } }
+                    moreItems(withPages: true)
+                } label: { BarIcon(symbol: "ellipsis.circle", height: height) }
+                    .accessibilityLabel("More")
+            }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .tint(.primary)
+        .foregroundStyle(.theme(\.ink))
+        .tint(Color(rgb: palette.ink))
+        .padding(.leading, max(8, geo.windowButtons + 12))
+        .padding(.trailing, 8)
+        .frame(height: height)
+        .background { Rectangle().fill(.theme(\.background)).ignoresSafeArea(edges: [.top, .horizontal]) }
+        .overlay(alignment: .bottom) { Rectangle().fill(.theme(\.line)).frame(height: 0.5).ignoresSafeArea(edges: .horizontal) }
     }
+
+    private func togglePages(_ room: DockEdge.Room) {
+        if usesSystemBar || room == .short { showingPages = true } else if room == .regular { showsRail.toggle() } else { showsStrip.toggle() }
+    }
+
+    // MARK: - Cover
+
+    private func openCover() {
+        guard coverEdit == nil else { return }
+        canvas.canvas?.finishText()
+        canvas.canvas?.clearSelection()
+        if searching { endSearch() }
+        coverEdit = CoverEdit(session.info)
+    }
+
+    /// Does something that shows no cover any more, after asking about its changes.
+    private func leavingCover(_ action: @escaping () -> Void) {
+        if let edit = coverEdit, edit != CoverEdit(session.info) {
+            afterCover = Leaving(action: action)
+        } else {
+            coverEdit = nil
+            action()
+        }
+    }
+
+    @discardableResult
+    private func saveCover() -> Bool {
+        guard let edit = coverEdit, session.setCover(edit.draft, title: edit.title.trimmingCharacters(in: .whitespaces)) else { return false }
+        coverEdit = nil
+        return true
+    }
+
+    private func show(page: Int) {
+        leavingCover {
+            showsStrip = false
+            scrollRequest = ScrollRequest(page: page)
+        }
+    }
+
+    private func leave() { leavingCover(onClose) }
+
+    private func keepPlace() { if let page = currentPage { LastPages.keep(page.id, of: session) } }
 
     private var undoButtons: some View {
         HStack(spacing: 0) {
-            Button { session.undo() } label: { BarIcon(symbol: "arrow.uturn.backward").opacity(session.info.canUndo ? 1 : 0.3) }
+            Button { session.undo() } label: { BarIcon(glyph: "GlyphUndo", width: 42).opacity(session.info.canUndo ? 1 : 0.3) }
                 .disabled(!session.info.canUndo)
                 .accessibilityLabel("Undo")
-            Button { session.redo() } label: { BarIcon(symbol: "arrow.uturn.forward").opacity(session.info.canRedo ? 1 : 0.3) }
+            Button { session.redo() } label: { BarIcon(glyph: "GlyphRedo", width: 42).opacity(session.info.canRedo ? 1 : 0.3) }
                 .disabled(!session.info.canRedo)
                 .accessibilityLabel("Redo")
         }
     }
 
     private var searchButton: some View {
-        Button { searching ? endSearch() : beginSearch() } label: { BarIcon(symbol: "magnifyingglass") }
+        Button { searching ? endSearch() : beginSearch() } label: { BarIcon(glyph: "GlyphSearch") }
             .accessibilityLabel("Search")
     }
 
@@ -669,16 +838,12 @@ struct NotebookView: View {
         }
     }
 
-    /// `withPages`: also the pages, that have no button of their own.
-    private func moreMenu(withPages: Bool) -> some View {
-        Menu { moreItems(withPages: withPages) } label: { BarIcon(symbol: "ellipsis.circle") }
-            .accessibilityLabel("More")
-    }
-
     @ViewBuilder
     private func moreItems(withPages: Bool) -> some View {
         if withPages {
             Button { showingPages = true } label: { Label("All Pages", systemImage: "square.on.square") }
+        } else if !hasToolsAtSide {
+            Menu { insertItems } label: { Label("Insert", systemImage: "plus.circle") }
         }
         if let page = currentPage {
             Section("Page \(shownPage + 1) of \(pages.count)") {
@@ -716,9 +881,20 @@ struct NotebookView: View {
         }
         Section("Notebook") {
             Button(action: rename) { Label("Rename…", systemImage: "character.cursor.ibeam") }
+            Button(action: openCover) { Label("Cover…", systemImage: "book.closed") }
             exportItems
         }
-        Section { PencilSettingsMenu() }
+        Section {
+            if !hasToolsAtSide {
+                Picker(selection: dock(dockRoom)) {
+                    ForEach(DockEdge.allCases) { Label($0.name, systemImage: $0.symbol).tag($0) }
+                } label: {
+                    Label("Move Tools", systemImage: dock(dockRoom).wrappedValue.symbol)
+                }
+                .pickerStyle(.menu)
+            }
+            PencilSettingsMenu()
+        }
     }
 }
 
@@ -787,8 +963,7 @@ struct ToolPalette: View {
     @ViewBuilder
     private func slotButton(_ slot: ToolSlot) -> some View {
         let selected = slot.id == tools.selectedID
-        let icon = Image(systemName: slot.symbol)
-            .frame(width: 36, height: 32)
+        let icon = BarIcon(symbol: slot.symbol, glyph: slot.glyph, width: 36, height: 32)
             .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.accentColor.opacity(0.2) : .clear))
             .overlay(alignment: .bottom) {
                 if slot.hasColor {
@@ -918,8 +1093,7 @@ struct ToolboxEditor: View {
                 Section {
                     ForEach(tools.slots) { slot in
                         HStack(spacing: 12) {
-                            Image(systemName: slot.symbol)
-                                .frame(width: 28)
+                            BarIcon(symbol: slot.symbol, glyph: slot.glyph, width: 28, height: 28)
                                 .foregroundStyle(.tint)
                             Text(slot.title)
                             Spacer()
@@ -979,8 +1153,11 @@ struct CanvasRepresentable: UIViewRepresentable {
     let controller: CanvasController
     /// Height covered by the bars.
     var topInset: CGFloat
+    /// Covered by the tools at the other edges.
+    var toolInsets: UIEdgeInsets
     var title: String
     var titleFont: UIFont
+    var palette: Palette
     var showsRuler: Bool
     @Binding var shownPage: Int
     @Binding var scrollRequest: ScrollRequest?
@@ -1057,10 +1234,7 @@ struct CanvasRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> CanvasView {
         let canvas = CanvasView(frame: .zero)
         canvas.delegate = context.coordinator
-        canvas.topInset = topInset
-        canvas.titleFont = titleFont
-        canvas.title = title
-        canvas.showsRuler = showsRuler
+        dress(canvas)
         let tools = self.tools
         canvas.currentTool = { tools.selection }
         canvas.attach(session)
@@ -1084,12 +1258,20 @@ struct CanvasRepresentable: UIViewRepresentable {
         return canvas
     }
 
-    func updateUIView(_ canvas: CanvasView, context: Context) {
-        context.coordinator.parent = self
+    private func dress(_ canvas: CanvasView) {
         canvas.topInset = topInset
+        canvas.toolInsets = toolInsets
+        canvas.deskColor = UIColor(rgb: palette.desk)
+        canvas.titleColor = UIColor(rgb: palette.ink)
+        canvas.paperTone = palette.paper
         canvas.titleFont = titleFont
         canvas.title = title
         canvas.showsRuler = showsRuler
+    }
+
+    func updateUIView(_ canvas: CanvasView, context: Context) {
+        context.coordinator.parent = self
+        dress(canvas)
         if let r = scrollRequest, r != context.coordinator.lastScroll {
             context.coordinator.lastScroll = r
             DispatchQueue.main.async { canvas.scrollToPage(r.page, animated: true) }

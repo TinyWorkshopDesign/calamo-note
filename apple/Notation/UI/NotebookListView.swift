@@ -114,6 +114,7 @@ struct NotebookListView: View {
         Group {
             if search.isActive { results } else { content }
         }
+        .background { Rectangle().fill(.theme(\.background)).ignoresSafeArea() }
         // They would not be seen among the favorites.
         .listDrop(isTargeted: $filesOver, files: place == .favorites ? nil : { store.take($0, into: folder ?? "") })
         .searchable(text: $search.query, isPresented: $searchShown, prompt: "Titles and contents")
@@ -251,6 +252,12 @@ struct NotebookListView: View {
     private var content: some View {
         let folders = folders, notebooks = notebooks
         ScrollView {
+            if place == .main, selection == nil, let last = store.recents.first(where: { !$0.isSecure && !$0.info.pages.isEmpty }) {
+                ResumeCard(notebook: last) { openFound(last.url, FoundText(query: "", pageID: $0, hit: "")) }
+                    .contextMenu { notebookMenu(last) }
+                    .padding(.horizontal, isPhone ? 20 : 28)
+                    .padding(.top, 8)
+            }
             if place == .main, let location = store.location {
                 Label(location.title, systemImage: location.symbol)
                     .appFont(.subheadline)
@@ -298,7 +305,7 @@ struct NotebookListView: View {
             }
             if !folders.isEmpty {
                 if place == .main {
-                    sectionTitle("Recent Folders", symbol: "folder")
+                    sectionTitle("Recent Folders")
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: isPhone ? 440 : 320), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(folders) { folderCard($0) }
@@ -308,7 +315,7 @@ struct NotebookListView: View {
             }
             if place == .main, notebooks.isEmpty, selection == nil, store.missingFolder == nil, !store.listed.isEmpty {
                 // Shortcuts only. Selection and sorting still act on the current folder.
-                sectionTitle("Recents", symbol: "clock")
+                sectionTitle("Recents")
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 22) {
                         ForEach(store.recents) { nb in
@@ -328,14 +335,24 @@ struct NotebookListView: View {
                 .contentMargins(.horizontal, 28, for: .scrollContent)
                 .padding(.bottom, 24)
             } else {
-                grid(notebooks).padding(28)
+                if place == .main, !notebooks.isEmpty {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Notebooks").themeTitle(.title3).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Text("\(notebooks.count) in total").appFont(.subheadline, digits: true).foregroundStyle(.theme(\.secondary))
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 26)
+                }
+                grid(notebooks).padding(.horizontal, 28).padding(.top, place == .main ? 14 : 28).padding(.bottom, 28)
             }
         }
     }
 
-    private func sectionTitle(_ title: LocalizedStringKey, symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .appFont(.headline, weight: .semibold)
+    private func sectionTitle(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .themeTitle(.title3)
+            .accessibilityAddTraits(.isHeader)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 28)
             .padding(.top, 18)
@@ -364,8 +381,12 @@ struct NotebookListView: View {
     private var results: some View {
         let folders = store.folders.filter { search.matches($0.name) }
         let titles = store.listed.filter { search.matches($0.title) }
+        let count = folders.count + titles.count + search.found.reduce(0) { $0 + $1.matches.count }
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if count > 0 {
+                    Text(count == 1 ? loc("1 result") : loc("\(count) results")).themeTitle(.title3).accessibilityAddTraits(.isHeader)
+                }
                 if !folders.isEmpty {
                     resultsTitle(loc("Folders"))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: isPhone ? 440 : 320), spacing: 16)], alignment: .leading, spacing: 16) {
@@ -855,7 +876,7 @@ struct NewNotebookSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 TextField("Title", text: $title)
                 Section("Cover") {
                     CoverChooser(draft: $cover, title: name)

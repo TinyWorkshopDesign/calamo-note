@@ -43,6 +43,7 @@ struct RecentlyDeletedView: View {
                 .padding(28)
             }
         }
+        .background { Rectangle().fill(.theme(\.background)).ignoresSafeArea() }
         .navigationTitle("Recently Deleted")
         .barTitleFont()
         .toolbar {

@@ -420,7 +420,7 @@ struct FolderSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     HStack(spacing: 18) {
                         FolderIcon(color: color, symbol: symbol, size: 64)

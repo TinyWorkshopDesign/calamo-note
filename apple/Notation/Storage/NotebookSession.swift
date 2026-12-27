@@ -232,6 +232,22 @@ final class NotebookSession: NSObject, ObservableObject {
         didEdit()
     }
 
+    /// Cover and title, as one change for who looks at it. False if it could not be saved.
+    @discardableResult
+    func setCover(_ draft: CoverDraft, title: String) -> Bool {
+        textEditing?.finishText()
+        do {
+            if draft != CoverDraft(cover: info.cover) { core.setCover(try NotebookStore.store(draft, in: url)) }
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
+        if title != info.title { core.setTitle(title) }
+        didEdit()
+        flush()
+        return true
+    }
+
     // MARK: - Persistence
 
     private func scheduleFlush() {

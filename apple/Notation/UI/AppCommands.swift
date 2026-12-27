@@ -5,7 +5,9 @@ import SwiftUI
 @MainActor
 final class AppActions: ObservableObject {
     enum Library { case newNotebook, importPDF, newFolder, find, settings, closeSheets }
-    enum Notebook { case undo, redo, close, find, addPage, allPages, importPDF, exportPDF, zoomIn, zoomOut, fitWidth, ruler }
+    enum Notebook: Equatable {
+        case undo, redo, close, find, addPage, allPages, pagesRail, cover, importPDF, exportPDF, zoomIn, zoomOut, fitWidth, ruler, dock(DockEdge)
+    }
 
     static let shared = AppActions()
 
@@ -107,6 +109,14 @@ struct AppCommands: Commands {
             Button("All Pages") { actions.notebook.send(.allPages) }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
                 .disabled(!inNotebook)
+            Button("Show or Hide Pages") { actions.notebook.send(.pagesRail) }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(!inNotebook)
+            Button("Cover…") { actions.notebook.send(.cover) }.disabled(!inNotebook)
+            Menu("Move Tools") {
+                ForEach(DockEdge.allCases) { edge in Button(edge.name) { actions.notebook.send(.dock(edge)) } }
+            }
+            .disabled(!inNotebook)
         }
         CommandMenu("Format") { TextCommands(tools: actions.tools) }
         CommandMenu("Tools") {

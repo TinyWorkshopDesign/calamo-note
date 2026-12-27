@@ -257,7 +257,7 @@ struct CoverSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     HStack {
                         Spacer()
