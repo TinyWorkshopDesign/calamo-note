@@ -375,12 +375,12 @@ pub fn create(root: &Path, device: &str, title: &str, folder: &str, vault: Optio
     let id = crate::config::uuid();
     let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
     let cover = Cover { design: design.id.into(), automatic: true, ..Default::default() };
-    make(root, device, &id, title, folder, vault, notation_core::PageTemplate::Lined, cover)
+    make(root, device, &id, title, folder, vault, notation_core::PageTemplate::Lined, cover, crate::theme::now().sepia)
 }
 
 /// Makes a notebook with this paper and cover.
 #[allow(clippy::too_many_arguments)]
-pub fn make(root: &Path, device: &str, id: &str, title: &str, folder: &str, vault: Option<&str>, template: notation_core::PageTemplate, cover: Cover) -> io::Result<Notebook> {
+pub fn make(root: &Path, device: &str, id: &str, title: &str, folder: &str, vault: Option<&str>, template: notation_core::PageTemplate, cover: Cover, warm: bool) -> io::Result<Notebook> {
     fs::create_dir_all(root)?;
     let dir = root.join(format!("{id}.{}", store::PACKAGE_EXTENSION));
     let mut nb = match vault {
@@ -388,6 +388,12 @@ pub fn make(root: &Path, device: &str, id: &str, title: &str, folder: &str, vaul
         None => Notebook::create(&dir, device, id, title, template)?,
     };
     nb.set_cover(cover);
+    // Apply the initial paper only at creation, before the first flush.
+    if warm {
+        if let Some(paper) = nb.info().pages.first().map(|p| p.paper) {
+            nb.set_paper(None, notation_core::Paper { color: notation_core::Color(crate::page_ui::WARM), ..paper });
+        }
+    }
     if !folder.is_empty() {
         nb.set_folder(folder);
         // It stays when the last notebook leaves.
@@ -519,7 +525,7 @@ pub fn import_pdf(root: &Path, device: &str, source: &Path, folder: &str, vault:
         let designs = cover::catalog();
         let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
         let cover = Cover { design: design.id.into(), automatic: true, ..Default::default() };
-        let mut nb = make(&work, device, &id, &title, "", vault, notation_core::PageTemplate::Blank, cover).map_err(|e| e.to_string())?;
+        let mut nb = make(&work, device, &id, &title, "", vault, notation_core::PageTemplate::Blank, cover, false).map_err(|e| e.to_string())?;
         let blank = nb.info().pages.first().map(|p| p.id.clone());
         let asset = format!("assets/{}.pdf", crate::config::uuid());
         vault::add_asset(nb.dir(), &asset, source).map_err(|_| "The PDF could not be read.".to_string())?;
@@ -629,7 +635,14 @@ mod tests {
     fn secure_notebooks_are_listed_while_unlocked() {
         let root = std::env::temp_dir().join(format!("notation-secure-{}", crate::config::random_hex(6)));
         let vault = vault::create("a few words").unwrap();
+        let ctx = egui::Context::default();
+        let before = crate::theme::now();
+        crate::theme::wear(&ctx, crate::theme::Desktop::default().palette(crate::theme::Appearance::Leonardo));
         let mut nb = create(&root, "here", "Diary", "", Some(&vault)).unwrap();
+        crate::theme::wear(&ctx, before);
+        let reopened = Notebook::open(nb.dir(), "reader").unwrap().info();
+        assert_eq!(reopened.pages[0].paper.color.0, crate::page_ui::WARM);
+        assert!(reopened.cover.automatic);
         nb.set_title("Secret");
         let text = serde_json::json!({ "page": nb.page_ids()[0], "x": 5000, "y": 5000, "width": 20000,
             "height": 2000, "text": "Private contents", "size": 1700, "color": "#1c1c1eff" });
