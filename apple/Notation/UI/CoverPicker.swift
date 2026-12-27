@@ -337,7 +337,6 @@ struct CoverSheet: View {
     var save: (CoverDraft) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CoverDraft
-    @State private var firstPage: UIImage?
     @State private var zoomed: ZoomedCover?
 
     init(notebook: NotebookSummary, save: @escaping (CoverDraft) -> Void) {
@@ -356,7 +355,10 @@ struct CoverSheet: View {
                         Spacer()
                         if draft.cover.isFirstPage {
                             Group {
-                                if let firstPage { Image(uiImage: firstPage).resizable().scaledToFit() } else { Color.clear }
+                                if !notebook.isSecure, let page = notebook.info.pages.first {
+                                    PagePicture(notebook: notebook, page: page)
+                                        .aspectRatio(page.paper.width / page.paper.height, contentMode: .fit)
+                                } else { Color.white }
                             }
                             .frame(width: 190, height: 190 / Covers.aspectRatio)
                             .shadow(color: .black.opacity(0.2), radius: 5, y: 2)
@@ -378,10 +380,6 @@ struct CoverSheet: View {
                 Section {
                     CoverChooser(draft: $draft, title: notebook.title, notebook: notebook.info.id, currentPhoto: currentPhoto)
                 }
-            }
-            .task {
-                let url = notebook.url
-                firstPage = await Task.detached { Thumbnails.shared.firstPage(of: url) }.value
             }
             .navigationTitle("Cover")
             .barTitleFont()

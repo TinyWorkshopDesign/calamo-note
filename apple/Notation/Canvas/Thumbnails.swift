@@ -28,7 +28,7 @@ final class Thumbnails: @unchecked Sendable {
 
     /// Picture of a notebook for the list: its cover, or the first page.
     /// `complete` is false while a file it needs is not there. Thread safe; call off the main thread.
-    func picture(_ nb: CoreNotebook, info: NotebookInfo, package: URL, width: Int = pixelWidth) -> (image: UIImage?, isCover: Bool, complete: Bool) {
+    func picture(_ nb: CoreNotebook, info: NotebookInfo, package: URL, width: Int = pixelWidth, allowFirstPage: Bool = true) -> (image: UIImage?, isCover: Bool, complete: Bool) {
         var complete = true
         if !info.cover.isFirstPage {
             let photo = info.cover.asset.map { package.appendingPathComponent($0) }
@@ -39,15 +39,10 @@ final class Thumbnails: @unchecked Sendable {
             // A design of a newer version, or a photo not downloaded yet: the first page meanwhile.
             complete = !info.cover.isPhoto
         }
+        guard allowFirstPage else { return (nil, false, complete) }
         // Document not downloaded yet: draw it again at the next refresh.
         if let bg = info.pages.first?.background, PdfAssets.page(package: package, background: bg) == nil { complete = false }
         return (render(nb, info: info, package: package, width: width), false, complete)
-    }
-
-    /// First page of a notebook that is not open.
-    func firstPage(of package: URL) -> UIImage? {
-        guard let nb = try? CoreNotebook.open(at: package, device: Self.readerDevice) else { return nil }
-        return render(nb, info: nb.info, package: package)
     }
 
     /// First page of a notebook, for the list. Thread safe; call off the main thread.

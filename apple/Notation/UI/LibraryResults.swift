@@ -120,6 +120,7 @@ struct ResumeCard: View {
 
 /// Follows the finger while notebooks are dragged.
 struct DraggedNotebooks: View {
+    @Environment(\.appTheme) private var theme
     var notebooks: [NotebookSummary]
     var folders: [NotebookFolder] = []
 
@@ -128,7 +129,13 @@ struct DraggedNotebooks: View {
             if notebooks.isEmpty, let first = folders.first { FolderIcon(color: first.color, symbol: first.symbol, size: 80) }
             ForEach(Array(notebooks.prefix(3).enumerated().reversed()), id: \.offset) { i, nb in
                 Group {
-                    if let image = nb.thumbnail { Image(uiImage: image).resizable().scaledToFit() } else { Color.white }
+                    if LeonardoCover.suits(nb.info.cover, theme: theme) {
+                        LeonardoCover(title: nb.title)
+                    } else if !nb.showsCover, !nb.isSecure, let page = nb.info.pages.first {
+                        PagePicture(notebook: nb, page: page).aspectRatio(page.paper.width / page.paper.height, contentMode: .fit)
+                    } else if let image = nb.thumbnail, nb.showsCover {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    } else { Color.white }
                 }
                 .frame(width: 110, height: 150)
                 .rotationEffect(.degrees(Double(i) * 5))
