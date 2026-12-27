@@ -10,9 +10,7 @@ struct FoundText: Equatable {
     var hit: SearchHit.ID
 }
 
-/// Text of whole documents, for searching many at once. What is read from a PDF
-/// is kept in the caches folder of this device, as recognized scans are, so that
-/// each document is read once; the last ones used stay in memory.
+/// A PDF may become secure on another device. Its extracted text stays in memory.
 actor DocumentIndex {
     static let shared = DocumentIndex()
 
@@ -31,32 +29,51 @@ actor DocumentIndex {
         scans.totalCostLimit = 16 << 20
     }
 
-    /// Imported files never change and have unique names, so the name is enough.
-    private static func file(asset: String) -> URL {
-        let name = ((asset as NSString).lastPathComponent as NSString).deletingPathExtension
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("document-text-1", isDirectory: true).appendingPathComponent("\(name).json")
+    /// Legacy text files cannot be mapped back to notebooks which have
+    /// already left this library. Only remove the app's generated JSON files.
+    static func clearOldFiles(in directory: URL) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: directory.path),
+              try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { return }
+        for file in try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey]) where file.pathExtension == "json" {
+            do {
+                if try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { try fm.removeItem(at: file) }
+            } catch CocoaError.fileNoSuchFile { continue }
+        }
     }
 
-    /// Forgets the text of a deleted document.
-    static func forget(asset: String) { try? FileManager.default.removeItem(at: file(asset: asset)) }
+    /// Keep recognition results only for the public notebooks still here.
+    static func pruneRecognition(in root: URL, notebooks: Set<String>, assets: Set<String>) throws {
+        let fm = FileManager.default
+        for (folder, live) in [("scan-text-1", assets), ("handwriting-1", notebooks)] {
+            let base = root.appendingPathComponent(folder, isDirectory: true)
+            guard fm.fileExists(atPath: base.path),
+                  try base.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { continue }
+            for dir in try fm.contentsOfDirectory(at: base, includingPropertiesForKeys: [.isDirectoryKey]) {
+                guard !live.contains(dir.lastPathComponent),
+                      try dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { continue }
+                try clearOldFiles(in: dir)
+            }
+        }
+    }
 
     /// Text of every page of a document; nil if it is not there (not downloaded yet).
     /// A document being read is finished even if the search is cancelled.
     private func pages(package: URL, asset: String) async -> Pages? {
-        let key = asset as NSString
+        let path = package.appendingPathComponent(asset).path
+        let key = path as NSString
         if let known = documents.object(forKey: key) { return known }
-        let task = reading[asset] ?? Task.detached(priority: .userInitiated) { Self.read(package: package, asset: asset) }
-        reading[asset] = task
+        let task = reading[path] ?? Task.detached(priority: .userInitiated) { Self.read(package: package, asset: asset) }
+        reading[path] = task
         let pages = await task.value
-        reading[asset] = nil
+        guard !task.isCancelled else { return nil }
+        reading[path] = nil
         if let pages { documents.setObject(pages, forKey: key, cost: pages.texts.reduce(0) { $0 + 2 * $1.utf8.count }) }
         return pages
     }
 
     private static func read(package: URL, asset: String) -> Pages? {
-        let file = file(asset: asset)
-        if let data = try? Data(contentsOf: file), let texts = try? JSONDecoder().decode([String].self, from: data) { return Pages(texts) }
+        guard let identity = Core.identify(package), identity.vault == nil else { return nil }
         let url = package.appendingPathComponent(asset)
         guard var doc = PDFDocument(url: url) else { return nil }
         var texts: [String] = []
@@ -65,10 +82,7 @@ actor DocumentIndex {
             if i > 0, i % 64 == 0, let fresh = PDFDocument(url: url) { doc = fresh }
             texts.append(autoreleasepool { DocumentText.text(of: doc.page(at: i)) })
         }
-        if let data = try? JSONEncoder().encode(texts) {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: file, options: .atomic)
-        }
+        guard let current = Core.identify(package), current.id == identity.id, current.vault == nil else { return nil }
         return Pages(texts)
     }
 
@@ -161,8 +175,10 @@ actor DocumentIndex {
         }
     }
 
-    /// Forgets what is also on disk.
+    /// Release cached results and discard reads from the old library.
     func forgetMemory() {
+        for task in reading.values { task.cancel() }
+        reading.removeAll()
         documents.removeAllObjects()
         scans.removeAllObjects()
     }

@@ -46,7 +46,7 @@ pub struct List {
     pub opened: std::collections::BTreeMap<String, f64>,
     /// When folders were shown, made or given something, by their path.
     pub opened_folders: std::collections::BTreeMap<String, f64>,
-    /// When this computer first saw a deleted notebook expired, by its id.
+    /// When this computer first saw a notebook expire, by id and deletion time.
     pub expired: std::collections::BTreeMap<String, f64>,
     /// Folders of the sidebar shown without those inside.
     pub closed: Vec<String>,

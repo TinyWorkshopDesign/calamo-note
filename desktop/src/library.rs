@@ -69,6 +69,24 @@ impl Library {
         self.notebooks.iter().chain(&self.secure).chain(&self.locked)
     }
 
+    /// The UI snapshot can be older than a recovery sent by another device.
+    /// Forget a notebook only after its removal succeeds.
+    pub fn remove_deleted(&mut self, dir: &Path, device: &str, expired_at: Option<u64>, remove: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<bool> {
+        let Some(index) = self.deleted.iter().position(|e| e.dir == dir) else { return Ok(false) };
+        let old = &self.deleted[index].info;
+        let Some(before) = complete_logs(dir)? else { return Ok(false) };
+        let now = Notebook::open_listed(dir, device)?.info();
+        if now.id != old.id || now.created != old.created || now.deleted == 0 || now.deleted != old.deleted
+            || expired_at.is_some_and(|at| now.expires == 0 || now.expires > at)
+            || complete_logs(dir)?.as_ref() != Some(&before)
+        {
+            return Ok(false);
+        }
+        remove(dir)?;
+        self.deleted.remove(index);
+        Ok(true)
+    }
+
     /// Every locked notebook, also those in Recently Deleted.
     pub fn closed(&self) -> impl Iterator<Item = &Entry> {
         self.locked.iter().chain(self.deleted.iter().filter(|e| e.locked))
@@ -168,6 +186,28 @@ pub fn start(device: String, wake: impl Fn() + Send + 'static) -> (Sender<Job>, 
 /// Sizes and dates of the logs of a package or of the library, and of what a package
 /// can not be opened without.
 type Look = Vec<(String, u64, Option<SystemTime>)>;
+
+/// A transfer in progress or a torn log may contain a restore operation.
+fn complete_logs(dir: &Path) -> io::Result<Option<Look>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut logs = Vec::new();
+    for entry in fs::read_dir(dir.join(store::OPS_DIR))? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == ".DS_Store" { continue; }
+        if store::device_of_log(&name).is_none() || !entry.file_type()?.is_file() { return Ok(None); }
+        let mut file = fs::File::open(entry.path())?;
+        let m = file.metadata()?;
+        if m.len() == 0 { return Ok(None); }
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0];
+        file.read_exact(&mut last)?;
+        if last != [b'\n'] { return Ok(None); }
+        logs.push((name, m.len(), Some(m.modified()?)));
+    }
+    logs.sort();
+    Ok((!logs.is_empty()).then_some(logs))
+}
 
 /// The files of a package come in any order, the manifest also after the logs.
 fn look_at_package(dir: &Path) -> Look {
@@ -480,6 +520,35 @@ pub fn import_pdf(root: &Path, device: &str, source: &Path, folder: &str, vault:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_expiration_and_failed_removal_keep_the_notebook() {
+        let root = std::env::temp_dir().join(format!("notation-expiry-{}", crate::config::uuid()));
+        let mut nb = create(&root, "here", "Diary", "", None).unwrap();
+        nb.set_deleted(1);
+        nb.flush().unwrap();
+        let dir = nb.dir().to_owned();
+        let mut reader = Reader { root: root.clone(), folders: Vec::new(), packages: HashMap::new() };
+        let mut library = reader.read("here", true).0.unwrap();
+        let expiry = library.deleted[0].info.expires;
+        let transfer = dir.join("ops/.syncthing.other.jsonl.tmp");
+        fs::write(&transfer, "in transit").unwrap();
+        library.remove_deleted(&dir, "here", Some(expiry), |_| panic!("still syncing")).unwrap();
+        fs::remove_file(transfer).unwrap();
+        library.remove_deleted(&dir, "here", Some(expiry - 1), |_| panic!("not expired")).unwrap();
+        let failed = library.remove_deleted(&dir, "here", Some(expiry), |_| Err(io::ErrorKind::PermissionDenied.into()));
+        assert!(failed.is_err() && library.deleted.len() == 1 && dir.exists());
+        edit(&dir, "other", |n| n.set_deleted(0)).unwrap();
+        for cutoff in [None, Some(expiry)] {
+            assert!(!library.remove_deleted(&dir, "here", cutoff, |_| panic!("already recovered")).unwrap());
+        }
+        edit(&dir, "other", |n| n.set_deleted(2)).unwrap();
+        library.remove_deleted(&dir, "here", Some(u64::MAX), |_| panic!("different deletion")).unwrap();
+        let mut updated = reader.read("here", true).0.unwrap();
+        assert!(updated.remove_deleted(&dir, "here", None, |p| fs::remove_dir_all(p)).unwrap());
+        assert!(updated.deleted.is_empty() && !dir.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn library_is_read_and_followed() {

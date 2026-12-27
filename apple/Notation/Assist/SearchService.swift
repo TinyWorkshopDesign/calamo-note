@@ -210,7 +210,7 @@ final class ServiceProgram {
         }
     }
 
-    /// Texts are on disk: they are in memory only while they are used.
+    /// Release text after the indexing pass.
     private func forgetSoon() {
         forgetting?.cancel()
         forgetting = Task {

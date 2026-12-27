@@ -137,6 +137,11 @@ final class NotebookStore: ObservableObject {
     func start() {
         guard location == nil else { return }
         Task.detached(priority: .userInitiated) {
+            if UserDefaults.standard.string(forKey: "testLibrary") == nil {
+                let old = URL.cachesDirectory.appendingPathComponent("document-text-1", isDirectory: true)
+                do { try DocumentIndex.clearOldFiles(in: old) }
+                catch { await MainActor.run { self.lastError = error.localizedDescription } }
+            }
             // May block while the container is set up: never on the main thread.
             let ubiquity = FileManager.default.url(forUbiquityContainerIdentifier: nil)
             let chosen = LibraryFolder.saved, access = chosen?.open()
@@ -363,14 +368,21 @@ final class NotebookStore: ObservableObject {
             var error: NSError?
             // Before reading: what comes in meanwhile is seen the next time.
             let watched = LibraryWatch.library(root)
+            var listingError: Error?
+            var skippedPackage = false
             NSFileCoordinator().coordinate(readingItemAt: root, options: [], error: &error) { url in
+                let items: [URL]
+                do { items = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) }
+                catch { listingError = error; return }
                 entries = FolderLibrary.read(url)
-                let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
                 for item in items where item.pathExtension == ext {
                     let packageURL = root.appendingPathComponent(item.lastPathComponent, isDirectory: true)
                     let vault = Core.identify(item)?.vault
                     // Read-only: this notebook instance never flushes.
-                    guard let nb = try? CoreNotebook.openListed(at: item, device: Thumbnails.readerDevice) else { continue }
+                    guard let nb = try? CoreNotebook.openListed(at: item, device: Thumbnails.readerDevice) else {
+                        skippedPackage = true
+                        continue
+                    }
                     let info = nb.info, isLocked = nb.isLocked
                     func add(_ summary: NotebookSummary) {
                         var summary = summary
@@ -392,6 +404,15 @@ final class NotebookStore: ObservableObject {
                     }
                 }
             }
+            if let failure = listingError ?? error {
+                await MainActor.run {
+                    guard number > self.appliedRefresh else { return }
+                    self.appliedRefresh = number
+                    self.lastError = failure.localizedDescription
+                }
+                return
+            }
+            let complete = !skippedPackage
             // The app keeps the library in order, not its service.
             if !isService {
                 for nb in found + secure + locked {
@@ -417,12 +438,31 @@ final class NotebookStore: ObservableObject {
                 (self.secure, self.locked) = (unlocked.sorted { $0.info.modified > $1.info.modified }, closed)
                 self.updateSecureState()
                 // Last: who waits for the notebooks finds the rest up to date.
+                let removed = !Set(self.notebooks.map(\.url)).isSubset(of: Set(result.map(\.url)))
                 self.notebooks = result
+                if removed {
+                    Task {
+                        await DocumentIndex.shared.forgetMemory()
+                        await HandwritingReader.shared.forgetMemory()
+                        await HandwritingReader.shared.closeNotebook()
+                    }
+                }
+                if complete, UserDefaults.standard.string(forKey: "testLibrary") == nil {
+                    let visible = result + deleted.filter { !$0.isSecure }
+                    Task.detached(priority: .utility) {
+                        let ids = Set(visible.map { $0.info.id.replacingOccurrences(of: "/", with: "-") })
+                        let assets = Set(visible.flatMap { $0.info.pages.compactMap { page in
+                            page.background.map { (($0.asset as NSString).lastPathComponent as NSString).deletingPathExtension }
+                        } })
+                        do { try DocumentIndex.pruneRecognition(in: .cachesDirectory, notebooks: ids, assets: assets) }
+                        catch { await MainActor.run { self.lastError = error.localizedDescription } }
+                    }
+                }
                 SpotlightIndex.shared.update(result)
                 self.isLoaded = true
                 if isService { return }
                 // Only from a complete reading of the folder.
-                if error == nil { self.removeExpired() }
+                if complete { self.removeExpired() }
                 if folders != nil { self.adoptOldFolders() }
                 // An open one does it by itself.
                 for nb in old where nb.url != self.openSession?.url { self.edit(nb) { $0.updateListing() } }
@@ -1001,9 +1041,9 @@ final class NotebookStore: ObservableObject {
         if !FileManager.default.fileExists(atPath: notebook.url.path) {
             for asset in Set(notebook.info.pages.compactMap(\.background?.asset)) {
                 ScanReader.forget(asset: asset)
-                DocumentIndex.forget(asset: asset)
             }
             HandwritingReader.forget(notebook: notebook.info.id)
+            Task { await DocumentIndex.shared.forgetMemory() }
         }
         deleted.removeAll { $0.url == notebook.url }
         secure.removeAll { $0.url == notebook.url }

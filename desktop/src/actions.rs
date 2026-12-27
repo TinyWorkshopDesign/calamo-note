@@ -131,14 +131,21 @@ impl App {
 
     /// Removes the packages, for good.
     pub fn remove(&mut self, dirs: &[PathBuf]) {
+        self.remove_checked(dirs, None);
+    }
+
+    fn remove_checked(&mut self, dirs: &[PathBuf], expired_at: Option<u64>) {
+        let device = self.device();
         for dir in dirs {
-            if let Err(e) = std::fs::remove_dir_all(dir) {
-                self.error = Some(e.to_string());
+            match self.library.remove_deleted(dir, &device, expired_at, |path| std::fs::remove_dir_all(path)) {
+                Err(e) => self.error = Some(e.to_string()),
+                Ok(false) if expired_at.is_none() => {
+                    let title = self.library.deleted.iter().find(|e| e.dir == *dir).map(crate::ui::title).unwrap_or_else(|| key(dir));
+                    self.error = Some(tr_args("“%@” was being changed by another device. Try again in a moment.", &[&title]));
+                }
+                Ok(_) => {}
             }
         }
-        self.library.deleted.retain(|e| !dirs.contains(&e.dir));
-        self.library.secure.retain(|e| !dirs.contains(&e.dir));
-        self.library.locked.retain(|e| !dirs.contains(&e.dir));
         let _ = self.jobs.send(Job::Look);
     }
 
@@ -149,14 +156,16 @@ impl App {
         let mut gone = Vec::new();
         for e in self.library.deleted.iter().filter(|e| e.info.expires != 0 && e.info.expires <= library::now_ms()) {
             // A date to come is from when the clock was wrong.
-            let first = old.get(&e.info.id).copied().unwrap_or(now).min(now);
-            self.config.settings.list.expired.insert(e.info.id.clone(), first);
+            // Recovering and deleting again starts a separate grace period.
+            let key = format!("{}:{}", e.info.id, e.info.deleted);
+            let first = old.get(&key).copied().unwrap_or(now).min(now);
+            self.config.settings.list.expired.insert(key, first);
             if now - first >= EXPIRED_WAIT {
                 gone.push(e.dir.clone());
             }
         }
         if !gone.is_empty() {
-            self.remove(&gone);
+            self.remove_checked(&gone, Some(library::now_ms()));
         }
     }
 
