@@ -954,6 +954,16 @@
         }
       }
     },
+    "Bookmark" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segnalibro"
+          }
+        }
+      }
+    },
     "Brick" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1006,12 +1016,32 @@
         }
       }
     },
+    "Calendar" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendario"
+          }
+        }
+      }
+    },
     "Cancel" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Annulla"
+          }
+        }
+      }
+    },
+    "Car" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto"
           }
         }
       }
@@ -1160,6 +1190,16 @@
         }
       }
     },
+    "Cinema" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cinema"
+          }
+        }
+      }
+    },
     "Clear" : {
       "localizations" : {
         "it" : {
@@ -1190,6 +1230,16 @@
         }
       }
     },
+    "Coffee" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caffè"
+          }
+        }
+      }
+    },
     "Color" : {
       "localizations" : {
         "it" : {
@@ -1206,6 +1256,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Colore %lld"
+          }
+        }
+      }
+    },
+    "Computer" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer"
           }
         }
       }
@@ -1993,6 +2053,16 @@
         }
       }
     },
+    "Flag" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bandiera"
+          }
+        }
+      }
+    },
     "Folder" : {
       "localizations" : {
         "it" : {
@@ -2109,6 +2179,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ottieni il testo di un quaderno"
+          }
+        }
+      }
+    },
+    "Gift" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regalo"
           }
         }
       }
@@ -2825,6 +2905,16 @@
         }
       }
     },
+    "Location" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posizione"
+          }
+        }
+      }
+    },
     "Lock Now" : {
       "localizations" : {
         "it" : {
@@ -2862,6 +2952,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Robbia"
+          }
+        }
+      }
+    },
+    "Mail" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posta"
           }
         }
       }
@@ -2912,6 +3012,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Menu e anteprime compaiono dal lato che la mano lascia libero. Puoi cambiare questa scelta nel menu Apple Pencil."
+          }
+        }
+      }
+    },
+    "Messages" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messaggi"
           }
         }
       }
@@ -2975,6 +3085,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Muschio"
+          }
+        }
+      }
+    },
+    "Mountains" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Montagna"
           }
         }
       }
@@ -3097,6 +3217,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Naturale"
+          }
+        }
+      }
+    },
+    "Nature" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Natura"
           }
         }
       }
@@ -3848,6 +3978,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Foto"
+          }
+        }
+      }
+    },
+    "Photography" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotografia"
           }
         }
       }
@@ -4856,6 +4996,16 @@
         }
       }
     },
+    "Statistics" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statistica"
+          }
+        }
+      }
+    },
     "Status" : {
       "localizations" : {
         "it" : {
@@ -4937,6 +5087,16 @@
         }
       }
     },
+    "Sun" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sole"
+          }
+        }
+      }
+    },
     "Switch to Previous Tool" : {
       "localizations" : {
         "it" : {
@@ -5003,6 +5163,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Come nelle impostazioni di sistema"
+          }
+        }
+      }
+    },
+    "Tasks" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attività"
           }
         }
       }
@@ -5501,6 +5671,16 @@
         }
       }
     },
+    "Time" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tempo"
+          }
+        }
+      }
+    },
     "Title" : {
       "localizations" : {
         "it" : {
@@ -5792,6 +5972,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Viola scuro"
+          }
+        }
+      }
+    },
+    "Weather" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meteo"
           }
         }
       }

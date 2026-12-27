@@ -3,6 +3,7 @@ import SwiftUI
 /// Pictures a folder can have. The names are those of the file format.
 enum FolderSymbol: String, CaseIterable, Identifiable {
     case book, school, science, math, language, history, music, art, work, home, travel, idea, heart, star, code, sport, health, food, money, archive
+    case calendar, tasks, clock, flag, bookmark, camera, film, computer, mail, chat, mountains, sun, weather, nature, location, car, coffee, gift, tools, chart
     var id: String { rawValue }
 
     var name: String {
@@ -27,6 +28,26 @@ enum FolderSymbol: String, CaseIterable, Identifiable {
         case .food: return loc("Food")
         case .money: return loc("Money")
         case .archive: return loc("Archive")
+        case .calendar: return loc("Calendar")
+        case .tasks: return loc("Tasks")
+        case .clock: return loc("Time")
+        case .flag: return loc("Flag")
+        case .bookmark: return loc("Bookmark")
+        case .camera: return loc("Photography")
+        case .film: return loc("Cinema")
+        case .computer: return loc("Computer")
+        case .mail: return loc("Mail")
+        case .chat: return loc("Messages")
+        case .mountains: return loc("Mountains")
+        case .sun: return loc("Sun")
+        case .weather: return loc("Weather")
+        case .nature: return loc("Nature")
+        case .location: return loc("Location")
+        case .car: return loc("Car")
+        case .coffee: return loc("Coffee")
+        case .gift: return loc("Gift")
+        case .tools: return loc("Tools")
+        case .chart: return loc("Statistics")
         }
     }
 
@@ -52,6 +73,26 @@ enum FolderSymbol: String, CaseIterable, Identifiable {
         case .food: return "fork.knife"
         case .money: return "creditcard.fill"
         case .archive: return "archivebox.fill"
+        case .calendar: return "calendar"
+        case .tasks: return "checkmark.circle.fill"
+        case .clock: return "clock.fill"
+        case .flag: return "flag.fill"
+        case .bookmark: return "bookmark.fill"
+        case .camera: return "camera.fill"
+        case .film: return "film.fill"
+        case .computer: return "desktopcomputer"
+        case .mail: return "envelope.fill"
+        case .chat: return "bubble.left.fill"
+        case .mountains: return "mountain.2.fill"
+        case .sun: return "sun.max.fill"
+        case .weather: return "cloud.fill"
+        case .nature: return "leaf.fill"
+        case .location: return "mappin.circle.fill"
+        case .car: return "car.fill"
+        case .coffee: return "cup.and.saucer.fill"
+        case .gift: return "gift.fill"
+        case .tools: return "hammer.fill"
+        case .chart: return "chart.bar.fill"
         }
     }
 }
@@ -72,7 +113,7 @@ enum FolderColor {
 /// A folder in its color, with its symbol on it.
 struct FolderIcon: View {
     /// Height in the list.
-    static let listed: CGFloat = 46
+    static let listed: CGFloat = 36
 
     var color: String
     var symbol: String
@@ -122,11 +163,13 @@ struct FolderCard: View {
     }
 
     private var card: some View {
-        HStack(spacing: 14) {
+        let tint = FolderColor.color(folder.color)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return HStack(spacing: 12) {
             FolderIcon(color: folder.color, symbol: folder.symbol, size: FolderIcon.listed)
             VStack(alignment: .leading, spacing: 2) {
                 Text(folder.name).appFont(.headline, for: .folders).lineLimit(1)
-                Text(contents).appFont(.caption1).foregroundStyle(.secondary).lineLimit(1)
+                Text(contents).appFont(.caption1).foregroundStyle(.primary.opacity(0.68)).lineLimit(1)
             }
             Spacer(minLength: 0)
             if let isSelected {
@@ -136,15 +179,16 @@ struct FolderCard: View {
             }
         }
         .padding(14)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(targeted ? FolderColor.color(folder.color) : .accentColor,
-                                                                lineWidth: targeted || isSelected == true ? 2.5 : 0))
+        .background(tint.opacity(targeted ? 0.19 : 0.085), in: shape)
+        .overlay(shape.strokeBorder(targeted ? tint : isSelected == true ? .accentColor : tint.opacity(0.18),
+                                    lineWidth: targeted || isSelected == true ? 2.5 : 0.75))
         .contentShape(Rectangle())
     }
 
     private var contents: String {
         let count = store.listed.reduce(0) { $0 + (folder.contains($1.info.folder) ? 1 : 0) }
         let inside = store.subfolders(of: folder.path).count
+        if count == 0 && inside == 0 && (!showsParent || folder.parent.isEmpty) { return loc("Empty Folder") }
         let notebooks = count == 1 ? loc("1 notebook") : loc("\(count) notebooks")
         if showsParent, !folder.parent.isEmpty { return "\(folder.parent) · \(notebooks)" }
         return inside == 0 ? notebooks : "\(inside == 1 ? loc("1 folder") : loc("\(inside) folders")) · \(notebooks)"
@@ -445,6 +489,7 @@ struct FolderSheet: View {
                 .background(selected ? FolderColor.color(color) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
+        .help(value.isEmpty ? loc("No symbol") : FolderSymbol(rawValue: value)?.name ?? value)
         .accessibilityLabel(value.isEmpty ? loc("No symbol") : FolderSymbol(rawValue: value)?.name ?? value)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

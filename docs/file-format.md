@@ -374,7 +374,9 @@ nothing is lost but empty folders, colors and symbols.
 - `color`: `#rrggbb`; `""` for the app's own.
 - `symbol`: `book`, `school`, `science`, `math`, `language`, `history`, `music`,
   `art`, `work`, `home`, `travel`, `idea`, `heart`, `star`, `code`, `sport`,
-  `health`, `food`, `money` or `archive`; `""` for none, as for unknown ones.
+  `health`, `food`, `money`, `archive`,
+  `calendar`, `tasks`, `clock`, `flag`, `bookmark`, `camera`, `film`, `computer`, `mail`, `chat`,
+  `mountains`, `sun`, `weather`, `nature`, `location`, `car`, `coffee`, `gift`, `tools` or `chart`; `""` for none, as for unknown ones.
 
 ## Secure notebooks
 

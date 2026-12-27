@@ -101,7 +101,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     static let sideMargin: CGFloat = 24
     /// Around the pages.
     static let deskColor = UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(red: 0.13, green: 0.135, blue: 0.15, alpha: 1) : UIColor(red: 0.91, green: 0.91, blue: 0.92, alpha: 1) }
+        ? UIColor(red: 0.115, green: 0.13, blue: 0.155, alpha: 1) : UIColor(red: 0.925, green: 0.937, blue: 0.95, alpha: 1) }
     private var clearColor = MTLClearColor()
 
     weak var delegate: CanvasViewDelegate?
