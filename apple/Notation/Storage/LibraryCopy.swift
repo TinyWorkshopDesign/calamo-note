@@ -22,12 +22,6 @@ final class LibraryCopy: ObservableObject {
     private var access: LibraryFolder.Access?
     private var timer: Timer?
     private var isWorking = false
-    /// Notebooks that could not be joined, as they were then, and why: not tried again
-    /// until they change.
-    private var failed: [String: Failure] = [:]
-
-    struct Failure { var seen: String, why: String }
-
     /// How it goes for the service, which has no windows to say it.
     private struct Report {
         var folder: String, isUpToDate: Bool, error: String?, date: Date
@@ -91,7 +85,7 @@ final class LibraryCopy: ObservableObject {
 
     private func stop() {
         timer?.invalidate()
-        (timer, folder, access, name, error, isUpToDate, failed) = (nil, nil, nil, nil, nil, false, [:])
+        (timer, folder, access, name, error, isUpToDate) = (nil, nil, nil, nil, nil, false)
     }
 
     // MARK: - Working
@@ -105,10 +99,10 @@ final class LibraryCopy: ObservableObject {
         }
         isWorking = true
         // Kept until the end: it is what lets the app in the folders.
-        let (scope, known, failed) = (store.access, access, failed)
+        let (scope, known) = (store.access, access)
         Task.detached(priority: .utility) {
             let copy = known.flatMap { LibraryFolder.isThere($0.root) ? $0 : nil } ?? folder.open()
-            let outcome = copy.flatMap { copy in withExtendedLifetime(scope) { Self.pass(main: main, copy: copy.root, failed: failed) } }
+            let outcome = copy.flatMap { copy in withExtendedLifetime(scope) { Self.pass(main: main, copy: copy.root) } }
             await MainActor.run {
                 self.isWorking = false
                 // Another folder was chosen meanwhile.
@@ -121,9 +115,8 @@ final class LibraryCopy: ObservableObject {
                     return
                 }
                 guard let outcome else { return }
-                self.failed = outcome.failed
-                self.isUpToDate = outcome.error == nil && outcome.failed.isEmpty
-                self.error = outcome.error ?? outcome.failed.values.first?.why
+                self.isUpToDate = outcome.error == nil
+                self.error = outcome.error
             }
         }
     }
@@ -138,12 +131,11 @@ final class LibraryCopy: ObservableObject {
     }
 
     private struct Outcome {
-        var failed: [String: Failure]
         var error: String?
     }
 
     /// Nil if the other program is at it.
-    nonisolated private static func pass(main: URL, copy: URL, failed old: [String: Failure]) -> Outcome? {
+    nonisolated private static func pass(main: URL, copy: URL) -> Outcome? {
         let fm = FileManager.default
         guard let support = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
         let test = UserDefaults.standard.string(forKey: "testLibrary").map { ".test-\($0)" } ?? ""
@@ -154,37 +146,47 @@ final class LibraryCopy: ObservableObject {
         defer { close(lock) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { return nil }
 
-        var out = Outcome(failed: [:])
+        var out = Outcome()
         let state = place.appendingPathComponent("state.json").path
-        guard let json = Core.takeString(nt_bridge_plan_json(main.path, copy.path, state)),
-              let plan = try? JSONDecoder().decode(Plan.self, from: Data(json.utf8)) else {
-            out.error = CoreError.last().localizedDescription
-            return out
+        func currentPlan() -> Plan? {
+            guard let json = Core.takeString(nt_bridge_plan_json(main.path, copy.path, state)) else {
+                out.error = CoreError.last().localizedDescription
+                return nil
+            }
+            do { return try JSONDecoder().decode(Plan.self, from: Data(json.utf8)) }
+            catch { out.error = error.localizedDescription; return nil }
         }
+        guard let plan = currentPlan() else { return out }
+        // A temporary I/O failure can clear without any file changing.
         for item in plan.join {
-            if let before = old[item.name], before.seen == item.seen {
-                out.failed[item.name] = before
-            } else if let why = join(item.name, main: main, copy: copy) {
-                out.failed[item.name] = Failure(seen: item.seen, why: why)
+            if let why = join(item.name, main: main, copy: copy) {
+                out.error = out.error ?? why
             } else if let json = try? JSONEncoder().encode(item), !nt_bridge_joined(main.path, copy.path, state, String(decoding: json, as: UTF8.self)) {
                 out.error = CoreError.last().localizedDescription
             }
         }
-        for name in plan.gone {
-            // Where it can be found again.
-            do { try fm.trashItem(at: copy.appendingPathComponent(name, isDirectory: true), resultingItemURL: nil) } catch { out.error = error.localizedDescription }
-        }
-        for name in plan.replaced {
-            // Not in the Trash: it can be what was in clear of a notebook that is secure now.
-            do { try fm.removeItem(at: copy.appendingPathComponent(name, isDirectory: true)) } catch { out.error = error.localizedDescription }
-        }
-        for name in plan.replacedMain {
-            var error: NSError?
-            NSFileCoordinator().coordinate(writingItemAt: main.appendingPathComponent(name, isDirectory: true), options: .forDeleting, error: &error) { url in
-                do { try fm.trashItem(at: url, resultingItemURL: nil) } catch { out.error = error.localizedDescription }
+        // A join can take long enough for another device to send new edits.
+        // Recheck each decision inside the coordinated write, including the
+        // replacement in both folders, before disposing of the old package.
+        func remove(_ names: KeyPath<Plan, [String]>, from root: URL, permanently: Bool = false) {
+            for name in plan[keyPath: names] {
+                var error: NSError?
+                let item = root.appendingPathComponent(name, isDirectory: true)
+                NSFileCoordinator().coordinate(writingItemAt: item, options: .forDeleting, error: &error) { url in
+                    guard url.standardizedFileURL == item.standardizedFileURL,
+                          currentPlan()?[keyPath: names].contains(name) == true else { return }
+                    do {
+                        if permanently { try fm.removeItem(at: url) }
+                        else { try fm.trashItem(at: url, resultingItemURL: nil) }
+                    } catch { out.error = error.localizedDescription }
+                }
+                if let error { out.error = error.localizedDescription }
             }
-            if let error { out.error = error.localizedDescription }
         }
+        remove(\.gone, from: copy)
+        // The old package can contain clear text of a now secure notebook.
+        remove(\.replaced, from: copy, permanently: true)
+        remove(\.replacedMain, from: main)
         if let why = joinFolders(main: main, copy: copy) { out.error = why }
         return out
     }

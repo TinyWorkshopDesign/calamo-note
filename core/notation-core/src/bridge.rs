@@ -172,8 +172,24 @@ pub fn plan(main: &Path, copy: &Path, state_file: &Path, now: u64) -> io::Result
                 continue;
             }
         }
+        let changed = || Changed {
+            name: name.clone(),
+            seen: format!("{}\n{}", look(&a, true), look(&b, true)),
+            // A first copy will have the source files. Do not count the copy
+            // itself as a remote edit if the original disappears before the next pass.
+            copy: look(if there.contains(name) { &b } else { &a }, false),
+        };
+        // An incomplete package or an iCloud placeholder interrupts the
+        // absence just as a fully downloaded notebook does.
+        if here.contains(name) || main.join(format!(".{name}.icloud")).try_exists()? {
+            if let Some(k) = state.known.get_mut(name) {
+                k.missing = 0;
+            }
+            if !here.contains(name) {
+                continue;
+            }
+        }
         let known = state.known.get_mut(name);
-        let changed = || Changed { name: name.clone(), seen: format!("{}\n{}", look(&a, true), look(&b, true)), copy: look(&b, false) };
         if there.contains(name) && arrived(&b).is_none() {
             continue;
         }
@@ -184,17 +200,12 @@ pub fn plan(main: &Path, copy: &Path, state_file: &Path, now: u64) -> io::Result
             let changed = changed();
             match known {
                 Some(k) => {
-                    k.missing = 0;
                     if k.seen != changed.seen {
                         plan.join.push(changed);
                     }
                 }
                 None => plan.join.push(changed),
             }
-            continue;
-        }
-        // Still in the cloud, under the name iCloud Drive gives it.
-        if main.join(format!(".{name}.icloud")).exists() {
             continue;
         }
         match known {
