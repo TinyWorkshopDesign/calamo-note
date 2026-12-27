@@ -862,9 +862,9 @@ final class NotebookStore: ObservableObject {
     }
 
     /// The notebook on the screen: changes from elsewhere go through it.
-    weak var openSession: NotebookSession?
-    /// A notebook is to be shown.
-    let asksToOpen = PassthroughSubject<URL, Never>()
+    var openSession: NotebookSession?
+    /// A notebook to be shown, by the window or, if it is closed, by the next one.
+    @Published var asksToOpen: URL?
 
     /// Changes a notebook, open or not.
     func change(_ notebook: NotebookSummary, _ change: (CoreNotebook) throws -> Void) throws {
@@ -1186,6 +1186,17 @@ final class NotebookStore: ObservableObject {
             if let old = BiometricKey.vault, old != id, used[id] != nil, used[old] == nil { try? BiometricKey.save(vault: id) }
         }
         updateSecureState()
+        refresh()
+    }
+
+    /// The window of the Mac was closed, and the app stays. The notebook in it is closed too;
+    /// one that can not be saved now is kept, and the next window shows it.
+    func windowClosed() {
+        if let open = openSession, open.close(locking: open.isSecure) { openSession = nil }
+        showsSecure = false
+        lockIfNotShown()
+        // There is no screen left to close when the app is back.
+        closesWhenBack = false
         refresh()
     }
 

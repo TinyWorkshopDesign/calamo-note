@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import UIKit
 
 struct OpenNotebookIntent: OpenIntent {
     static let title: LocalizedStringResource = "Open Notebook"
@@ -11,7 +12,10 @@ struct OpenNotebookIntent: OpenIntent {
     func perform() async throws -> some IntentResult {
         try requireSiri()
         let nb = try await Assistant().notebook(target.id)
-        NotebookStore.shared.asksToOpen.send(nb.url)
+        NotebookStore.shared.asksToOpen = nb.url
+        #if targetEnvironment(macCatalyst)
+        if !AppActions.shared.hasWindow { UIApplication.shared.requestSceneSessionActivation(nil, userActivity: nil, options: nil) }
+        #endif
         return .result()
     }
 }
