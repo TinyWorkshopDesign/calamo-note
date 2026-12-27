@@ -516,6 +516,10 @@ fn sizes(tools: &mut Tools, ui: &mut Ui) {
         if selected {
             ui.painter().rect_filled(rect.shrink2(vec2(1.0, 3.0)), 9.0, accent().gamma_multiply(0.22));
         }
+        if selected || response.hovered() {
+            ui.painter().circle_stroke(rect.center(), 13.0, (if selected { 2.0 } else { 1.0 }, accent()));
+        }
+        let response = response.on_hover_text(format!("{} · {} pt", tr("Size"), kind.sizes()[i]));
         ui.painter().circle_filled(rect.center(), 2.5 + 2.6 * i as f32, ui.visuals().text_color());
         if response.clicked() {
             tools.choice(kind).size = i;

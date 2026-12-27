@@ -62,7 +62,7 @@ impl Kind {
         }
     }
 
-    /// Points on screen; of the eraser, its radius.
+    /// Page points for ink, screen radius for the eraser.
     pub fn sizes(self) -> [f32; 3] {
         match self {
             Kind::Pen => [1.0, 2.0, 4.0],
@@ -197,7 +197,7 @@ impl Tools {
         kind.sizes()[self.chosen(kind).size.min(2)]
     }
 
-    /// Of the ink, with its width in points on screen; None for the eraser.
+    /// Of the ink, with its width in page points; None for the eraser.
     pub fn ink(&self) -> Option<StrokeStyle> {
         let tool = match self.kind {
             Kind::Pen => PENS[self.pen.min(PENS.len() - 1)].0,
