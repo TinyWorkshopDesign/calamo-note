@@ -311,3 +311,60 @@ fn folders_go_both_ways_and_one_inside_the_other_is_refused() {
     assert!(plan(&t.base, &t.copy, &t.state, 1).is_err());
     assert!(plan(&t.main, &t.main, &t.state, 1).is_err());
 }
+
+#[test]
+fn deletion_after_the_first_copy_is_respected() {
+    let t = Two::new("fast");
+    make(&t.main, "pad", "one");
+    make(&t.main, "pad", "two");
+    t.pass(1);
+    fs::remove_dir_all(t.main.join("one.notation")).unwrap();
+    t.pass(2);
+    assert!(
+        !t.main.join("one.notation").exists(),
+        "deleted notebook reappeared"
+    );
+}
+
+#[test]
+fn a_cloud_placeholder_restarts_the_grace_period() {
+    let t = Two::new("placeholder");
+    make(&t.main, "pad", "one");
+    make(&t.main, "pad", "two");
+    t.pass(1);
+    t.pass(2);
+    fs::remove_dir_all(t.main.join("one.notation")).unwrap();
+    t.pass(3);
+    let cloud = t.main.join(".one.notation.icloud");
+    fs::write(&cloud, "").unwrap();
+    t.pass(4);
+    t.pass(MISSING_MS + 5);
+    fs::remove_file(cloud).unwrap();
+    assert!(
+        t.pass(MISSING_MS + 6).is_empty(),
+        "deleted immediately after placeholder"
+    );
+}
+
+#[test]
+fn recheck_before_removing_a_replaced_notebook() {
+    let t = Two::new("latewrite");
+    make(&t.main, "pad", "one");
+    t.pass(1);
+    t.pass(2);
+    let id = vault::create("password").unwrap();
+    protect(&t.main, "one", "safe", &id);
+    t.pass(3);
+    let p = plan(&t.main, &t.copy, &t.state, 4).unwrap();
+    assert_eq!(p.replaced, ["one.notation"]);
+    let mut n = Notebook::open(&t.copy.join("one.notation"), "linux").unwrap();
+    n.set_title("Late edit");
+    n.flush().unwrap();
+    // As in the coordinated write on the Mac, ask again before removal.
+    let current = plan(&t.main, &t.copy, &t.state, 5).unwrap();
+    assert!(current.replaced.is_empty());
+    assert!(current.join.iter().any(|item| item.name == "one.notation"));
+    t.pass(6);
+    assert_eq!(title(&t.main, "one"), "Late edit");
+    assert_eq!(title(&t.copy, "one"), "Late edit");
+}
