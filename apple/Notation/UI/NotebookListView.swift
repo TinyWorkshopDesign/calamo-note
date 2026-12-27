@@ -772,13 +772,17 @@ struct NotebookCard: View {
                 .shadow(color: .black.opacity(0.13), radius: 5, y: 4)
         } else {
             Group {
-                if let image = notebook.thumbnail {
+                if notebook.isSecure {
+                    Color.white
+                } else if let page = notebook.info.pages.first, theme == .leonardo {
+                    PagePicture(notebook: notebook, page: page)
+                } else if let image = notebook.thumbnail {
                     Image(uiImage: image).resizable()
                 } else {
                     TemplatePreview(template: notebook.info.pages.first?.template ?? .blank)
                 }
             }
-            .aspectRatio((notebook.info.pages.first?.paper.width ?? 595) / (notebook.info.pages.first?.paper.height ?? 842), contentMode: .fit)
+            .aspectRatio(notebook.isSecure ? Covers.aspectRatio : (notebook.info.pages.first?.paper.width ?? 595) / (notebook.info.pages.first?.paper.height ?? 842), contentMode: .fit)
             .background(Color.white)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
@@ -788,6 +792,7 @@ struct NotebookCard: View {
 
 /// Small drawing of a page template for cards and pickers.
 struct TemplatePreview: View {
+    @Environment(\.palette) private var palette
     var template: PageTemplate
 
     var body: some View {
@@ -830,6 +835,7 @@ struct TemplatePreview: View {
                 ctx.fill(ruling.applying(CGAffineTransform(scaleX: s, y: s)), with: .color(Color(red: 0.84, green: 0.63, blue: 0.55)))
             }
         }
+        .background(Color(rgb: palette.paper ?? 0xFFFFFF))
     }
 
     /// Rulings too intricate to repeat here, taken from the page's own mesh (A4).

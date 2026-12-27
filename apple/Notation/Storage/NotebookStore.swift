@@ -381,7 +381,8 @@ final class NotebookStore: ObservableObject {
                 entries = FolderLibrary.read(url)
                 for item in items where item.pathExtension == ext {
                     let packageURL = root.appendingPathComponent(item.lastPathComponent, isDirectory: true)
-                    let vault = Core.identify(item)?.vault
+                    guard let identity = Core.identify(item) else { skippedPackage = true; continue }
+                    let vault = identity.vault
                     // Read-only: this notebook instance never flushes.
                     guard let nb = try? CoreNotebook.openListed(at: item, device: Thumbnails.readerDevice) else {
                         skippedPackage = true
@@ -398,11 +399,11 @@ final class NotebookStore: ObservableObject {
                     if isService {
                         // Nobody looks at it.
                         add(NotebookSummary(url: packageURL, info: info))
-                    } else if let ready = cached[packageURL], ready.key == key {
+                    } else if let ready = cached[packageURL], ready.key == key, vault == nil || ready.isCover {
                         rendered[packageURL] = ready
                         add(NotebookSummary(url: packageURL, info: info, thumbnail: ready.image, showsCover: ready.isCover))
                     } else {
-                        let (image, isCover, complete) = Thumbnails.shared.picture(nb, info: info, package: item)
+                        let (image, isCover, complete) = Thumbnails.shared.picture(nb, info: info, package: item, allowFirstPage: vault == nil && !isLocked)
                         if let image, complete { rendered[packageURL] = (key, image, isCover) }
                         add(NotebookSummary(url: packageURL, info: info, thumbnail: image, showsCover: isCover))
                     }

@@ -71,7 +71,7 @@ struct PagePicture: View {
     @Environment(\.palette) private var palette
     @State private var image: UIImage?
 
-    private struct Key: Equatable { var url: URL, page: String, modified: Int64, tone: UInt32? }
+    private struct Key: Equatable { var url: URL, page: String, modified: Int64, tone: UInt32?, secure: Bool }
 
     var body: some View {
         GeometryReader { geo in
@@ -79,12 +79,12 @@ struct PagePicture: View {
             let top = min(max((height ?? 0) * full - geo.size.height / 2, 0), max(0, full - geo.size.height))
             ZStack(alignment: .top) {
                 Color(rgba: page.toned(palette.paper).paper.color)
-                if let image { Image(uiImage: image).resizable().frame(width: geo.size.width, height: full).offset(y: -top) }
+                if !notebook.isSecure, let image { Image(uiImage: image).resizable().frame(width: geo.size.width, height: full).offset(y: -top) }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .clipped()
-        .task(id: Key(url: notebook.url, page: page.id, modified: notebook.info.modified, tone: palette.paper)) {
+        .task(id: Key(url: notebook.url, page: page.id, modified: notebook.info.modified, tone: palette.paper, secure: notebook.isSecure)) {
             guard !notebook.isSecure else { return image = nil }
             let drawn = await PagePictures.shared.picture(page.toned(palette.paper), of: notebook.url, modified: notebook.info.modified)
             if !Task.isCancelled { image = drawn }
