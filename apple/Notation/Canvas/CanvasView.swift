@@ -99,9 +99,13 @@ private final class WeakDisplayLinkTarget: NSObject {
 final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
     static let pageGap: CGFloat = 24
     static let sideMargin: CGFloat = 24
-    /// Around the pages.
-    static let deskColor = UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(red: 0.115, green: 0.13, blue: 0.155, alpha: 1) : UIColor(red: 0.925, green: 0.937, blue: 0.95, alpha: 1) }
+    /// Around the pages, and of the title.
+    var deskColor = UIColor.systemGray6 { didSet { if deskColor != oldValue { updateDeskColor() } } }
+    var titleColor = UIColor.label { didSet { if titleColor != oldValue { updateTitle() } } }
+    /// White paper is drawn so, here and not in the notebook (0xRRGGBB); nil: white.
+    var paperTone: UInt32? { didSet { if paperTone != oldValue { setNeedsRender() } } }
+    /// The Pencil, or what stands for it, is on the page.
+    var isDrawing: Bool { gesture != nil }
     private var clearColor = MTLClearColor()
 
     weak var delegate: CanvasViewDelegate?
@@ -234,11 +238,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         textRasters = TextRasters(device: renderer.device)
         super.init(frame: frame)
         documentPages.onChange = { [weak self] in self?.setNeedsRender() }
-        backgroundColor = Self.deskColor
         updateDeskColor()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (canvas: CanvasView, _: UITraitCollection) in
-            canvas.updateDeskColor()
-        }
 
         let ml = metalView.metalLayer
         ml.device = renderer.device
@@ -754,7 +754,20 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
     }
 
-    /// Written above the first page, always at the same size.
+    /// Covered by the tools at the other edges, inside the safe area.
+    var toolInsets = UIEdgeInsets.zero {
+        didSet {
+            guard toolInsets != oldValue else { return }
+            setNeedsLayout()
+            showCursorAfterLayout()
+        }
+    }
+    /// Covered at the bottom, by the tools and the keyboard they stand on.
+    private var bottomInset: CGFloat {
+        toolInsets.bottom + (keyboardHeight > 0 ? keyboardHeight : toolInsets.bottom > 0 ? safeAreaInsets.bottom : 0)
+    }
+
+    /// Written above the first page, always at the same size; empty: nothing.
     var title = "" {
         didSet { if title != oldValue { updateTitle() } }
     }
@@ -764,10 +777,11 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     private func updateTitle() {
         titleSize = nil
+        titleButton.isHidden = title.isEmpty
         var c = UIButton.Configuration.plain()
         c.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: titleFont]))
         c.titleLineBreakMode = .byTruncatingTail
-        c.baseForegroundColor = .label
+        c.baseForegroundColor = titleColor
         c.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 8)
         titleButton.configuration = c
         placeTitle()
@@ -788,7 +802,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     private func updateDeskColor() {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
-        Self.deskColor.resolvedColor(with: traitCollection).getRed(&r, green: &g, blue: &b, alpha: nil)
+        backgroundColor = deskColor
+        deskColor.resolvedColor(with: traitCollection).getRed(&r, green: &g, blue: &b, alpha: nil)
         clearColor = MTLClearColor(red: r, green: g, blue: b, alpha: 1)
         setNeedsRender()
     }
@@ -881,12 +896,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             scrollView.zoomScale = newFit * relative
         }
         updateInsets()
-        ruler.area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset)).insetBy(dx: 32, dy: 32)
+        ruler.area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset - bottomInset)).insetBy(dx: 32, dy: 32)
         ruler.fit(bounds.size)
         ruler.scale = scrollView.zoomScale
         if !wasMoved {
             // A short document opens in the middle of the room below the bars, a long one at its top.
-            let y = max(topInset, (scrollView.bounds.height + topInset - scrollView.contentSize.height) / 2)
+            let y = max(topInset, (scrollView.bounds.height + topInset - bottomInset - scrollView.contentSize.height) / 2)
             scrollView.contentOffset = CGPoint(x: -freeSpace.width / 2 - sides.left, y: -y)
         }
         setNeedsRender()
@@ -943,7 +958,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         // A long column of pages does not drift sideways while scrolling.
         scrollView.isDirectionalLockEnabled = free.width > 0 && free.height == 0
         let inset = UIEdgeInsets(top: max(free.height, topInset), left: free.width + sides.left,
-                                 bottom: max(free.height, keyboardHeight), right: free.width + sides.right)
+                                 bottom: max(free.height, bottomInset), right: free.width + sides.right)
         guard scrollView.contentInset != inset else { return }
         scrollView.contentInset = inset
         // Under the fingers the scroll view takes care of the position.
@@ -953,8 +968,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
 
     /// What an iPhone has at the sides: the cameras, and the bars of the system on the iPhone
-    /// Duo. They can differ. The desk goes under them, pages at fit-to-width do not.
-    private var sides: UIEdgeInsets { safeAreaInsets }
+    /// Duo. They can differ. The desk goes under them, pages at fit-to-width do not. The same for
+    /// the tools at a side.
+    private var sides: UIEdgeInsets {
+        let safe = safeAreaInsets
+        return UIEdgeInsets(top: safe.top, left: safe.left + toolInsets.left, bottom: safe.bottom, right: safe.right + toolInsets.right)
+    }
 
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
@@ -1381,7 +1400,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     /// Background (paper and ruling) of a page, cached per template and paper.
     private func backgroundMesh(_ page: PageInfo) -> GPUMesh? {
-        let p = page.paper
+        let p = page.toned(paperTone).paper
         let key = "\(page.template.rawValue)-\(p.width)x\(p.height)-\(p.color)-\(p.spacing)"
         if let m = templateMeshes[key] { return m }
         let m = GPUMesh(Core.paperMesh(page.template, p), device: renderer.device)
@@ -2096,7 +2115,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         guard let editor, editor.isTyping, !scrollView.isDragging, !scrollView.isZooming, let cursor = editor.cursor else { return }
         let r = convert(cursor, from: editor)
         let clear = CGRect(x: 24, y: topInset + BarMetrics.row, width: bounds.width - 48,
-                           height: max(60, bounds.height - keyboardHeight - 24 - topInset - BarMetrics.row))
+                           height: max(60, bounds.height - bottomInset - 24 - topInset - BarMetrics.row))
         var d = CGPoint.zero
         if r.maxY > clear.maxY { d.y = r.maxY - clear.maxY } else if r.minY < clear.minY { d.y = r.minY - clear.minY }
         if r.maxX > clear.maxX { d.x = r.maxX - clear.maxX } else if r.minX < clear.minX { d.x = r.minX - clear.minX }

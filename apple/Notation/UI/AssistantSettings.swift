@@ -6,7 +6,7 @@ struct AssistantSettingsView: View {
     @AppStorage(Assistant.siriKey) private var allowsSiri = false
 
     var body: some View {
-        Form {
+        ThemedForm {
             Section {
                 Toggle("Siri, Spotlight and Shortcuts", isOn: $allowsSiri)
             } footer: {

@@ -89,6 +89,17 @@
         }
       }
     },
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      },
+      "shouldTranslate" : false
+    },
     "%lld" : {
       "shouldTranslate" : false
     },
@@ -153,6 +164,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld quaderni"
+          }
+        }
+      }
+    },
+    "%lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld di %2$lld"
           }
         }
       }
@@ -1314,12 +1341,32 @@
         }
       }
     },
+    "Circle something to select it" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerchia qualcosa per selezionarlo"
+          }
+        }
+      }
+    },
     "Clear" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cancella"
+          }
+        }
+      }
+    },
+    "Click or drag to select" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic o trascina per selezionare"
           }
         }
       }
@@ -1391,6 +1438,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Continua a scrivere"
+          }
+        }
+      }
+    },
+    "Continue Writing: %@, page %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Continue Writing: %1$@, page %2$lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua a scrivere: %1$@, pagina %2$lld"
           }
         }
       }
@@ -1818,6 +1881,16 @@
         }
       }
     },
+    "Don't Save" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non salvare"
+          }
+        }
+      }
+    },
     "Done" : {
       "localizations" : {
         "it" : {
@@ -1864,6 +1937,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Doppio tocco"
+          }
+        }
+      }
+    },
+    "Drag to an edge, or activate to choose one" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trascina verso un bordo, oppure attiva per sceglierne uno"
           }
         }
       }
@@ -3244,6 +3327,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Altri font"
+          }
+        }
+      }
+    },
+    "More Styles…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altri stili…"
           }
         }
       }
@@ -4822,6 +4915,16 @@
         }
       }
     },
+    "Save the changes to the cover?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salvare le modifiche alla copertina?"
+          }
+        }
+      }
+    },
     "Scan" : {
       "localizations" : {
         "it" : {
@@ -5025,6 +5128,16 @@
         }
       }
     },
+    "Sepia" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seppia"
+          }
+        }
+      }
+    },
     "Serif" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5072,6 +5185,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Riconoscimento forme"
+          }
+        }
+      }
+    },
+    "Show or Hide Pages" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra o nascondi pagine"
           }
         }
       }
@@ -5847,6 +5970,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Colori del tema"
+          }
+        }
+      }
+    },
+    "Themes change the app, not your notebooks. With Leonardo white paper looks warm on this device; exports stay white." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I temi cambiano l’app, non i tuoi quaderni. Con Leonardo la carta bianca appare calda su questo dispositivo; le esportazioni restano bianche."
           }
         }
       }

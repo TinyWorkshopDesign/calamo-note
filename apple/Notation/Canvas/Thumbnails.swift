@@ -20,7 +20,8 @@ final class Thumbnails: @unchecked Sendable {
 
     /// Changes whenever the picture in the list can look different.
     static func key(_ info: NotebookInfo) -> String {
-        if !info.cover.isFirstPage { return "cover|\(info.cover.json)|\(info.title)" }
+        // The first page takes the place of a design this version does not know.
+        if info.cover.isPhoto || Covers.design(info.cover.design) != nil { return "cover|\(info.cover.json)|\(info.title)" }
         guard let p = info.pages.first else { return "empty" }
         return "\(p.id)|\(p.template.rawValue)|\(p.strokeCount)|\(info.modified)|\(info.pages.count)|\(p.paper.width)x\(p.paper.height)|\(p.paper.color)"
     }
@@ -95,7 +96,18 @@ final class Thumbnails: @unchecked Sendable {
     /// The page's text and ink with the canvas renderer: on its paper, or on a
     /// transparent background (premultiplied alpha) to lay over a document.
     func renderInk(_ nb: CoreNotebook, page: PageInfo, pixelWidth w: Int, transparent: Bool, texts: Bool = true) -> CGImage? {
-        render(page, ink: nb, pixelWidth: w, transparent: transparent, texts: texts)
+        render(page, ink: nb.pageMesh(page.id), pixelWidth: w, transparent: transparent, texts: texts)
+    }
+
+    /// The same as `renderCGImage` with the ink already taken from the notebook, which is being
+    /// written: only that has to be done where it is used. Call off the main thread.
+    func render(page: PageInfo, ink: CoreMesh, package: URL, pixelWidth w: Int) -> CGImage? {
+        guard let bg = page.background else { return render(page, ink: ink, pixelWidth: w, transparent: false, texts: true) }
+        guard let paper = Self.paperImage(package: package, background: bg, paper: page.paper, pixelWidth: w) else { return nil }
+        guard page.isWritten, let written = render(page, ink: ink, pixelWidth: w, transparent: true, texts: true),
+              let ctx = PdfAssets.bitmap(width: paper.width, height: paper.height) else { return paper }
+        for image in [paper, written] { ctx.draw(image, in: CGRect(x: 0, y: 0, width: paper.width, height: paper.height)) }
+        return ctx.makeImage()
     }
 
     /// The paper alone, with its ruling.
@@ -103,7 +115,7 @@ final class Thumbnails: @unchecked Sendable {
         render(page, ink: nil, pixelWidth: w, transparent: false, texts: false)
     }
 
-    private func render(_ page: PageInfo, ink nb: CoreNotebook?, pixelWidth w: Int, transparent: Bool, texts: Bool) -> CGImage? {
+    private func render(_ page: PageInfo, ink: CoreMesh?, pixelWidth w: Int, transparent: Bool, texts: Bool) -> CGImage? {
         lock.lock()
         defer { lock.unlock() }
         guard let renderer else { return nil }
@@ -131,7 +143,7 @@ final class Thumbnails: @unchecked Sendable {
             let texture = TextDrawing.texture(region: rect, width: w, height: h, device: device) { TextDrawing.draw(page.texts, in: $0) }
             if let texture { frame.drawTexture(texture, rect: rect, at: PagePlacement(scale: scale, offset: .zero), overlay: true) }
         }
-        if let nb, let ink = GPUMesh(nb.pageMesh(page.id), device: device) {
+        if let ink, let ink = GPUMesh(ink, device: device) {
             frame.draw(ink, scale: scale, offset: .zero, ink: true)
         }
         frame.commitAndWait()

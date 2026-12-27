@@ -43,6 +43,7 @@ struct RecentlyDeletedView: View {
                 .padding(28)
             }
         }
+        .themedScreen()
         .navigationTitle("Recently Deleted")
         .barTitleFont()
         .toolbar {

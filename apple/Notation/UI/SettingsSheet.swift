@@ -2,12 +2,13 @@ import SwiftUI
 
 /// Options of the app, from the notebook list.
 struct SettingsSheet: View {
-    enum Screen: String, Hashable { case library, secure, assistants, interfaceFont, folderFont, icon }
+    enum Screen: String, Hashable { case library, secure, assistants, theme, interfaceFont, folderFont, icon }
 
     @EnvironmentObject private var store: NotebookStore
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppFonts.interfaceKey) private var interface = AppFont.system
     @AppStorage(AppFonts.foldersKey) private var folders = AppFont.sameAsInterface
+    @AppStorage(AppTheme.key) private var theme = AppTheme.system
     @State private var path: [Screen]
 
     /// Opens on one of its screens, or on the list of options.
@@ -15,7 +16,7 @@ struct SettingsSheet: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            Form {
+            ThemedForm {
                 Section {
                     NavigationLink(value: Screen.library) {
                         LabeledContent("Notebooks") {
@@ -36,6 +37,9 @@ struct SettingsSheet: View {
                     NavigationLink(value: Screen.assistants) { Text("Assistants") }
                 } footer: {
                     Text(isMac ? "Siri, Spotlight, Shortcuts, AI apps, and search that is always ready." : "Siri, Spotlight, Shortcuts.").appFont(.footnote)
+                }
+                Section {
+                    NavigationLink(value: Screen.theme) { LabeledContent("Theme") { Text(theme.name) } }
                 }
                 Section {
                     sample
@@ -63,6 +67,7 @@ struct SettingsSheet: View {
                 case .library: LibraryLocationView()
                 case .secure: SecureSettingsView()
                 case .assistants: AssistantSettingsView()
+                case .theme: ThemeChooser()
                 case .interfaceFont: FontChooser(title: loc("Interface Font"), selection: $interface)
                 case .folderFont: FontChooser(title: loc("Folder Font"), selection: $folders, inherits: interface)
                 case .icon: AppIconView()
@@ -101,11 +106,13 @@ struct FontChooser: View {
 
     var body: some View {
         List {
-            if let inherits, query.isEmpty { Section { row(.sameAsInterface, shownIn: inherits) } }
+            if let inherits, query.isEmpty { Section { row(.sameAsInterface, shownIn: inherits) }.listRowBackground(ThemedRow()) }
             section(nil, AppFont.designs)
             section(loc("Suggested"), AppFont.suggested)
             section(loc("All Fonts"), AppFont.others)
         }
+        .scrollContentBackground(.hidden)
+        .background(.theme(\.background))
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Fonts")
         .navigationTitle(title)
         .barTitleFont()
@@ -121,6 +128,7 @@ struct FontChooser: View {
             } header: {
                 if let title { Text(title).appFont(.subheadline) }
             }
+            .listRowBackground(ThemedRow())
         }
     }
 

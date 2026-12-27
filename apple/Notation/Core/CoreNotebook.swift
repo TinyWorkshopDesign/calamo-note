@@ -101,6 +101,14 @@ struct PageInfo: Decodable, Identifiable, Equatable {
     /// Whether there may be text to search.
     var hasSearchableText: Bool { background != nil || !texts.isEmpty || ink != 0 }
 
+    /// To be shown with white paper in another color (0xRRGGBB); never what is saved or exported.
+    func toned(_ paperTone: UInt32?) -> PageInfo {
+        guard let paperTone, background == nil, paper.color == 0xFFFFFFFF else { return self }
+        var out = self
+        out.paper.color = paperTone << 8 | 0xFF
+        return out
+    }
+
     private enum Keys: String, CodingKey { case id, template, revision, strokeCount, ink, paper, rotation, background, texts }
 
     init(from decoder: Decoder) throws {
