@@ -227,9 +227,7 @@ impl App {
         let motifs: Vec<_> = catalog.iter().filter(|d| MOTIFS.contains(&d.id)).collect();
         let Some(design) = motifs.get(n % motifs.len().max(1)) else { return Cover::default() };
         let v = &design.variants[n % design.variants.len()];
-        // With no color it is the first, and the theme Leonardo shows its winch.
-        let color = if n % design.variants.len() == 0 && crate::theme::now().sepia { String::new() } else { format!("#{:06x}", v.color) };
-        Cover { design: design.id.into(), color, ..Default::default() }
+        Cover { design: design.id.into(), automatic: true, color: format!("#{:06x}", v.color), ..Default::default() }
     }
 
     // MARK: - Secure notebooks

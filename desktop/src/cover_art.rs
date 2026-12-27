@@ -26,10 +26,10 @@ pub fn corners(width: f32) -> CornerRadius {
     if is_small(width) { CornerRadius { nw: 1, sw: 1, ne: 3, se: 3 } } else { CornerRadius { nw: 3, sw: 3, ne: 7, se: 7 } }
 }
 
-/// Whether the app gave this cover and nobody chose it: choosing one always writes its color.
-/// Only in place of these the theme Leonardo shows its own.
+/// A missing color also means the first swatch on manually chosen covers.
+/// Only an explicit automatic choice can be replaced by theme artwork.
 pub fn is_given(c: &Cover) -> bool {
-    c.color.is_empty() && c.label.is_empty() && c.asset.is_none() && cover::catalog().iter().any(|d| d.id == c.design)
+    c.automatic && c.label.is_empty() && c.asset.is_none() && cover::catalog().iter().any(|d| d.id == c.design)
 }
 
 /// Where things are on a cover.
@@ -221,14 +221,18 @@ mod tests {
 
     #[test]
     fn a_chosen_cover_is_never_taken_for_a_given_one() {
-        let given = Cover { design: "kozo".into(), ..Default::default() };
+        for d in cover::catalog() {
+            let legacy: Cover = serde_json::from_value(serde_json::json!({"design": d.id})).unwrap();
+            assert!(!is_given(&legacy), "{}", d.id);
+        }
+        let given = Cover { design: "kozo".into(), automatic: true, ..Default::default() };
         assert!(is_given(&given));
-        assert!(!is_given(&Cover { color: "#135954".into(), ..given.clone() }));
+        assert!(is_given(&Cover { color: "#e9ddc2".into(), ..given.clone() }));
         assert!(!is_given(&Cover { label: "none".into(), ..given.clone() }));
         assert!(!is_given(&Cover { asset: Some("assets/a.jpg".into()), ..given }));
         // The first page, a photo, and a design of a newer version.
         for design in ["", cover::PHOTO, "fromTheFuture"] {
-            assert!(!is_given(&Cover { design: design.into(), ..Default::default() }), "{design}");
+            assert!(!is_given(&Cover { design: design.into(), automatic: true, ..Default::default() }), "{design}");
         }
     }
 

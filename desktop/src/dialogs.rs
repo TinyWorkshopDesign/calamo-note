@@ -277,6 +277,7 @@ fn with_design(now: &Cover, d: &cover::Design) -> Cover {
 
 /// A cover someone chose: with its color written, also when the app had given the same one.
 fn taken(mut cover: Cover, d: &cover::Design) -> Cover {
+    cover.automatic = false;
     if let (true, Some(first)) = (cover.color.is_empty(), d.variants.first()) {
         cover.color = format!("#{:06x}", first.color);
     }
@@ -382,6 +383,7 @@ fn swatches(ui: &mut Ui, draft: &mut Cover) {
                     ui.painter().circle_stroke(rect.center(), 16.5, (2.5, accent()));
                 }
                 if response.on_hover_text(tr(v.name)).clicked() {
+                    draft.automatic = false;
                     draft.color = format!("#{:06x}", v.color);
                 }
             }
@@ -413,6 +415,7 @@ fn title_style(ui: &mut Ui, draft: &mut Cover) {
         });
         if (chosen, rounded) != (label, round) {
             let corners = rounded && matches!(chosen, "label" | "plate" | "slip");
+            draft.automatic = false;
             draft.label = format!("{chosen}{}", if corners { ROUND } else { "" });
         }
     }
@@ -720,9 +723,12 @@ mod tests {
         assert_eq!((leaf.design.as_str(), leaf.asset.as_deref()), ("leaf", None));
         assert!(!leaf.color.is_empty());
         // One the app gave becomes chosen when it is clicked.
-        let given = Cover { design: "rosette".into(), ..Default::default() };
+        let given = Cover { design: "rosette".into(), automatic: true, ..Default::default() };
         assert_eq!(with_design(&given, find("rosette")), given);
-        assert_eq!(taken(given, find("rosette")).color, "#135954");
+        let chosen = taken(given, find("rosette"));
+        assert_eq!(chosen.color, "#135954");
+        assert!(!chosen.automatic);
+        assert_eq!(taken(Cover { automatic: true, ..now.clone() }, find("rosette")), now);
         assert_eq!(taken(now.clone(), find("rosette")), now);
     }
 }
