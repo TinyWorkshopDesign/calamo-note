@@ -30,18 +30,33 @@ pub fn tr(text: &str) -> String {
 
 /// With a number in the place of `%lld`.
 pub fn tr_count(text: &str, n: usize) -> String {
-    tr(text).replacen("%lld", &n.to_string(), 1)
+    tr_args(text, &[&n.to_string()])
 }
 
-/// With values in the places of `%@` and `%lld`, in order.
+/// The shared catalog may number arguments to change their order.
+/// Scan the format only, so a title containing a placeholder stays literal.
 pub fn tr_args(text: &str, values: &[&str]) -> String {
-    let mut out = tr(text);
-    for v in values {
-        let at = [out.find("%@"), out.find("%lld")].into_iter().flatten().min();
-        let Some(at) = at else { break };
-        let len = if out[at..].starts_with("%@") { 2 } else { 4 };
-        out.replace_range(at..at + len, v);
+    let format = tr(text);
+    let mut rest = format.as_str();
+    let mut out = String::new();
+    let mut next = 0;
+    while let Some((before, after)) = rest.split_once('%') {
+        out.push_str(before);
+        let numbered = after.split_once('$').and_then(|(n, tail)| Some((n.parse::<usize>().ok()?.checked_sub(1)?, tail)));
+        let (index, kind) = numbered.unwrap_or((next, after));
+        let tail = kind.strip_prefix('@').or_else(|| kind.strip_prefix("lld"));
+        if let (Some(tail), Some(value)) = (tail, values.get(index)) {
+            out.push_str(value);
+            rest = tail;
+            if numbered.is_none() {
+                next += 1;
+            }
+        } else {
+            out.push('%');
+            rest = after;
+        }
     }
+    out.push_str(rest);
     out
 }
 
@@ -89,6 +104,9 @@ mod tests {
 
     #[test]
     fn values_take_their_places() {
+        let english = read("en");
+        assert_eq!(tr_args(&english["%lld of %@"], &["1", "3"]), "1 of 3");
+        assert_eq!(tr_args("%2$@ %1$lld", &["2", "A %@"]), "A %@ 2");
         assert_eq!(tr_args("Notebook %lld of %lld…", &["2", "5"]), "Notebook 2 of 5…");
         assert_eq!(tr_args("Use “%@”?", &["Notes"]), "Use “Notes”?");
     }
