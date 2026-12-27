@@ -213,6 +213,35 @@ fn favorite_merges_and_does_not_count_as_a_modification() {
 }
 
 #[test]
+fn motif_covers_travel_between_devices_as_the_others() {
+    use notation_core::cover::{catalog, render, seed_of};
+    let dir = temp_dir("motifs");
+    let mut a = Notebook::create(&dir, "aaaa", "nb", "Studies", PageTemplate::Blank).unwrap();
+    let mut b = Notebook::open(&dir, "bbbb").unwrap();
+    for design in catalog().iter().filter(|d| ["rosette", "waves", "orbit", "leaf"].contains(&d.id)) {
+        for v in &design.variants {
+            let cover = Cover { design: design.id.into(), color: format!("#{:06x}", v.color), ..Default::default() };
+            // Only what was always there: nothing new for other readers to understand.
+            assert_eq!(serde_json::to_string(&cover).unwrap(), format!(r##"{{"design":"{}","color":"#{:06x}"}}"##, design.id, v.color));
+            a.set_cover(cover.clone());
+            a.set_title(v.name);
+            a.flush().unwrap();
+            b.reload().unwrap();
+            assert_eq!((b.info().cover, b.info().title), (cover.clone(), v.name.to_string()));
+            assert!(render(&b.info().cover, seed_of(&b.info().id), 60, None).is_some());
+        }
+    }
+    // A design from later on is kept as it is by who can not draw it.
+    let later = Cover { design: "fromTheFuture".into(), color: "#010203".into(), label: "new".into(), ..Default::default() };
+    a.set_cover(later.clone());
+    a.flush().unwrap();
+    b.reload().unwrap();
+    b.set_title("Changed here");
+    b.flush().unwrap();
+    assert_eq!(Notebook::open(&dir, "cccc").unwrap().info().cover, later);
+}
+
+#[test]
 fn cover_is_kept_and_does_not_count_as_a_modification() {
     let dir = temp_dir("cover");
     let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Genkoyoshi).unwrap();
