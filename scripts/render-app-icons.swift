@@ -1,4 +1,4 @@
-// Draws the app icons and writes the asset catalog of the Apple app.
+// Draws the alternate app icons and writes the asset catalog of the Apple app.
 //
 //   swiftc -O scripts/render-app-icons.swift -o ~/.cache/build/notation/render-app-icons
 //   ~/.cache/build/notation/render-app-icons apple/Notation/Assets.xcassets [contact-sheet.png]
@@ -171,22 +171,6 @@ let nibPlace = (tip: P(392, 724), degrees: 42.0)
 let nibLine = [P(92, 836), P(146, 730), P(216, 712), P(244, 798), P(272, 888), P(346, 872), P(392, 724)]
 
 // MARK: - Icons
-
-/// The nib of Calamo: slanting, its slit and hole cut out of it. On a grid of 100.
-func drawNib(_ g: CGContext, _ dark: Bool) {
-    let ground = dark ? 0x0C2A26 : 0x07594F, metal = rgb(dark ? 0xF3DFA9 : 0xFBE8B6)
-    fill(g, CGPath(rect: CGRect(x: 0, y: 0, width: side, height: side), transform: nil), rgb(ground))
-    g.saveGState()
-    g.scaleBy(x: side / 100, y: side / 100)
-    fill(g, polygon([P(17, 81), P(27, 40), P(62, 22), P(78, 38), P(60, 73)]), metal)
-    g.setLineCap(.butt)
-    g.setStrokeColor(metal); g.setLineWidth(8)
-    g.addPath(line(P(65, 16), P(84, 35))); g.strokePath()
-    fill(g, circle(P(47, 51), 7), rgb(ground))
-    g.setStrokeColor(rgb(ground)); g.setLineWidth(5)
-    g.addPath(line(P(15, 83), P(47, 51))); g.strokePath()
-    g.restoreGState()
-}
 
 func drawBlueprint(_ g: CGContext, _ dark: Bool) {
     gradient(g, dark ? [0x0D1B2E, 0x070D18] : [0x2C6BC4, 0x174A94], from: P(200, 0), to: P(800, side))
@@ -368,9 +352,9 @@ func drawDots(_ g: CGContext, _ dark: Bool) {
 
 // MARK: - Output
 
-/// Asset name (the first is the default icon) and drawing.
+/// Asset name and drawing. The default icon is one of the shared drawings (scripts/sync-apple-art.py).
 let icons: [(name: String, draw: (CGContext, Bool) -> Void)] = [
-    ("AppIcon", drawNib), ("IconBlueprint", drawBlueprint), ("IconAnime", drawAnime), ("IconTerminal", drawTerminal),
+    ("IconBlueprint", drawBlueprint), ("IconAnime", drawAnime), ("IconTerminal", drawTerminal),
     ("IconRibbon", drawRibbon), ("IconPage", drawPage), ("IconDots", drawDots),
 ]
 
