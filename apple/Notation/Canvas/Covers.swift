@@ -11,6 +11,8 @@ import AppKit
 /// Cover of a notebook as stored in its log. An empty design shows the first page.
 struct CoverInfo: Codable, Hashable {
     var design = ""
+    /// The app chose it. Files of before do not say: theirs count as chosen by someone.
+    var automatic = false
     /// `#rrggbb`, one of the design's colors.
     var color = ""
     /// How the title is shown; empty: as the design prefers.
@@ -24,13 +26,26 @@ struct CoverInfo: Codable, Hashable {
     var isFirstPage: Bool { design.isEmpty }
     var isPhoto: Bool { design == Self.photoDesign }
 
-    init(design: String = "", color: String = "", label: String = "", asset: String? = nil) {
-        (self.design, self.color, self.label, self.asset) = (design, color, label, asset)
+    /// Given by the app to a new notebook and never chosen. Only these look different with the
+    /// theme Leonardo, and only on the screen; the Linux app has the same rule.
+    var isGiven: Bool { automatic && label.isEmpty && asset == nil && Covers.design(design) != nil }
+
+    /// As written when someone chooses it: the same picture, with its color.
+    var chosen: CoverInfo {
+        var out = self
+        out.automatic = false
+        if color.isEmpty { out.color = Covers.design(design)?.variants.first?.color ?? "" }
+        return out
+    }
+
+    init(design: String = "", automatic: Bool = false, color: String = "", label: String = "", asset: String? = nil) {
+        (self.design, self.automatic, self.color, self.label, self.asset) = (design, automatic, color, label, asset)
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         design = try c.decodeIfPresent(String.self, forKey: .design) ?? ""
+        automatic = try c.decodeIfPresent(Bool.self, forKey: .automatic) ?? false
         color = try c.decodeIfPresent(String.self, forKey: .color) ?? ""
         label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
         asset = try c.decodeIfPresent(String.self, forKey: .asset)
@@ -95,6 +110,9 @@ enum Covers {
 
     static let aspectRatio: CGFloat = 540.0 / 750.0
 
+    /// Designs with a drawing, proposed for new notebooks. Their titles have serifs.
+    static let motifs = ["rosette", "waves", "orbit", "leaf"]
+
     static func design(_ id: String) -> CoverDesign? { catalog.first { $0.id == id } }
 
     /// Label in use, whether chosen or the design's own.
@@ -109,7 +127,7 @@ enum Covers {
     /// nil if the design is not known or the picture is not there (yet). Thread safe.
     static func image(_ cover: CoverInfo, title: String, notebook: String?, photo: URL? = nil, width: Int) -> CGImage? {
         guard !cover.isFirstPage else { return nil }
-        let serif = label(of: cover) == .slip || label(of: cover) == .plate || design(cover.design).map { $0.group != .simple } == true
+        let serif = motifs.contains(cover.design) || label(of: cover) == .slip || label(of: cover) == .plate || design(cover.design).map { $0.group != .simple } == true
         let layout = TitleLayout(title, cover: cover, serif: serif, width: CGFloat(width))
         let size = layout?.fraction ?? NtTitleSize(width: 0, height: 0)
         let raw: UnsafeMutablePointer<NtCoverImage>?
@@ -182,6 +200,8 @@ enum Covers {
 private struct TitleLayout {
     private let title: String
     private let serif: Bool
+    /// Written on the cloth of a motif, with nothing behind it.
+    private let bold: Bool
     private let vertical: Bool
     /// Of the cover, in pixels.
     private let cover: CGSize
@@ -200,6 +220,7 @@ private struct TitleLayout {
         guard nt_cover_title_room(info.json, &room) else { return nil }
         self.title = title
         self.serif = serif
+        bold = Covers.motifs.contains(info.design) && Covers.label(of: info) == .plain
         vertical = room.vertical
         text = title
         cover = CGSize(width: width, height: (width / Covers.aspectRatio).rounded())
@@ -251,7 +272,9 @@ private struct TitleLayout {
     }
 
     private func framesetter(color: CGColor? = nil, centered: Bool = false) -> CTFramesetter {
-        let font = serif ? CTFontCreateWithName("HiraMinProN-W6" as CFString, size, nil)
+        // Other scripts than the Latin one get theirs from the system.
+        let font = bold ? CTFontCreateWithName("Georgia-Bold" as CFString, size, nil)
+                         : serif ? CTFontCreateWithName("HiraMinProN-W6" as CFString, size, nil)
                          : CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil)!
         var alignment: CTTextAlignment = centered ? .center : .left
         var height = size * Self.leading
@@ -339,11 +362,15 @@ struct CoverDraft: Equatable {
     var photo: URL?
 
     private static let nextKey = "notation.nextCover"
-    /// Cover proposed for a new notebook: plain, a different color each time.
+    /// Cover proposed for a new notebook: another drawing and color each time.
     static var next: CoverDraft {
-        guard let plain = Covers.catalog.first, !plain.variants.isEmpty else { return CoverDraft() }
-        let i = UserDefaults.standard.integer(forKey: nextKey)
-        return CoverDraft(cover: CoverInfo(design: plain.id, color: plain.variants[i % plain.variants.count].color))
+        let motifs = Covers.motifs.compactMap(Covers.design), i = UserDefaults.standard.integer(forKey: nextKey)
+        guard !motifs.isEmpty else { return CoverDraft() }
+        let design = motifs[i % motifs.count]
+        guard !design.variants.isEmpty else { return CoverDraft() }
+        // So that every drawing gets every color in the end.
+        let v = (i + i / 12) % design.variants.count
+        return CoverDraft(cover: CoverInfo(design: design.id, automatic: true, color: design.variants[v].color))
     }
 
     static func advance() {

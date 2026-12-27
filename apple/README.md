@@ -40,7 +40,11 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/UI/` | notebook list, bars, tool presets, choice of the app icon |
 | `Notation/Canvas/Exporter.swift` | pages as PDF or PNG |
 | `QuickLook/` | the extensions that draw icons and previews of notebooks in Finder and Files |
-| `Notation/Assets.xcassets` | app icons, written by `scripts/render-app-icons.swift`: do not edit by hand |
+| `Notation/UI/Theme.swift` | the themes and their colors, and the choice of one |
+| `Notation/UI/ToolDock.swift` | the bar of the tools, that attaches to the four sides |
+| `Notation/UI/PagesRail.swift`, `Notation/UI/CoverEditor.swift` | the cover and the pages beside the canvas, and the cover being changed |
+| `Notation/UI/LastPages.swift` | the page to go on writing from, and the pictures of pages in the library |
+| `Notation/Assets.xcassets` | written by `scripts/sync-apple-art.py` (icon, tools, folders, cover of Leonardo) and `scripts/render-app-icons.swift` (the other icons): do not edit by hand |
 
 ## Build
 
@@ -327,7 +331,7 @@ for Calamo Note alone in the system settings.
 | `-showNew YES` | open the sheet for a new notebook |
 | `-showCover <title>` | open the cover of the notebook with that title |
 | `-coverDemo YES` | make a folder with a notebook for every cover design |
-| `-showSettings <screen>` | open the settings: `main`, `library`, `secure`, `assistants`, `interfaceFont`, `folderFont` or `icon` |
+| `-showSettings <screen>` | open the settings: `main`, `library`, `secure`, `assistants`, `theme`, `interfaceFont`, `folderFont` or `icon` |
 | `-font.interface <font>`, `-font.folders <font>` | use a font, e.g. `rounded`, `serif`, `"Avenir Next"` (`interface` for folders: the same) |
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
@@ -516,14 +520,40 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   labels, square or rounded corners. Or a photo, or the first page.
 - While choosing, a long press or a right click on a cover shows it large; a
   tap, a click or Esc closes it.
-- New notebooks get a plain cover, a different color each time; imported and
-  scanned ones, and those from before covers, show their first page.
+- New notebooks get a cover with a motif, another motif and color each time, with
+  `automatic` in the file until someone chooses: another design, a color, how the
+  title is shown, or the same design again. The sheet shows it as the list will.
+  Imported and scanned ones, and those from before covers, show their first page.
+- In an open notebook the cover comes before the pages: tap it to change its title,
+  color and motif in place. Leaving with changes asks whether to save them.
+- Narrower than 80 points, a cover with a motif has a few thick lines and no title.
+- With the theme Leonardo, `automatic` covers show a winch. Only the picture on the
+  screen changes. Covers without the mark, as all of those of before, never do.
 - The core draws the covers (`core/notation-core/src/cover.rs`), so other shells
   get the same ones; `Canvas/Covers.swift` lays out the title and the label
   is drawn around it: short titles get large letters, long ones a larger label
   and, at its limit, smaller letters. On slips it runs down, and Japanese or
   Chinese titles are set vertically. Nothing is stored but the choice; the paper
   of each notebook is slightly different.
+
+## Themes
+
+Theme in the settings (`UI/Theme.swift`), a choice of each device: System, Apple Light
+and Dark, Leonardo, Gruvbox, Catppuccin, Nord, Tokyo Night and Everforest. They color
+the app and the desk around the page, not what is written. With Leonardo white paper is
+shown warm; files and exports keep it white, and the colors of strokes do not change.
+New views take `.theme(\.role)` for their colors, and forms are a `ThemedForm`.
+
+## Tools and pages
+
+- The bar of the tools is dragged by its grip to any of the four sides. Tapping the
+  grip offers the same places in a menu, as do View > Move Tools, the arrow keys on the
+  grip and the actions of VoiceOver. Wide windows, narrow ones and low ones each
+  remember their own.
+- The cover and the pages are in a rail beside the canvas, or a strip above it in
+  narrow windows; Show or Hide Pages is ⌥⌘S. Pages are drawn when the pen is up.
+- The library offers to go on from the last page used on this device, and search
+  results show their page. Neither is kept or drawn for secure notebooks.
 
 ## Settings
 
@@ -542,7 +572,9 @@ Sizes follow the text size set in the system. New text in the app takes
 
 App Icon in the settings changes the icon: Nib (default),
 Blueprint, Anime, Terminal, Ribbon, Page, Dots, each with light, dark and tinted
-versions. They are drawn in code; after changing `scripts/render-app-icons.swift`:
+versions. Nib, the drawings of the tools and of the folders are shared with the Linux
+app, in `assets/calamo-v2`; after changing them run `scripts/sync-apple-art.py`. The
+other icons are drawn in code; after changing `scripts/render-app-icons.swift`:
 
 ```sh
 swiftc -O scripts/render-app-icons.swift -o ~/.cache/build/notation/render-app-icons

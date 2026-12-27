@@ -10,6 +10,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     case page = "IconPage"
     case dots = "IconDots"
     var id: String { rawValue }
+    static let changed = Notification.Name("AppIconChoice.changed")
 
     var name: String {
         switch self {
@@ -33,6 +34,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     @MainActor func apply() async throws {
         guard self != .current else { return }
         try await UIApplication.shared.setAlternateIconName(alternateName)
+        NotificationCenter.default.post(name: Self.changed, object: nil)
     }
 }
 
@@ -48,6 +50,7 @@ struct AppIconView: View {
             }
             .padding(28)
         }
+        .background(.theme(\.background))
         .navigationTitle("App Icon")
         .barTitleFont()
         .navigationBarTitleDisplayMode(.inline)
