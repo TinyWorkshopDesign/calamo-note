@@ -513,8 +513,12 @@ impl Canvas {
             for i in 0..self.w {
                 let (x, y) = (self.unit(i), self.unit(j));
                 let edge = x.min(y).min(COVER_WIDTH - x).min(COVER_HEIGHT - y);
-                let k = (1.03 - 0.035 * (x / COVER_WIDTH + y / COVER_HEIGHT)) * if edge < 2.0 { 0.9 } else { 1.0 };
-                for v in times(self.px[j * self.w + i], k) {
+                let bevel = 1.0 - smooth(0.0, 4.0, edge);
+                let lit = x.min(y) <= (COVER_WIDTH - x).min(COVER_HEIGHT - y);
+                let k = (1.03 - 0.035 * (x / COVER_WIDTH + y / COVER_HEIGHT)) * (1.0 - 0.26 * bevel);
+                let c = times(self.px[j * self.w + i], k);
+                let c = if lit { mix(c, [1.0; 3], 0.21 * bevel) } else { c };
+                for v in c {
                     out.push((v.clamp(0.0, 1.0) * 255.0).round() as u8);
                 }
                 out.push(255);
@@ -546,6 +550,62 @@ enum Stitch {
     HempLeaf,
 }
 
+/// Shade across the grain of a rolled spine. Work only on its narrow strip.
+fn spine_relief(g: &mut Canvas, fold: f64, depth: f64) {
+    for i in g.span(0.0, fold + 16.0, g.w) {
+        let x = g.unit(i);
+        let ridge = |center: f64, width: f64| 1.0 - smooth(0.0, width, (x - center).abs());
+        let shade = 0.38 * ridge(0.0, 9.0) + 0.1 * ridge(fold - 9.0, 21.0) + 0.28 * ridge(fold, 6.0);
+        let light = 0.17 * ridge(12.0, 14.0) + 0.12 * ridge(fold + 6.0, 8.0);
+        for j in 0..g.h {
+            let c = &mut g.px[j * g.w + i];
+            *c = mix(times(*c, 1.0 - depth * shade), [1.0; 3], depth * light);
+        }
+    }
+}
+
+/// A strand has a rounded cross section. Its shadow falls to the lower right,
+/// disappearing where the cord dives into the paper.
+fn strand(g: &mut Canvas, a: Pt, b: Pt, thread: u32) {
+    let length = (b.0 - a.0).hypot(b.1 - a.1);
+    let (u, v) = ((b.0 - a.0) / length, (b.1 - a.1) / length);
+    let dye = rgb(thread);
+    // Fade out individual plies below the resolution of a thumbnail.
+    let detail = smooth(0.32, 0.9, g.scale);
+    for j in g.span(a.1.min(b.1) - 10.0, a.1.max(b.1) + 10.0, g.h) {
+        let y = g.unit(j) - a.1;
+        // Bound each row to the cord, even for long diagonal stitches.
+        let mut xs = g.span(a.0.min(b.0) - 10.0, a.0.max(b.0) + 10.0, g.w);
+        if v.abs() > 0.25 {
+            let center = a.0 + y * u / v;
+            let radius = 10.0 / v.abs();
+            xs = g.span(center - radius, center + radius, g.w);
+        }
+        for i in xs {
+            let x = g.unit(i) - a.0;
+            let along = x * u + y * v;
+            let side = y * u - x * v;
+            let end = along.min(length - along);
+            if end < -5.0 || side.abs() > 10.0 { continue; }
+            let lift = smooth(0.0, 10.0, end);
+            let d = side.hypot((-end).max(0.0));
+            let twist = detail * ((along + side * 0.72) * TAU / 5.2).cos();
+            let radius = 3.15 + 0.55 * lift + 0.18 * twist;
+            let coverage = (0.5 + (radius - d) * g.scale).clamp(0.0, 1.0);
+            let shadow = (side - (2.7 * u - 1.8 * v) * lift).abs();
+            let c = &mut g.px[j * g.w + i];
+            *c = times(*c, 1.0 - 0.46 * lift * (1.0 - smooth(2.0, 7.0, shadow)));
+            if coverage == 0.0 { continue; }
+            let normal = (side / radius).clamp(-1.0, 1.0);
+            let light = (1.0 - normal * normal).sqrt() * 0.8 + (0.38 * v - 0.48 * u) * normal;
+            let diffuse = 0.53 + 0.5 * light + 0.12 * twist;
+            let sheen = smooth(0.54, 0.98, light + 0.14 * twist) * 0.36;
+            let fiber = mix(times(dye, diffuse), [1.0, 0.98, 0.92], sheen);
+            *c = mix(*c, times(fiber, 0.64 + 0.36 * lift), coverage);
+        }
+    }
+}
+
 /// Side binding with twisted thread; `corner`: cloth at both ends of the spine (0 = none).
 fn binding(g: &mut Canvas, thread: u32, corner: u32, stitch: Stitch) {
     let x0 = 52.0;
@@ -554,46 +614,50 @@ fn binding(g: &mut Canvas, thread: u32, corner: u32, stitch: Stitch) {
         for (y, h) in [(0.0, holes[0]), (holes[3], COVER_HEIGHT - holes[3])] {
             let cloth = Panel { x: 0.0, y, w: x0, h, r: 0.0 };
             g.shadow(cloth, 4.0, 0.3);
-            g.panel(cloth, corner, 1.0);
+            woven_cloth(g, cloth, corner);
         }
     }
-    // The groove where the cover folds.
-    for i in 0..16 {
-        g.rect(x0 + 12.0 + i as f64, 0.0, 1.0, COVER_HEIGHT, 0, 0.012 * (16 - (i as i32 - 4).abs()) as f64);
-    }
-    let mut lines: Vec<(Pt, Pt)> = vec![((x0, 0.0), (x0, COVER_HEIGHT))];
+    spine_relief(g, x0 + 16.0, 0.76);
+    let mut lines = Vec::new();
+    let mut punctures = Vec::new();
+    let mut vertical = vec![0.0];
     for y in holes {
-        lines.push(((x0, y), (0.0, y)));
+        vertical.push(y);
+        lines.push(((x0, y), (-10.0, y)));
         if stitch == Stitch::Tortoise {
             for d in [-26.0, 26.0] {
                 lines.push(((x0, y), (26.0, y + d)));
-                lines.push(((26.0, y + d), (0.0, y + d)));
+                punctures.push((26.0, y + d));
+                lines.push(((26.0, y + d), (-10.0, y + d)));
             }
         }
     }
     if stitch == Stitch::HempLeaf {
         for p in holes.windows(2) {
             let m = (p[0] + p[1]) / 2.0;
+            vertical.push(m);
             for (a, b) in [(p[0], m), (p[1], m), (m, m), (m, p[0]), (m, p[1])] {
-                lines.push(((x0, a), (0.0, b)));
+                // Carry the thread around the edge instead of ending it on the face.
+                lines.push(((x0, a), (-10.0, b + (b - a) * 10.0 / x0)));
             }
         }
     }
-    for (a, b) in lines {
-        let d = (b.0 - a.0).hypot(b.1 - a.1);
-        let u = ((b.0 - a.0) / d, (b.1 - a.1) / d);
-        g.line((a.0 + 2.0, a.1 + 3.0), (b.0 + 2.0, b.1 + 3.0), 7.0, 0, 0.35);
-        g.line(a, b, 6.0, thread, 1.0);
-        let mut t = 2.0;
-        while t < d - 2.0 {
-            let p = (a.0 + u.0 * t, a.1 + u.1 * t);
-            let q = (-u.1 * 2.6 - u.0 * 1.5, u.0 * 2.6 - u.1 * 1.5);
-            g.line((p.0 + q.0, p.1 + q.1), (p.0 - q.0, p.1 - q.1), 1.2, 0, 0.28);
-            t += 5.0;
-        }
+    vertical.sort_by(f64::total_cmp);
+    punctures.extend(vertical.iter().skip(1).map(|&y| (x0, y)));
+    vertical[0] = -10.0;
+    vertical.push(COVER_HEIGHT + 10.0);
+    for (x, y) in punctures {
+        // Compressed paper, a raised lip on the lit edge and the dark hole.
+        g.dot((x, y), 10.0, 0, 0.10);
+        g.dot((x, y + 1.3), 7.6, 0xfff4da, 0.55);
+        g.dot((x, y), 7.1, 0x23170e, 0.69);
+        g.dot((x, y), 5.5, 0x100b08, 0.94);
     }
-    for y in holes {
-        g.dot((x0, y), 3.4, 0, 0.45);
+    for pair in vertical.windows(2) {
+        strand(g, (x0, pair[0]), (x0, pair[1]), thread);
+    }
+    for (a, b) in lines {
+        strand(g, a, b, thread);
     }
 }
 
@@ -634,6 +698,7 @@ fn draw_label(g: &mut Canvas, label: Label, round: bool, frame: Option<u32>, gro
         let Panel { x, y, w, h, .. } = p;
         g.shadow(Panel { x: x + 1.0, y: y + 2.0, ..p }, 6.0, 0.38);
         g.panel(p, LABEL_PAPER, 1.0);
+        g.frame(p, 1.4, 1.4, 0xfffdf5);
         let mut r = Rng(99);
         for _ in 0..(w * h / 600.0) as usize {
             let (a, b) = (r.range(x + 10.0, x + w - 10.0), r.range(y + 10.0, y + h - 10.0));
@@ -765,7 +830,7 @@ pub fn render(cover: &Cover, seed: u64, width: usize, text: Option<(f32, f32)>) 
         cloth_spine(&mut g, spine, v.inks.a);
     } else if simple {
         g.rect(0.0, 0.0, spine, COVER_HEIGHT, 0, 0.18);
-        g.rect(spine, 0.0, 2.0, COVER_HEIGHT, 0xffffff, 0.10);
+        spine_relief(&mut g, spine, 1.0);
     } else {
         let stitch = match design.id {
             "unryu" => Stitch::Tortoise,
@@ -797,22 +862,37 @@ pub fn render_photo(cover: &Cover, pixels: &[u8], width: usize, text: Option<(f3
     }
     let spine = PHOTO_SPINE;
     g.rect(0.0, 0.0, spine, COVER_HEIGHT, 0, 0.18);
+    spine_relief(&mut g, spine, 1.0);
     let label = photo_label(cover);
     let title = draw_label(&mut g, label, cover.label.ends_with(ROUND), None, 0, spine, text.map(|t| (t.0 as f64, t.1 as f64)));
     Some(CoverImage { width, height, pixels: g.finish(), title })
+}
+
+/// Stagger the warp and weft, leaving only the wider variations in small previews.
+fn woven_cloth(g: &mut Canvas, panel: Panel, color: u32) {
+    g.panel(panel, color, 1.0);
+    let detail = smooth(0.35, 0.95, g.scale);
+    for j in g.span(panel.y, panel.y + panel.h, g.h) {
+        let y = g.unit(j);
+        if y < panel.y || y >= panel.y + panel.h { continue; }
+        for i in g.span(panel.x, panel.x + panel.w, g.w) {
+            let x = g.unit(i);
+            if x < panel.x || x >= panel.x + panel.w { continue; }
+            let weave = (x * 1.6).sin() * (y * 1.6).cos();
+            let nap = noise(x / 2.5, y / 5.0, 113);
+            let c = &mut g.px[j * g.w + i];
+            *c = mix(times(*c, 0.8 + 0.24 * nap), [1.0; 3], 0.045 + detail * 0.043 * weave);
+        }
+    }
 }
 
 /// Cloth tape over the spine.
 fn cloth_spine(g: &mut Canvas, width: f64, color: u32) {
     let tape = Panel { x: 0.0, y: 0.0, w: width, h: COVER_HEIGHT, r: 0.0 };
     g.shadow(tape, 7.0, 0.38);
-    g.panel(tape, color, 1.0);
-    g.map(|x, y, c| {
-        if x >= width {
-            return c;
-        }
-        times(c, 0.86 + 0.5 * ((x * 1.9).sin() * 0.25 + (y * 1.9).sin() * 0.25 + 0.5 * noise(x / 2.0, y / 2.0, 113)))
-    });
+    woven_cloth(g, tape, color);
+    spine_relief(g, width - 11.0, 1.0);
+    g.rect(width - 2.0, 0.0, 1.5, COVER_HEIGHT, 0xffffff, 0.16);
 }
 
 fn draw(g: &mut Canvas, id: &str, v: &Variant, s: i64) {
@@ -1153,6 +1233,22 @@ mod tests {
         }
         assert!(title_room(&Cover { label: "none".into(), ..cover("kozo") }).is_none());
         assert!(title_room(&cover("?")).is_none() && title_room(&cover(PHOTO)).is_some());
+    }
+
+    #[test]
+    fn bindings_stay_on_the_spine_at_thumbnail_and_full_size() {
+        for width in [90, 540] {
+            for stitch in [Stitch::FourHole, Stitch::Tortoise, Stitch::HempLeaf] {
+                let mut g = Canvas::new(width, width * 750 / 540, 0xeeeeee);
+                binding(&mut g, 0x98232e, 0x343a64, stitch);
+                let left = (52.0 * g.scale) as usize;
+                let right = (90.0 * g.scale) as usize;
+                for row in g.px.chunks_exact(width) {
+                    assert!(row[right..].iter().all(|&p| p == rgb(0xeeeeee)));
+                    assert!(row[left][0] > row[left][2], "thread missing at width {width}");
+                }
+            }
+        }
     }
 
     #[test]
