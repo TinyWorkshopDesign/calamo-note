@@ -112,6 +112,23 @@ enum FolderColor {
     }
 }
 
+/// How a folder is drawn.
+enum FolderState {
+    case empty, full
+    /// Shown now, or about to take what is dragged over it.
+    case open
+    case selected
+
+    var glyph: String {
+        switch self {
+        case .empty: return "GlyphFolder"
+        case .full: return "GlyphFolderFull"
+        case .open: return "GlyphFolderOpen"
+        case .selected: return "GlyphFolderSelected"
+        }
+    }
+}
+
 /// A folder in its color, with its symbol on it.
 struct FolderIcon: View {
     /// Height in the list.
@@ -121,23 +138,26 @@ struct FolderIcon: View {
     var symbol: String
     /// Height of the folder.
     var size: CGFloat
+    var state = FolderState.empty
 
     var body: some View {
-        Image(systemName: "folder.fill")
+        let side = size * 1.25, color = FolderColor.color(color)
+        Image(state.glyph)
             .resizable()
             .scaledToFit()
-            .foregroundStyle(FolderColor.color(color))
             .overlay {
-                if let s = FolderSymbol(rawValue: symbol) {
+                // In the place of the tick, on the front of the folder.
+                if state != .selected, let s = FolderSymbol(rawValue: symbol) {
                     s.image
                         .resizable()
                         .scaledToFit()
-                        .foregroundStyle(.white)
-                        .frame(width: size * 0.52, height: size * 0.44)
-                        .offset(y: size * 0.14)
+                        .frame(width: side * 0.4, height: side * 0.26)
+                        .offset(y: side * 0.145)
                 }
             }
-            .frame(width: size * 1.25, height: size)
+            .foregroundStyle(color)
+            .frame(width: side, height: side)
+            .frame(width: side, height: size)
             .accessibilityHidden(true)
     }
 }
@@ -168,7 +188,8 @@ struct FolderCard: View {
         let tint = FolderColor.color(folder.color)
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return HStack(spacing: 12) {
-            FolderIcon(color: folder.color, symbol: folder.symbol, size: FolderIcon.listed)
+            FolderIcon(color: folder.color, symbol: folder.symbol, size: FolderIcon.listed,
+                       state: isSelected == true ? .selected : targeted ? .open : isEmpty ? .empty : .full)
             VStack(alignment: .leading, spacing: 2) {
                 Text(folder.name).appFont(.headline, for: .folders).lineLimit(1)
                 Text(contents).appFont(.caption1).foregroundStyle(.primary.opacity(0.68)).lineLimit(1)
@@ -186,6 +207,8 @@ struct FolderCard: View {
                                     lineWidth: targeted || isSelected == true ? 2.5 : 0.75))
         .contentShape(Rectangle())
     }
+
+    private var isEmpty: Bool { !store.listed.contains { folder.contains($0.info.folder) } }
 
     private var contents: String {
         let count = store.listed.reduce(0) { $0 + (folder.contains($1.info.folder) ? 1 : 0) }

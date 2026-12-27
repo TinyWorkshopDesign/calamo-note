@@ -40,7 +40,7 @@ struct LibrarySidebar: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
                 row(.main, loc("Notebooks"), icon: "books.vertical", count: store.listed.count, dropFiles: { store.take($0, into: "") }) { store.drop($0, into: "") }
-                SidebarRow(name: loc("Search"), icon: Image("GlyphSearch"), isCurrent: false, action: search)
+                SidebarRow(name: loc("Search"), glyph: "GlyphSearch", isCurrent: false, action: search)
                 row(.recents, loc("Recents"), icon: "clock")
                 row(.favorites, loc("Favorites"), icon: "star", count: store.listed.filter(\.info.favorite).count) { items in
                     let dropped = store.notebooks(in: items)
@@ -90,8 +90,10 @@ struct LibrarySidebar: View {
     }
 
     private func folderRow(_ f: NotebookFolder, hasInside: Bool, isClosed: Bool) -> some View {
-        SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.image ?? Image(systemName: "folder.fill"), color: FolderColor.color(f.color),
-                   count: store.contents(of: f).count, isCurrent: current == .folder(f.path), role: .folders,
+        let count = store.contents(of: f).count, isCurrent = current == .folder(f.path)
+        // Those with a symbol of their own are known by it.
+        return SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.image, folder: isCurrent ? .open : count > 0 ? .full : .empty, color: FolderColor.color(f.color),
+                   count: count, isCurrent: isCurrent, role: .folders,
                    level: NotebookFolder.depth(f.path) - 1, isClosed: hasInside ? isClosed : nil,
                    toggle: { setClosed(f.path, !isClosed) }, drop: { store.drop($0, into: f.path) },
                    dropFiles: { store.take($0, into: f.path) }) { go(.folder(f.path)) }
@@ -116,7 +118,10 @@ struct LibrarySidebar: View {
 
 private struct SidebarRow: View {
     var name: String
-    var icon: Image
+    /// Of the system; nil: a folder.
+    var icon: Image?
+    var glyph: String?
+    var folder = FolderState.empty
     var color = Color.accentColor
     var count = 0
     var isCurrent: Bool
@@ -152,8 +157,11 @@ private struct SidebarRow: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(spacing: 10) {
-                    icon
-                        .font(.system(size: 17))
+                    Group {
+                        if let icon { icon.font(.system(size: 17)) } else {
+                            Image(glyph ?? (targeted ? FolderState.open : folder).glyph).resizable().frame(width: 22, height: 22)
+                        }
+                    }
                         .foregroundStyle(color)
                         .frame(width: 26)
                     Text(name).appFont(.body, weight: isCurrent ? .semibold : .regular, for: role).lineLimit(1).foregroundStyle(isCurrent ? .theme(\.accent) : .theme(\.ink))

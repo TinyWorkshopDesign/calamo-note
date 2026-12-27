@@ -163,7 +163,7 @@ struct PagesRail: View {
         HStack(spacing: 0) {
             Text("Pages").themeTitle(.headline).lineLimit(1).minimumScaleFactor(0.8).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            Button(action: showAll) { Image(systemName: "square.grid.2x2").frame(width: 34, height: 44).contentShape(Rectangle()) }
+            Button(action: showAll) { Image("GlyphGrid").resizable().frame(width: 19, height: 19).frame(width: 34, height: 44).contentShape(Rectangle()) }
                 .accessibilityLabel("All Pages")
             Button(action: addPage) { Image("GlyphAddPage").resizable().frame(width: 21, height: 21).frame(width: 34, height: 44).contentShape(Rectangle()) }
                 .accessibilityLabel("Add Page After")
