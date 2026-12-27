@@ -116,6 +116,16 @@ fn variant(name: &'static str, color: u32, ground: u32, a: u32, b: u32, thread: 
     Variant { name, color, inks: Inks { ground, a, b, thread, corner } }
 }
 
+/// Lines of the motifs, and the title written under them.
+const MOTIF_LINE: u32 = 0xfff1ce;
+const MOTIF_TITLE: u32 = 0xfff4d7ff;
+
+/// Designs with one line drawing on cloth, an elastic band and, unless there is a label, the
+/// title below the drawing.
+fn is_motif(id: &str) -> bool {
+    matches!(id, "rosette" | "waves" | "orbit" | "leaf")
+}
+
 /// Every design, in the order shown to people.
 pub fn catalog() -> Vec<Design> {
     let simple = || -> Vec<Variant> {
@@ -127,6 +137,15 @@ pub fn catalog() -> Vec<Design> {
         .map(|(n, c)| variant(n, c, c, 0, 0, 0, 0))
         .collect()
     };
+    let motif = || -> Vec<Variant> {
+        [
+            ("Petrol", 0x135954), ("Terracotta", 0xb55334), ("Ultramarine", 0x283f65),
+            ("Olive", 0x766539), ("Plum", 0x62364c), ("Walnut", 0x513120),
+        ]
+        .into_iter()
+        .map(|(n, c)| variant(n, c, c, MOTIF_LINE, 0, 0, 0))
+        .collect()
+    };
     let v = variant;
     let d = |id, name, group, label, variants| Design { id, name, group, label, variants };
     vec![
@@ -134,6 +153,10 @@ pub fn catalog() -> Vec<Design> {
         d("stripes", "Stripes", "simple", "label", simple()),
         d("dots", "Dots", "simple", "band", simple()),
         d("arcs", "Arcs", "simple", "plain", simple()),
+        d("rosette", "Rosette", "simple", "plain", motif()),
+        d("waves", "Waves", "simple", "plain", motif()),
+        d("orbit", "Orbit", "simple", "plain", motif()),
+        d("leaf", "Leaf", "simple", "plain", motif()),
         d("kraft", "Kraft & Cloth", "simple", "plate", vec![
             v("Black", 0x24262c, 0xbe9a6b, 0x24262c, 0, 0, 0),
             v("Red", 0x8e2f2a, 0xbe9a6b, 0x8e2f2a, 0, 0, 0),
@@ -674,8 +697,10 @@ struct LabelBox {
     margins: [f64; 4],
 }
 
-fn label_box(label: Label, spine: f64) -> Option<LabelBox> {
+/// `motif`: of a cover with a line drawing, that leaves room only below it.
+fn label_box(label: Label, spine: f64, motif: bool) -> Option<LabelBox> {
     Some(match label {
+        Label::Plain if motif => LabelBox { usual: (380.0, 48.0), min: (380.0, 48.0), max: (380.0, 118.0), margins: [0.0; 4] },
         Label::None => return None,
         // Slips are long whatever is written on them.
         Label::Slip => LabelBox { usual: (62.0, 342.0), min: (62.0, 342.0), max: (190.0, 520.0), margins: [15.0, 28.0, 15.0, 20.0] },
@@ -693,7 +718,8 @@ fn label_box(label: Label, spine: f64) -> Option<LabelBox> {
 }
 
 /// Draws the label, as large as a title block of size `text` needs.
-fn draw_label(g: &mut Canvas, label: Label, round: bool, frame: Option<u32>, ground: u32, spine: f64, text: Option<Pt>) -> TitleArea {
+#[allow(clippy::too_many_arguments)]
+fn draw_label(g: &mut Canvas, label: Label, round: bool, frame: Option<u32>, ground: u32, spine: f64, motif: bool, text: Option<Pt>) -> TitleArea {
     let paper = |g: &mut Canvas, p: Panel| {
         let Panel { x, y, w, h, .. } = p;
         g.shadow(Panel { x: x + 1.0, y: y + 2.0, ..p }, 6.0, 0.38);
@@ -707,7 +733,7 @@ fn draw_label(g: &mut Canvas, label: Label, round: bool, frame: Option<u32>, gro
             g.line((a, b), to, 0.9, 0x9a8662, alpha);
         }
     };
-    let Some(b) = label_box(label, spine) else { return TitleArea::default() };
+    let Some(b) = label_box(label, spine, motif) else { return TitleArea::default() };
     let (tw, th) = text.map_or(b.usual, |t| (t.0.clamp(b.min.0, b.max.0), t.1.clamp(b.min.1, b.max.1)));
     let [left, top, right, bottom] = b.margins;
     let (w, h) = (tw + left + right, th + top + bottom);
@@ -717,6 +743,8 @@ fn draw_label(g: &mut Canvas, label: Label, round: bool, frame: Option<u32>, gro
         Label::Plate => (spine + 228.0 - w / 2.0, (235.0 - h / 2.0).max(90.0)),
         Label::Label => (spine + 240.0 - w / 2.0, (200.0 - h / 2.0).max(80.0)),
         Label::Band => (spine, 598.0 - h / 2.0),
+        // From the bottom up, under the middle of the drawing.
+        Label::Plain if motif => (MOTIF_CENTER - w / 2.0, 718.0 - h),
         Label::Plain | Label::None => (spine + 50.0, 84.0),
     };
     let panel = |r: f64| Panel { x, y, w, h, r: if round { r } else { 0.0 } };
@@ -747,8 +775,8 @@ fn draw_label(g: &mut Canvas, label: Label, round: bool, frame: Option<u32>, gro
         width: tw as f32,
         height: th as f32,
         vertical: label == Label::Slip,
-        centered: matches!(label, Label::Plate | Label::Label),
-        color: if label == Label::Plain && luminance(ground) <= 0.62 { 0xfffffff2 } else { LABEL_INK },
+        centered: matches!(label, Label::Plate | Label::Label) || motif && label == Label::Plain,
+        color: if motif && label == Label::Plain { MOTIF_TITLE } else if label == Label::Plain && luminance(ground) <= 0.62 { 0xfffffff2 } else { LABEL_INK },
     }
 }
 
@@ -771,7 +799,7 @@ pub fn title_room(cover: &Cover) -> Option<TitleRoom> {
         let design = designs.iter().find(|d| d.id == cover.design)?;
         (design_label(cover, design), spine_width(design))
     };
-    let b = label_box(label, spine)?;
+    let b = label_box(label, spine, is_motif(&cover.design))?;
     let f = |p: Pt| (p.0 as f32, p.1 as f32);
     Some(TitleRoom { usual: f(b.usual), max: f(b.max), vertical: label == Label::Slip })
 }
@@ -789,6 +817,7 @@ const PHOTO_SPINE: f64 = 59.0;
 fn spine_width(design: &Design) -> f64 {
     match design.id {
         "kraft" => 84.0,
+        id if is_motif(id) => 54.0,
         _ if design.group == "simple" => 59.0,
         _ => 74.0,
     }
@@ -828,6 +857,8 @@ pub fn render(cover: &Cover, seed: u64, width: usize, text: Option<(f32, f32)>) 
     let spine = spine_width(design);
     if design.id == "kraft" {
         cloth_spine(&mut g, spine, v.inks.a);
+    } else if is_motif(design.id) {
+        notebook_cloth(&mut g, spine);
     } else if simple {
         g.rect(0.0, 0.0, spine, COVER_HEIGHT, 0, 0.18);
         spine_relief(&mut g, spine, 1.0);
@@ -846,7 +877,7 @@ pub fn render(cover: &Cover, seed: u64, width: usize, text: Option<(f32, f32)>) 
         _ if design.id == "kraft" => Some(v.color),
         _ => None,
     };
-    let title = draw_label(&mut g, label, cover.label.ends_with(ROUND), frame, v.inks.ground, spine, text.map(|t| (t.0 as f64, t.1 as f64)));
+    let title = draw_label(&mut g, label, cover.label.ends_with(ROUND), frame, v.inks.ground, spine, is_motif(design.id), text.map(|t| (t.0 as f64, t.1 as f64)));
     Some(CoverImage { width, height, pixels: g.finish(), title })
 }
 
@@ -864,7 +895,7 @@ pub fn render_photo(cover: &Cover, pixels: &[u8], width: usize, text: Option<(f3
     g.rect(0.0, 0.0, spine, COVER_HEIGHT, 0, 0.18);
     spine_relief(&mut g, spine, 1.0);
     let label = photo_label(cover);
-    let title = draw_label(&mut g, label, cover.label.ends_with(ROUND), None, 0, spine, text.map(|t| (t.0 as f64, t.1 as f64)));
+    let title = draw_label(&mut g, label, cover.label.ends_with(ROUND), None, 0, spine, false, text.map(|t| (t.0 as f64, t.1 as f64)));
     Some(CoverImage { width, height, pixels: g.finish(), title })
 }
 
@@ -893,6 +924,73 @@ fn cloth_spine(g: &mut Canvas, width: f64, color: u32) {
     woven_cloth(g, tape, color);
     spine_relief(g, width - 11.0, 1.0);
     g.rect(width - 2.0, 0.0, 1.5, COVER_HEIGHT, 0xffffff, 0.16);
+}
+
+/// Middle of the line drawings, between the spine and the elastic band.
+const MOTIF_CENTER: f64 = 264.0;
+
+/// One line drawing, on a sheet of 180 x 230 that fills the cover.
+fn motif(g: &mut Canvas, id: &str, color: u32) {
+    let at = |x: f64, y: f64| (x * 3.0, y * 3.0 + 30.0);
+    let turn = |p: Pt, c: Pt, degrees: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        (c.0 + (p.0 - c.0) * cos - (p.1 - c.1) * sin, c.1 + (p.0 - c.0) * sin + (p.1 - c.1) * cos)
+    };
+    let curve = |a: Pt, b: Pt, c: Pt, out: &mut Vec<Pt>| {
+        for i in 0..=40 {
+            let t = i as f64 / 40.0;
+            let u = 1.0 - t;
+            let (p, q, r) = (u * u, 2.0 * u * t, t * t);
+            out.push(at(a.0 * p + b.0 * q + c.0 * r, a.1 * p + b.1 * q + c.1 * r));
+        }
+    };
+    for j in 0..15 {
+        let k = j as f64;
+        let mut line = Vec::new();
+        match id {
+            "rosette" => {
+                for i in 0..=96 {
+                    let (sin, cos) = (i as f64 * TAU / 96.0).sin_cos();
+                    let p = turn((88.0 + 60.0 * cos, 114.0 + 25.0 * sin), (88.0, 114.0), k * 12.0);
+                    line.push(at(p.0, p.1));
+                }
+            }
+            "waves" => {
+                let y = 65.0 + k * 7.0;
+                curve((25.0, y), (60.0, y - 62.0), (87.0, y - 8.0), &mut line);
+                curve((87.0, y - 8.0), (114.0, y + 46.0), (155.0, y - 18.0), &mut line);
+            }
+            "orbit" => {
+                for p in [(45.0, 71.0), (132.0, 71.0), (132.0, 158.0), (45.0, 158.0), (45.0, 71.0)] {
+                    let p = turn(p, (89.0, 114.0), k * 4.0);
+                    line.push(at(p.0, p.1));
+                }
+            }
+            _ => {
+                curve((89.0, 184.0), (15.0 + k * 10.0, 120.0), (90.0, 40.0), &mut line);
+                curve((90.0, 40.0), (170.0 - k * 9.0, 100.0), (89.0, 184.0), &mut line);
+            }
+        }
+        g.polyline(&line, 2.55, color, 0.96);
+    }
+}
+
+/// Of the covers with a motif: the fold of the spine with its seam, and the elastic band.
+fn notebook_cloth(g: &mut Canvas, spine: f64) {
+    g.map(|x, _, c| {
+        let edge = 0.27 * (1.0 - smooth(0.0, 22.0, x));
+        let fold = 0.2 * smooth(22.0, 38.0, x) * (1.0 - smooth(38.0, 43.0, x));
+        let light = 0.13 * smooth(38.0, 43.0, x) * (1.0 - smooth(43.0, spine, x));
+        mix(times(c, 1.0 - edge - fold), [1.0; 3], light)
+    });
+    let mut y = 5.0;
+    while y < COVER_HEIGHT {
+        g.line((27.0, y), (27.0, y + 6.0), 1.5, 0xffffff, 0.5);
+        y += 11.0;
+    }
+    let band = Panel { x: 464.0, y: -20.0, w: 27.0, h: COVER_HEIGHT + 40.0, r: 0.0 };
+    g.shadow(band, 5.0, 0.3);
+    g.panel(band, 0x141718, 0.36);
 }
 
 fn draw(g: &mut Canvas, id: &str, v: &Variant, s: i64) {
@@ -927,6 +1025,15 @@ fn draw(g: &mut Canvas, id: &str, v: &Variant, s: i64) {
                 mix(c, [1.0; 3], k)
             });
             g.tooth(s + 5, 0.03, 0.025);
+        }
+        "rosette" | "waves" | "orbit" | "leaf" => {
+            // Diagonal cloth.
+            g.map(|x, y, c| {
+                let f = ((x + y) / 9.0).rem_euclid(1.0);
+                mix(c, [1.0; 3], 0.07 * (1.0 - smooth(0.18, 0.4, (f - 0.5).abs())))
+            });
+            g.tooth(s + 5, 0.03, 0.025);
+            motif(g, id, a);
         }
         "kraft" => {
             g.fibres(s + 111, Fibres {
@@ -1211,6 +1318,25 @@ mod tests {
                 .map(|label| render(&Cover { label, ..cover("asanoha") }, 0, 90, None).unwrap());
             assert_eq!(square.title, round.title);
             assert_ne!(square.pixels, round.pixels);
+        }
+    }
+
+    #[test]
+    fn motifs_keep_the_title_below_the_drawing() {
+        let ids: Vec<_> = catalog().into_iter().filter(|d| is_motif(d.id)).map(|d| (d.id, d.group, d.label, d.variants.len())).collect();
+        assert_eq!(ids, ["rosette", "waves", "orbit", "leaf"].map(|id| (id, "simple", "plain", 6)));
+        for (id, ..) in ids {
+            let room = title_room(&cover(id)).unwrap();
+            for (asked, size) in [((1.0, 1.0), room.usual), (room.max, room.max), ((9999.0, 9999.0), room.max)] {
+                let t = render(&cover(id), 0, 90, Some(asked)).unwrap().title;
+                assert_eq!((t.width, t.height), size, "{id}");
+                assert!(t.centered && !t.vertical && t.y >= 590.0 && t.y + t.height <= 720.0 && t.x > 54.0 && t.x + t.width < 464.0, "{id}");
+                assert_eq!(t.color, MOTIF_TITLE);
+            }
+            // With a label, and without a title, as for the others.
+            let label = render(&Cover { label: "label".into(), ..cover(id) }, 0, 90, None).unwrap().title;
+            assert!(label.y < 300.0 && label.color == LABEL_INK);
+            assert!(title_room(&Cover { label: "none".into(), ..cover(id) }).is_none());
         }
     }
 
