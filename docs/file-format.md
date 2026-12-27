@@ -147,6 +147,9 @@ symbol still in the library.
 - `design`: a design of `core/notation-core/src/cover.rs`, or `photo`; `""`
   shows the first page (the default). Readers also show the first page for a
   design they do not know.
+  The motifs `rosette`, `waves`, `orbit` and `leaf` share six colors: `#135954`,
+  `#b55334`, `#283f65`, `#766539`, `#62364c` and `#513120`. They write the title
+  under the drawing (`plain`) unless another `label` is given.
 - `color`, optional: one of the design's colors, by default its first.
 - `label`, optional: how the title is shown: `label`, `plate`, `slip`, `band`,
   `plain` (on the cover itself) or `none`; the first three with rounded corners
