@@ -64,11 +64,11 @@ struct LibrarySidebar: View {
 
     private func row(_ place: ListRoute, _ name: String, icon: String, count: Int = 0,
                      dropFiles: (([NSItemProvider]) -> Bool)? = nil, drop: (([String]) -> Bool)? = nil) -> some View {
-        SidebarRow(name: name, icon: icon, count: count, isCurrent: current == place, drop: drop, dropFiles: dropFiles) { go(place) }
+        SidebarRow(name: name, icon: Image(systemName: icon), count: count, isCurrent: current == place, drop: drop, dropFiles: dropFiles) { go(place) }
     }
 
     private func folderRow(_ f: NotebookFolder, hasInside: Bool, isClosed: Bool) -> some View {
-        SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.systemName ?? "folder.fill", color: FolderColor.color(f.color),
+        SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.image ?? Image(systemName: "folder.fill"), color: FolderColor.color(f.color),
                    count: store.contents(of: f).count, isCurrent: current == .folder(f.path), role: .folders,
                    level: NotebookFolder.depth(f.path) - 1, isClosed: hasInside ? isClosed : nil,
                    toggle: { setClosed(f.path, !isClosed) }, drop: { store.drop($0, into: f.path) },
@@ -94,7 +94,7 @@ struct LibrarySidebar: View {
 
 private struct SidebarRow: View {
     var name: String
-    var icon: String
+    var icon: Image
     var color = Color.accentColor
     var count = 0
     var isCurrent: Bool
@@ -129,7 +129,7 @@ private struct SidebarRow: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(spacing: 10) {
-                    Image(systemName: icon)
+                    icon
                         .font(.system(size: 17))
                         .foregroundStyle(color)
                         .frame(width: 26)

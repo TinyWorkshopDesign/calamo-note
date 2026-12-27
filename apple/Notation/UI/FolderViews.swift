@@ -3,7 +3,7 @@ import SwiftUI
 /// Pictures a folder can have. The names are those of the file format.
 enum FolderSymbol: String, CaseIterable, Identifiable {
     case book, school, science, math, language, history, music, art, work, home, travel, idea, heart, star, code, sport, health, food, money, archive
-    case calendar, tasks, clock, flag, bookmark, camera, film, computer, mail, chat, mountains, sun, weather, nature, location, car, coffee, gift, tools, chart
+    case calendar, tasks, clock, flag, bookmark, camera, film, computer, mail, chat, mountains, sun, weather, nature, location, car, coffee, gift, tools, chart, motocross
     var id: String { rawValue }
 
     var name: String {
@@ -48,51 +48,53 @@ enum FolderSymbol: String, CaseIterable, Identifiable {
         case .gift: return loc("Gift")
         case .tools: return loc("Tools")
         case .chart: return loc("Statistics")
+        case .motocross: return loc("Motocross")
         }
     }
 
-    var systemName: String {
+    var image: Image {
         switch self {
-        case .book: return "book.fill"
-        case .school: return "graduationcap.fill"
-        case .science: return "atom"
-        case .math: return "function"
-        case .language: return "character.bubble.fill"
-        case .history: return "building.columns.fill"
-        case .music: return "music.note"
-        case .art: return "paintpalette.fill"
-        case .work: return "briefcase.fill"
-        case .home: return "house.fill"
-        case .travel: return "airplane"
-        case .idea: return "lightbulb.fill"
-        case .heart: return "heart.fill"
-        case .star: return "star.fill"
-        case .code: return "chevron.left.forwardslash.chevron.right"
-        case .sport: return "figure.run"
-        case .health: return "cross.fill"
-        case .food: return "fork.knife"
-        case .money: return "creditcard.fill"
-        case .archive: return "archivebox.fill"
-        case .calendar: return "calendar"
-        case .tasks: return "checkmark.circle.fill"
-        case .clock: return "clock.fill"
-        case .flag: return "flag.fill"
-        case .bookmark: return "bookmark.fill"
-        case .camera: return "camera.fill"
-        case .film: return "film.fill"
-        case .computer: return "desktopcomputer"
-        case .mail: return "envelope.fill"
-        case .chat: return "bubble.left.fill"
-        case .mountains: return "mountain.2.fill"
-        case .sun: return "sun.max.fill"
-        case .weather: return "cloud.fill"
-        case .nature: return "leaf.fill"
-        case .location: return "mappin.circle.fill"
-        case .car: return "car.fill"
-        case .coffee: return "cup.and.saucer.fill"
-        case .gift: return "gift.fill"
-        case .tools: return "hammer.fill"
-        case .chart: return "chart.bar.fill"
+        case .motocross: return Image("Motocross")
+        case .book: return Image(systemName: "book.fill")
+        case .school: return Image(systemName: "graduationcap.fill")
+        case .science: return Image(systemName: "atom")
+        case .math: return Image(systemName: "function")
+        case .language: return Image(systemName: "character.bubble.fill")
+        case .history: return Image(systemName: "building.columns.fill")
+        case .music: return Image(systemName: "music.note")
+        case .art: return Image(systemName: "paintpalette.fill")
+        case .work: return Image(systemName: "briefcase.fill")
+        case .home: return Image(systemName: "house.fill")
+        case .travel: return Image(systemName: "airplane")
+        case .idea: return Image(systemName: "lightbulb.fill")
+        case .heart: return Image(systemName: "heart.fill")
+        case .star: return Image(systemName: "star.fill")
+        case .code: return Image(systemName: "chevron.left.forwardslash.chevron.right")
+        case .sport: return Image(systemName: "figure.run")
+        case .health: return Image(systemName: "cross.fill")
+        case .food: return Image(systemName: "fork.knife")
+        case .money: return Image(systemName: "creditcard.fill")
+        case .archive: return Image(systemName: "archivebox.fill")
+        case .calendar: return Image(systemName: "calendar")
+        case .tasks: return Image(systemName: "checkmark.circle.fill")
+        case .clock: return Image(systemName: "clock.fill")
+        case .flag: return Image(systemName: "flag.fill")
+        case .bookmark: return Image(systemName: "bookmark.fill")
+        case .camera: return Image(systemName: "camera.fill")
+        case .film: return Image(systemName: "film.fill")
+        case .computer: return Image(systemName: "desktopcomputer")
+        case .mail: return Image(systemName: "envelope.fill")
+        case .chat: return Image(systemName: "bubble.left.fill")
+        case .mountains: return Image(systemName: "mountain.2.fill")
+        case .sun: return Image(systemName: "sun.max.fill")
+        case .weather: return Image(systemName: "cloud.fill")
+        case .nature: return Image(systemName: "leaf.fill")
+        case .location: return Image(systemName: "mappin.circle.fill")
+        case .car: return Image(systemName: "car.fill")
+        case .coffee: return Image(systemName: "cup.and.saucer.fill")
+        case .gift: return Image(systemName: "gift.fill")
+        case .tools: return Image(systemName: "hammer.fill")
+        case .chart: return Image(systemName: "chart.bar.fill")
         }
     }
 }
@@ -127,7 +129,7 @@ struct FolderIcon: View {
             .foregroundStyle(FolderColor.color(color))
             .overlay {
                 if let s = FolderSymbol(rawValue: symbol) {
-                    Image(systemName: s.systemName)
+                    s.image
                         .resizable()
                         .scaledToFit()
                         .foregroundStyle(.white)
@@ -272,7 +274,7 @@ struct FolderMenuItems: View {
     }
 
     private func label(_ f: NotebookFolder, title: String) -> some View {
-        Label(title, systemImage: FolderSymbol(rawValue: f.symbol)?.systemName ?? "folder")
+        Label { Text(title) } icon: { FolderSymbol(rawValue: f.symbol)?.image ?? Image(systemName: "folder") }
     }
 }
 
@@ -459,8 +461,8 @@ struct FolderSheet: View {
                 }
                 Section("Symbol") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 8)], spacing: 8) {
-                        symbolButton("", systemName: "folder")
-                        ForEach(FolderSymbol.allCases) { symbolButton($0.rawValue, systemName: $0.systemName) }
+                        symbolButton("", image: Image(systemName: "folder"))
+                        ForEach(FolderSymbol.allCases) { symbolButton($0.rawValue, image: $0.image) }
                     }
                     .padding(.vertical, 4)
                 }
@@ -479,10 +481,10 @@ struct FolderSheet: View {
         }
     }
 
-    private func symbolButton(_ value: String, systemName: String) -> some View {
+    private func symbolButton(_ value: String, image: Image) -> some View {
         let selected = symbol == value
         return Button { symbol = value } label: {
-            Image(systemName: systemName)
+            image
                 .font(.system(size: 19))
                 .frame(width: 42, height: 42)
                 .foregroundStyle(selected ? .white : .primary)
