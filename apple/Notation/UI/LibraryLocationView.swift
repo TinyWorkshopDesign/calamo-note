@@ -32,12 +32,14 @@ struct LibraryLocationView: View {
             #if targetEnvironment(macCatalyst)
             LibraryCopySection()
             #endif
-            if let moving = store.moving {
+            if let moving = store.moving, moving.count > 0 {
                 Section {
                     ProgressView(value: Double(moving.done), total: Double(max(moving.count, 1))) {
                         Text("Notebook \(min(moving.done + 1, moving.count)) of \(moving.count)…")
                     }
                 }
+            } else if store.moving != nil {
+                ProgressView()
             }
         }
         .buttonStyle(.borderless)
@@ -84,6 +86,7 @@ struct LibraryLocationView: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

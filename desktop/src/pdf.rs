@@ -73,6 +73,22 @@ pub enum Done {
     Text { key: PageKey, text: Option<Arc<PageText>> },
 }
 
+// A close discards pending work from every earlier notebook.
+fn discard_closed(waiting: &mut Vec<Job>) -> bool {
+    let Some(last) = waiting.iter().rposition(|j| matches!(j, Job::Close)) else { return false };
+    waiting.drain(..=last);
+    true
+}
+
+#[test]
+fn close_precedes_new_requests_and_discards_old_ones() {
+    let text = |page| Job::Text { key: PageKey { package: PathBuf::new(), asset: String::new(), page, turns: 0 } };
+    let mut jobs = vec![text(0), Job::Close, text(1), Job::Close, text(2)];
+    assert!(discard_closed(&mut jobs));
+    assert!(matches!(jobs.as_slice(), [Job::Text { key }] if key.page == 2));
+    assert!(!discard_closed(&mut jobs));
+}
+
 /// Starts the thread. `wake` is called when something is done.
 pub fn start(wake: impl Fn() + Send + 'static) -> (Sender<Job>, Receiver<Done>) {
     let (jobs, inbox) = channel::<Job>();
@@ -83,6 +99,9 @@ pub fn start(wake: impl Fn() + Send + 'static) -> (Sender<Job>, Receiver<Done>) 
             // Only the last picture asked for a page matters.
             let mut waiting = vec![job];
             waiting.extend(inbox.try_iter());
+            if discard_closed(&mut waiting) {
+                open = Open::default();
+            }
             let mut seen = Vec::new();
             for job in waiting.into_iter().rev() {
                 if let Job::Picture { key, .. } = &job {

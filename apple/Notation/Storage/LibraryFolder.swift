@@ -30,7 +30,7 @@ struct LibraryFolder {
         // Closes the access again if something fails.
         let access = Access(picked: picked, root: picked, isScoped: isScoped)
         let bookmark = try picked.bookmarkData(options: making, includingResourceValuesForKeys: nil, relativeTo: nil)
-        let folder = LibraryFolder(bookmark: bookmark, inside: inside(picked), name: displayName(picked), use: use)
+        let folder = LibraryFolder(bookmark: bookmark, inside: try inside(picked), name: displayName(picked), use: use)
         access.root = folder.root(in: picked)
         try FileManager.default.createDirectory(at: access.root, withIntermediateDirectories: true)
         return (folder, access)
@@ -40,12 +40,15 @@ struct LibraryFolder {
 
     /// A folder with notebooks, an empty one, or one with the app's name is taken as
     /// it is; so the same folder can be picked on another device, or the one around it.
-    private static func inside(_ picked: URL) -> String {
-        var items: [URL] = [], error: NSError?
+    private static func inside(_ picked: URL) throws -> String {
+        var listing: Result<[URL], Error>?
+        var error: NSError?
         // What is in a folder in the cloud may not be known here yet: this asks for it.
-        NSFileCoordinator().coordinate(readingItemAt: picked, options: [], error: &error) {
-            items = (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        NSFileCoordinator().coordinate(readingItemAt: picked, options: [], error: &error) { url in
+            listing = Result { try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) }
         }
+        if let error { throw error }
+        guard let items = try listing?.get() else { throw CocoaError(.fileReadUnknown) }
         let isLibrary = items.isEmpty || picked.lastPathComponent == ownName
             || items.contains { $0.pathExtension == Core.packageExtension || $0.lastPathComponent == "library" }
         return isLibrary ? "" : ownName
@@ -163,6 +166,7 @@ enum LibraryWatch {
 enum LibraryTransfer {
     struct Outcome {
         var done = 0
+        var copiedAll = false
         /// Of those that stayed where they were.
         var failed: [String] = []
         var reason: String?
@@ -177,7 +181,18 @@ enum LibraryTransfer {
             out.failed.append(item.lastPathComponent)
             out.reason = why
         }
-        let items = ((try? fm.contentsOfDirectory(at: from, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == Core.packageExtension }
+        let items: [URL]
+        do {
+            items = try fm.contentsOfDirectory(at: from, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+                .filter { $0.pathExtension == Core.packageExtension }
+        } catch {
+            out.reason = error.localizedDescription
+            return out
+        }
+        guard let known = FolderLibrary.read(to), let source = FolderLibrary.read(from) else {
+            out.reason = loc("They could not be reached.")
+            return out
+        }
         for (i, item) in items.enumerated() {
             progress(i, items.count)
             let dest = to.appendingPathComponent(item.lastPathComponent, isDirectory: true)
@@ -192,8 +207,24 @@ enum LibraryTransfer {
                 continue
             }
             out.done += 1
-            guard removes else { continue }
-            why = loc("They could not be removed.")
+        }
+        guard out.failed.isEmpty else { return out }
+        progress(items.count, items.count)
+        // The folders that are not there yet, with their looks.
+        var changes: [FolderLibrary.Change] = []
+        for entry in source.values.sorted(by: { $0.path < $1.path }) where entry.listed && known[entry.path]?.listed != true {
+            changes.append(.listed(entry.path, true))
+            if !entry.color.isEmpty || !entry.symbol.isEmpty { changes.append(.style(entry.path, color: entry.color, symbol: entry.symbol)) }
+        }
+        do { try FolderLibrary.write(changes, in: to) } catch { out.reason = out.reason ?? error.localizedDescription }
+        guard out.reason == nil else { return out }
+        out.copiedAll = true
+        // Never start removing originals during a partial copy.
+        guard removes else { return out }
+        for item in items {
+            let dest = to.appendingPathComponent(item.lastPathComponent, isDirectory: true)
+            var error: NSError?
+            var why: String? = loc("They could not be removed.")
             NSFileCoordinator().coordinate(writingItemAt: item, options: .forDeleting, error: &error) { item in
                 // Once more, for what came in meanwhile.
                 why = Core.mergePackage(item, into: dest)
@@ -202,15 +233,6 @@ enum LibraryTransfer {
             }
             if let why = error?.localizedDescription ?? why { fail(item, why) }
         }
-        progress(items.count, items.count)
-        // The folders that are not there yet, with their looks.
-        let known = FolderLibrary.read(to) ?? [:]
-        var changes: [FolderLibrary.Change] = []
-        for entry in (FolderLibrary.read(from) ?? [:]).values.sorted(by: { $0.path < $1.path }) where entry.listed && known[entry.path]?.listed != true {
-            changes.append(.listed(entry.path, true))
-            if !entry.color.isEmpty || !entry.symbol.isEmpty { changes.append(.style(entry.path, color: entry.color, symbol: entry.symbol)) }
-        }
-        do { try FolderLibrary.write(changes, in: to) } catch { out.reason = out.reason ?? error.localizedDescription }
         return out
     }
 }

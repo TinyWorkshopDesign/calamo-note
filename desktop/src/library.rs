@@ -439,16 +439,15 @@ pub struct Copied {
 }
 
 /// Packages of a library, also secure and deleted ones: all that can be taken along.
-pub fn packages(root: &Path) -> Vec<PathBuf> {
-    let mut list: Vec<PathBuf> = fs::read_dir(root)
+pub fn packages(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut list: Vec<PathBuf> = fs::read_dir(root)?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<io::Result<Vec<_>>>()?
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == store::PACKAGE_EXTENSION) && !p.file_name().is_some_and(|n| n.as_encoded_bytes()[0] == b'.'))
         .collect();
     list.sort();
-    list
+    Ok(list)
 }
 
 /// Copies every notebook of `from` to `to`, joined with the same one if it is there, and
@@ -456,7 +455,13 @@ pub fn packages(root: &Path) -> Vec<PathBuf> {
 /// other devices can have it. `progress` is told how many are done, of how many.
 pub fn copy_all(from: &Path, to: &Path, device: &str, progress: impl Fn(usize, usize)) -> Copied {
     let mut out = Copied::default();
-    let items = packages(from);
+    let read = || -> io::Result<_> {
+        Ok((packages(from)?, library::folders(from)?, library::folders(to)?))
+    };
+    let (items, folders, known) = match read() {
+        Ok(values) => values,
+        Err(e) => return Copied { reason: Some(e.to_string()), ..out },
+    };
     for (i, item) in items.iter().enumerate() {
         progress(i, items.len());
         match transfer::merge_package(item, &to.join(item.file_name().unwrap_or_default())) {
@@ -465,9 +470,8 @@ pub fn copy_all(from: &Path, to: &Path, device: &str, progress: impl Fn(usize, u
         }
     }
     progress(items.len(), items.len());
-    let known = library::folders(to).unwrap_or_default();
     let mut changes = Vec::new();
-    for f in library::folders(from).unwrap_or_default().into_iter().filter(|f| f.listed) {
+    for f in folders.into_iter().filter(|f| f.listed) {
         if known.iter().any(|k| k.path == f.path && k.listed) {
             continue;
         }
@@ -573,6 +577,14 @@ mod tests {
     }
 
     #[test]
+    fn missing_source_is_not_an_empty_library() {
+        let root = std::env::temp_dir().join(crate::config::random_hex(16));
+        let out = copy_all(&root, &root.join("to"), "here", |_, _| panic!("unexpected progress"));
+        assert!(out.reason.is_some());
+        assert!(!root.exists());
+    }
+
+    #[test]
     fn notebooks_are_copied_with_their_folders() {
         let base = std::env::temp_dir().join(format!("notation-copy-{}", crate::config::random_hex(6)));
         let (from, to) = (base.join("from"), base.join("to"));
@@ -581,14 +593,14 @@ mod tests {
         let told = std::cell::Cell::new((0, 0));
         let out = copy_all(&from, &to, "here", |done, count| told.set((done, count)));
         assert_eq!((out.done, out.failed, told.get()), (2, 0, (2, 2)));
-        assert_eq!(packages(&from).len(), 2, "nothing is removed");
+        assert_eq!(packages(&from).unwrap().len(), 2, "nothing is removed");
         let mut r = Reader { root: to.clone(), folders: Vec::new(), packages: HashMap::new() };
         let library = r.read("here", true).0.unwrap();
         assert_eq!(library.notebooks.len(), 2);
         assert!(library::folders(&to).unwrap().iter().any(|f| f.path == "School/Physics" && f.listed));
         // Again: joined with themselves.
         assert_eq!(copy_all(&from, &to, "here", |_, _| {}).done, 2);
-        assert_eq!(packages(&to).len(), 2);
+        assert_eq!(packages(&to).unwrap().len(), 2);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -652,7 +664,7 @@ mod tests {
         r.packages.retain(|_, p| p.2.is_none());
         assert_eq!(r.read("here", true).0.unwrap().secure.len(), 1);
         let crate::secure::Done::PasswordChanged(Err(_)) = crate::secure::change("wrong", "other words", vec![])() else { panic!("changed") };
-        let dirs = packages(&root);
+        let dirs = packages(&root).unwrap();
         let crate::secure::Done::PasswordChanged(Ok(())) = crate::secure::change("a few words", "other words", dirs)() else { panic!("not changed") };
         vault::lock_all();
         let library = r.read("here", false).0.unwrap_or(library);
