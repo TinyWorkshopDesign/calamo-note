@@ -16,6 +16,8 @@ pub enum Kind {
     Text,
 }
 
+const SEPIA: u32 = 0x502C17FF;
+
 pub const KINDS: [Kind; 6] = [Kind::Pen, Kind::Pencil, Kind::Highlighter, Kind::Eraser, Kind::Lasso, Kind::Text];
 
 /// Of text, with their names in the catalog of texts.
@@ -53,8 +55,11 @@ impl Kind {
         }
     }
 
-    pub fn colors(self) -> &'static [u32] {
+    /// `sepia`: with the theme Leonardo, in place of the black.
+    pub fn colors(self, sepia: bool) -> &'static [u32] {
         match self {
+            Kind::Pen if sepia => &[SEPIA, 0x1E4FD8FF, 0xD2281EFF, 0x1E8C3AFF, 0x8E44ADFF],
+            Kind::Pencil if sepia => &[SEPIA, 0x111114FF, 0x1E4FD8FF, 0xD2281EFF, 0x8B5A2BFF],
             Kind::Pen => &[0x1C1C1EFF, 0x1E4FD8FF, 0xD2281EFF, 0x1E8C3AFF, 0x8E44ADFF],
             Kind::Pencil => &[0x38383CFF, 0x111114FF, 0x1E4FD8FF, 0xD2281EFF, 0x8B5A2BFF],
             Kind::Highlighter => &[0xFFD60A66, 0x34C75966, 0xFF6FAE66, 0x5AC8FA66, 0xFF9F0A66],
@@ -153,11 +158,14 @@ pub struct Tools {
     /// The last that writes, to go back to after the eraser.
     #[serde(skip)]
     pub last_ink: Option<Kind>,
+    /// Of the theme in use.
+    #[serde(skip)]
+    pub sepia: bool,
 }
 
 impl Default for Tools {
     fn default() -> Tools {
-        Tools { kind: Kind::Pen, pen: 0, partial: true, choices: vec![Choice { color: 0, size: 1 }; KINDS.len()], text: TextStyle::default(), last_ink: None }
+        Tools { kind: Kind::Pen, pen: 0, partial: true, choices: vec![Choice { color: 0, size: 1 }; KINDS.len()], text: TextStyle::default(), last_ink: None, sepia: false }
     }
 }
 
@@ -189,7 +197,7 @@ impl Tools {
     }
 
     pub fn color(&self) -> Option<u32> {
-        let colors = self.kind.colors();
+        let colors = self.kind.colors(self.sepia);
         colors.get(self.chosen(self.kind).color).or(colors.first()).copied()
     }
 

@@ -132,6 +132,8 @@ pub enum Job {
     Cover { key: String, cover: Cover, notebook: String, width: usize, title: Option<(f32, f32)> },
     /// Draws what is on the first page, for a card this wide (pixels).
     FirstPage { key: String, dir: PathBuf, width: usize },
+    /// Draws a page (by id) of a notebook that is not secure, this wide (pixels).
+    Page { key: String, dir: PathBuf, page: String, width: usize },
 }
 
 pub enum News {
@@ -142,7 +144,7 @@ pub enum News {
     FirstPage { key: String, page: Option<FirstPage> },
 }
 
-/// What is on the first page of a notebook, from the paper up.
+/// What is on the first page of a notebook, or on another, from the paper up.
 pub struct FirstPage {
     /// Points.
     pub size: (f32, f32),
@@ -158,14 +160,28 @@ pub struct FirstPage {
 
 /// Reads the first page of a notebook, to be shown `width` pixels wide at most.
 fn first_page(dir: &Path, device: &str, width: usize) -> Option<FirstPage> {
-    let mut nb = Notebook::open(dir, device).ok()?;
+    let nb = Notebook::open(dir, device).ok()?;
     let page = nb.info().pages.into_iter().next()?;
+    let (w, h, width) = (page.paper.width, page.paper.height, width.max(1) as f32);
+    drawn(nb, page, (width / w).min(width * crate::covers::TALL / h))
+}
+
+/// A page for the search or to go on writing. Of a secure notebook there is none, also
+/// while it is unlocked: it could have become so after this was asked for.
+fn page(dir: &Path, device: &str, id: &str, width: usize) -> Option<FirstPage> {
+    let nb = Notebook::open(dir, device).ok().filter(|nb| !nb.is_secure())?;
+    let page = nb.info().pages.into_iter().find(|p| p.id == id)?;
+    let scale = width.max(1) as f32 / page.paper.width;
+    // Long pages stay within what a card can hold.
+    let most = 4096.0 / page.paper.height.max(1.0);
+    drawn(nb, page, scale.min(most))
+}
+
+fn drawn(mut nb: Notebook, page: notation_core::notebook::PageInfo, scale: f32) -> Option<FirstPage> {
     let size = (page.paper.width, page.paper.height);
-    let width = width.max(1) as f32;
-    let scale = (width / size.0).min(width * crate::covers::TALL / size.1);
     let pixels = ((size.0 * scale).round().max(1.0) as u32, (size.1 * scale).round().max(1.0) as u32);
     let document = page.background.as_ref().and_then(|b| {
-        let bytes = vault::read_asset(dir, &b.asset).ok()?;
+        let bytes = vault::read_asset(nb.dir(), &b.asset).ok()?;
         crate::pdf::page_picture(bytes, b.page, page.rotation / 90 % 4, size, pixels)
     });
     let is_complete = document.is_some() || page.background.is_none();
@@ -282,6 +298,10 @@ fn work(device: &str, todo: &Receiver<Job>, tell: impl Fn(News)) {
             }
             Ok(Job::FirstPage { key, dir, width }) => {
                 let page = first_page(&dir, device, width);
+                tell(News::FirstPage { key, page });
+            }
+            Ok(Job::Page { key, dir, page: id, width }) => {
+                let page = page(&dir, device, &id, width);
                 tell(News::FirstPage { key, page });
             }
             Err(RecvTimeoutError::Disconnected) => return,

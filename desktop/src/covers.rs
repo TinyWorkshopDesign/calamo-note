@@ -1,5 +1,5 @@
 //! Covers of the notebooks in the list: drawn by the core, with the title written
-//! here, or the first page.
+//! here, or the first page. Also pages shown small, to go on writing and in the search.
 
 use crate::fonts;
 use crate::gfx::{Draw, Gfx, Place};
@@ -7,6 +7,7 @@ use crate::library::{Entry, FirstPage, Job, Library};
 use egui::{Align, Color32, ColorImage, FontFamily, FontId, Galley, Painter, Pos2, Rect, TextureHandle, TextureId, Vec2, pos2, vec2};
 use notation_core::cover::{self, CoverImage, TitleArea};
 use notation_core::Cover;
+use notation_core::notebook::PageInfo;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -32,6 +33,14 @@ struct Item {
     picture: Picture,
     /// Of the fonts the title was laid out with.
     fonts: u64,
+    /// Of a page that is not a cover: the notebook, and the page as it was.
+    page: Option<(String, String)>,
+}
+
+/// A page with all that changes how it looks.
+pub fn state(p: &PageInfo) -> String {
+    let document = p.background.as_ref().map(|b| format!("{}:{}:{}", b.asset, b.page, p.rotation));
+    format!("{} r{} {:?} {} {}x{} {:?} {document:?}", p.id, p.revision ^ p.ink, p.template, p.stroke_count, p.paper.width, p.paper.height, p.paper.color)
 }
 
 #[derive(Default)]
@@ -70,12 +79,12 @@ impl Covers {
                 let title = Title::fit(painter, title, &cover, rect.width());
                 let job = Job::Cover { key, cover, notebook: e.info.id.clone(), width, title: title.as_ref().map(Title::units) };
                 let _ = jobs.send(job);
-                Item { title, picture: Picture::Asked, fonts }
+                Item { title, picture: Picture::Asked, fonts, page: None }
             } else if e.locked {
-                Item { title: None, picture: Picture::Missing, fonts }
+                Item { title: None, picture: Picture::Missing, fonts, page: None }
             } else {
                 let _ = jobs.send(Job::FirstPage { key, dir: e.dir.clone(), width });
-                Item { title: None, picture: Picture::Asked, fonts }
+                Item { title: None, picture: Picture::Asked, fonts, page: None }
             }
         });
         // The same fonts, but their glyphs are elsewhere now.
@@ -96,7 +105,12 @@ impl Covers {
                 painter.rect_filled(rect, 4.0, crate::theme::now().button);
             }
             Picture::Cover { texture, area } => {
-                painter.image(texture.id(), rect, all, Color32::WHITE);
+                // The pages show under it.
+                let round = egui::CornerRadius { nw: 3, sw: 3, ne: 7, se: 7 };
+                let edge = rect.width() / 75.0;
+                painter.rect_filled(rect.translate(vec2(0.0, 2.0 * edge)), round, Color32::from_black_alpha(70));
+                painter.rect_filled(rect.translate(vec2(0.0, 1.4 * edge)), round, Color32::from_rgb(0xFF, 0xF7, 0xE0));
+                painter.add(egui::epaint::RectShape::filled(rect, round, Color32::WHITE).with_texture(texture.id(), all));
                 if let Some(t) = &item.title {
                     t.draw(painter, rect, area);
                 }
@@ -117,6 +131,36 @@ impl Covers {
         }
     }
 
+    /// Shows the top of a page, as wide as `rect`. Of a secure notebook nothing is shown,
+    /// and false is returned.
+    pub fn show_page(&mut self, painter: &Painter, rect: Rect, e: &Entry, index: usize, jobs: &Sender<Job>, on_pages: &BTreeSet<String>) -> bool {
+        let Some(p) = e.info.pages.get(index).filter(|_| e.vault.is_none() && !e.locked) else { return false };
+        // As wide as the page has to be to fill it.
+        let wide = rect.width().max(rect.height() * p.paper.width / p.paper.height.max(1.0));
+        let width = (wide * painter.pixels_per_point()).round() as usize;
+        let state = state(p);
+        let key = format!("small {} {state} {width}", e.info.id);
+        let item = self.items.entry(key.clone()).or_insert_with(|| {
+            let _ = jobs.send(Job::Page { key, dir: e.dir.clone(), page: p.id.clone(), width });
+            Item { title: None, picture: Picture::Asked, fonts: 0, page: Some((e.info.id.clone(), state)) }
+        });
+        let Picture::Page { id, .. } = &item.picture else {
+            painter.rect_filled(rect, crate::theme::CORNER, crate::theme::now().button);
+            return true;
+        };
+        let tall = wide * p.paper.height / p.paper.width;
+        let (across, down) = (rect.width() / wide, rect.height() / tall);
+        let part = Rect::from_min_max(pos2((1.0 - across) / 2.0, 0.0), pos2((1.0 + across) / 2.0, down));
+        painter.add(egui::epaint::RectShape::filled(rect, crate::theme::CORNER, Color32::WHITE).with_texture(*id, part));
+        let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+        let corner = pos2(rect.center().x - wide / 2.0, rect.top());
+        for t in &p.texts {
+            crate::page_ui::draw_text(&painter, t, corner, wide / p.paper.width, on_pages);
+        }
+        painter.rect_stroke(rect, crate::theme::CORNER, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Inside);
+        true
+    }
+
     pub fn drawn(&mut self, ctx: &egui::Context, key: &str, image: Option<CoverImage>) {
         let Some(item) = self.items.get_mut(key) else { return };
         item.picture = match image {
@@ -135,17 +179,7 @@ impl Covers {
             return;
         };
         let size = page.pixels;
-        let texture = gfx.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: gfx.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
+        let view = gfx.small_picture(size);
         let place = Place { scale: size.0 as f32 / page.size.0, x: 0.0, y: 0.0 };
         let document = page.document.as_ref().and_then(|d| gfx.upload_image(d, size, [0.0, 0.0, page.size.0, page.size.1]));
         let draws: Vec<Draw> = [(gfx.upload(&page.paper), false), (document, false), (gfx.upload(&page.ink), true)]
@@ -162,15 +196,21 @@ impl Covers {
         self.fonts += 1;
     }
 
-    /// Forgets those of notebooks that changed or are no longer there.
-    pub fn keep(&mut self, library: &Library, title: impl Fn(&Entry) -> String, renderer: &mut egui_wgpu::Renderer) {
+    /// Forgets those of notebooks that changed or are no longer there, but not of the `open`
+    /// one (its id): what changes in it is not in the list yet.
+    pub fn keep(&mut self, library: &Library, open: Option<&str>, title: impl Fn(&Entry) -> String, renderer: &mut egui_wgpu::Renderer) {
         let keys: Vec<String> = library.listed().map(|e| key(e, &title(e), 0)).collect();
         // Whatever their width.
         let plain = |k: &str| -> String { k.split(' ').filter(|p| p.parse::<usize>().is_err()).collect::<Vec<_>>().join(" ") };
         let keys: std::collections::HashSet<String> = keys.iter().map(|k| plain(k)).collect();
         self.items.retain(|k, item| {
             // One without its document is drawn again: it may be there now.
-            let stays = keys.contains(&plain(k)) && !matches!(item.picture, Picture::Page { is_complete: false, .. });
+            let there = match &item.page {
+                None => keys.contains(&plain(k)) || open.is_some_and(|id| k.starts_with(id)),
+                // Not those of notebooks made secure meanwhile.
+                Some((id, now)) => library.notebooks.iter().filter(|e| &e.info.id == id).any(|e| e.info.pages.iter().any(|p| state(p) == *now)),
+            };
+            let stays = there && !matches!(item.picture, Picture::Page { is_complete: false, .. });
             if let (false, Picture::Page { id, .. }) = (stays, &item.picture) {
                 renderer.free_texture(id);
             }
@@ -207,7 +247,8 @@ impl Title {
         let designs = cover::catalog();
         let design = designs.iter().find(|d| d.id == cover.design)?;
         let label = if cover.label.is_empty() { design.label } else { cover.label.trim_end_matches("-round") };
-        let family = if design.group == "simple" && !matches!(label, "slip" | "plate") { fonts::sans_bold() } else { fonts::serif_bold() };
+        let motif = crate::actions::MOTIFS.contains(&design.id);
+        let family = if design.group == "simple" && !motif && !matches!(label, "slip" | "plate") { fonts::sans_bold() } else { fonts::serif_bold() };
         let cover = vec2(width, width * TALL);
         let unit = width / WIDTH;
         let sides = |(w, h): (f32, f32)| {

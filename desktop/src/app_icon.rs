@@ -1,6 +1,6 @@
 //! The icon of the app among the others, chosen in the settings: the drawings of the
-//! other systems (`scripts/render-app-icons.swift`), light, dark or in the colors of
-//! the theme. Desktops take it from the entry `install.sh` made, which is given the
+//! other systems (`scripts/render-app-icons.swift`) and the nib of `assets/`, light, dark
+//! or in the colors of the theme. Desktops take it from the entry `install.sh` made, which is given the
 //! path of a picture: with another name each time, as they remember pictures by name.
 
 use crate::config;
@@ -67,7 +67,7 @@ macro_rules! files {
 
 fn file(icon: AppIcon) -> &'static [u8] {
     let all: [&[u8]; 3] = match icon.drawing {
-        Drawing::Nib => files!("AppIcon"),
+        Drawing::Nib => [include_bytes!("../assets/pennino-light.png"), include_bytes!("../assets/pennino-dark.png"), include_bytes!("../assets/pennino-tinted.png")],
         Drawing::Blueprint => files!("IconBlueprint"),
         Drawing::Anime => files!("IconAnime"),
         Drawing::Terminal => files!("IconTerminal"),
@@ -123,6 +123,13 @@ fn data_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| config::home().join(".local/share"))
 }
 
+/// Whether the entry has a picture given by the app, and not the one it was installed with.
+pub fn was_put() -> bool {
+    let entry = data_dir().join("applications").join(format!("{APP_ID}.desktop"));
+    let ours = format!("Icon={}", data_dir().join("notation").join("icons").display());
+    fs::read_to_string(entry).is_ok_and(|t| t.lines().any(|l| l.starts_with(&ours)))
+}
+
 /// Puts the icon in the entry of the app, if it has one.
 pub fn put(icon: AppIcon, colors: &Palette) -> io::Result<()> {
     put_in(&data_dir(), icon, colors)
@@ -137,7 +144,9 @@ fn put_in(data: &Path, icon: AppIcon, colors: &Palette) -> io::Result<()> {
         Err(e) => return Err(e),
     };
     let dir = data.join("notation").join("icons");
-    let mut name = format!("{:?}-{:?}", icon.drawing, icon.look).to_lowercase();
+    // The nib was drawn again: under its old name the picture made before would stay.
+    let drawing = if icon.drawing == Drawing::Nib { "pennino".into() } else { format!("{:?}", icon.drawing) };
+    let mut name = format!("{drawing}-{:?}", icon.look).to_lowercase();
     if icon.look == Look::Theme {
         let c = |c: egui::Color32| format!("{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
         name += &format!("-{}-{}", c(if colors.dark { colors.panel } else { colors.window }), c(colors.accent));
@@ -178,7 +187,7 @@ mod tests {
     fn every_icon_can_be_drawn() {
         for (drawing, _) in DRAWINGS {
             for (look, _) in LOOKS {
-                let p = picture(AppIcon { drawing, look }, 64, &Palette::DARK).unwrap();
+                let p = picture(AppIcon { drawing, look }, 64, &Palette::dark()).unwrap();
                 assert_eq!(p.len(), 64 * 64 * 4);
                 assert_eq!((p[3], p[(32 * 64 + 32) * 4 + 3]), (0, 255), "round corners");
             }
@@ -189,13 +198,13 @@ mod tests {
     fn only_the_icon_of_the_entry_changes() {
         let data = std::env::temp_dir().join(format!("notation-icon-{}", config::random_hex(6)));
         let icon = |drawing, look| AppIcon { drawing, look };
-        put_in(&data, icon(Drawing::Page, Look::Dark), &Palette::DARK).unwrap();
+        put_in(&data, icon(Drawing::Page, Look::Dark), &Palette::dark()).unwrap();
         assert!(!data.exists(), "not installed");
         let entry = data.join("applications").join(format!("{APP_ID}.desktop"));
         fs::create_dir_all(entry.parent().unwrap()).unwrap();
         fs::write(&entry, "[Desktop Entry]\nName=Notation\nIcon=design.tinyworkshop.notation\nExec=\"/a b\" %f\n").unwrap();
         for wanted in [icon(Drawing::Page, Look::Dark), icon(Drawing::Nib, Look::Theme)] {
-            put_in(&data, wanted, &Palette::DARK).unwrap();
+            put_in(&data, wanted, &Palette::dark()).unwrap();
             let text = fs::read_to_string(&entry).unwrap();
             let path = text.lines().find_map(|l| l.strip_prefix("Icon=")).unwrap().to_owned();
             assert_eq!(text, format!("[Desktop Entry]\nName=Notation\nIcon={path}\nExec=\"/a b\" %f\n"));

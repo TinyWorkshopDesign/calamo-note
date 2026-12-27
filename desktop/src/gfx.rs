@@ -407,6 +407,21 @@ impl Gfx {
         })
     }
 
+    /// A texture to draw a picture in, for the interface to show.
+    pub fn small_picture(&self, size: (u32, u32)) -> wgpu::TextureView {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        texture.create_view(&Default::default())
+    }
+
     /// Its pixels, RGBA.
     pub fn read(&self, texture: &wgpu::Texture) -> Result<Vec<u8>, String> {
         let (w, h) = (texture.width(), texture.height());

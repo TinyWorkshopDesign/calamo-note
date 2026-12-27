@@ -19,6 +19,7 @@ pub enum Screen {
     InterfaceFont,
     FolderFont,
     Icon,
+    Theme,
 }
 
 /// What the window shows: the list of settings, or one of them on top.
@@ -90,7 +91,7 @@ fn section(ui: &mut Ui, header: Option<&str>, footer: Option<&str>, add: impl Fn
         ui.add_space(4.0);
         ui.label(RichText::new(h).small().weak());
     }
-    Frame::new().fill(theme::now().card).corner_radius(12).inner_margin(Margin::symmetric(6, 4)).show(ui, |ui| {
+    Frame::new().fill(theme::now().card).corner_radius(crate::theme::BIG_CORNER).inner_margin(Margin::symmetric(6, 4)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.with_layout(Layout::top_down_justified(Align::Min), add);
     });
@@ -105,7 +106,7 @@ fn section(ui: &mut Ui, header: Option<&str>, footer: Option<&str>, add: impl Fn
 fn row(ui: &mut Ui, name: &str, value: &str, family: FontFamily, chevron: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 8.0, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
+        ui.painter().rect_filled(rect, crate::theme::CORNER, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
     }
     let text = ui.visuals().text_color();
     let named = ui.painter().text(rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(15.0), text);
@@ -127,7 +128,7 @@ fn row(ui: &mut Ui, name: &str, value: &str, family: FontFamily, chevron: bool) 
 fn choice_row(ui: &mut Ui, name: &str, family: FontFamily, selected: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 8.0, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
+        ui.painter().rect_filled(rect, crate::theme::CORNER, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
     }
     let text = ui.visuals().text_color();
     let mut job = egui::text::LayoutJob::simple_singleline(name.into(), FontId::new(16.0, family), text);
@@ -171,6 +172,7 @@ fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
             Some(Screen::InterfaceFont) => tr("Interface Font"),
             Some(Screen::FolderFont) => tr("Folder Font"),
             Some(Screen::Icon) => tr("App Icon"),
+            Some(Screen::Theme) => tr("Theme"),
         };
         ui.horizontal(|ui| {
             ui.set_height(38.0);
@@ -195,6 +197,7 @@ fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
             Some(Screen::InterfaceFont) => font_list(app, ui, view, false),
             Some(Screen::FolderFont) => font_list(app, ui, view, true),
             Some(Screen::Icon) => icon_list(app, ui),
+            Some(Screen::Theme) => themes(app, ui),
         });
     });
     let others = app.password_sheet.is_some() || app.unlock_sheet || app.moving_to.is_some() || app.copying.is_some();
@@ -209,7 +212,7 @@ pub fn sheet_body(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 pub fn sheet_frame(ctx: &egui::Context) -> Frame {
     let v = ctx.global_style().visuals.clone();
-    Frame::new().fill(v.window_fill).stroke(v.window_stroke).corner_radius(18).inner_margin(Margin::same(16)).shadow(egui::Shadow {
+    Frame::new().fill(v.window_fill).stroke(v.window_stroke).corner_radius(crate::theme::BIG_CORNER).inner_margin(Margin::same(16)).shadow(egui::Shadow {
         offset: [0, 8],
         blur: 30,
         spread: 0,
@@ -232,12 +235,12 @@ fn main(app: &mut App, ui: &mut Ui, view: &mut View) {
             view.stack.push(Screen::Secure);
         }
     });
-    let has_theme = app.desktop.theme.is_some();
-    let footer = tr(if has_theme { "As the desktop, with the colors of the Omarchy theme in use." } else { "As the desktop, light or dark." });
-    let footer = (app.config.settings.look.appearance == Appearance::Desktop).then_some(footer.as_str());
-    section(ui, Some(&tr("Appearance")), footer, |ui| {
-        let look = &mut app.config.settings.look;
-        segments(ui, &APPEARANCES, &mut look.appearance);
+    section(ui, Some(&tr("Appearance")), None, |ui| {
+        let look = app.config.settings.look.clone();
+        let theme = APPEARANCES.iter().find(|a| a.0 == look.appearance).map_or_else(String::new, |a| tr(a.1));
+        if row(ui, &tr("Theme"), &theme, FontFamily::Proportional, true).clicked() {
+            view.stack.push(Screen::Theme);
+        }
         let icon = look.icon;
         let name = DRAWINGS.iter().find(|d| d.0 == icon.drawing).map_or_else(String::new, |d| tr(d.1));
         if row(ui, &tr("App Icon"), &name, FontFamily::Proportional, true).clicked() {
@@ -256,20 +259,65 @@ fn main(app: &mut App, ui: &mut Ui, view: &mut View) {
     });
 }
 
+/// The themes, each in its own colors.
+fn themes(app: &mut App, ui: &mut Ui) {
+    let columns = ((ui.available_width() / 140.0) as usize).clamp(2, 3);
+    let gap = 10.0;
+    let cell = vec2((ui.available_width() - gap * (columns - 1) as f32) / columns as f32, 104.0);
+    ui.spacing_mut().item_spacing = Vec2::splat(gap);
+    for line in APPEARANCES.chunks(columns) {
+        ui.horizontal(|ui| {
+            for (appearance, name) in line {
+                let p = app.desktop.palette(*appearance);
+                let (rect, response) = ui.allocate_exact_size(cell, Sense::click());
+                let on = app.config.settings.look.appearance == *appearance;
+                let card = Rect::from_min_size(rect.min, vec2(rect.width(), 78.0));
+                let painter = ui.painter();
+                painter.rect_filled(card, theme::BIG_CORNER, p.panel);
+                let side = Rect::from_min_size(card.min, vec2(card.width() * 0.3, card.height()));
+                painter.rect_filled(side, egui::CornerRadius { nw: theme::BIG_CORNER, sw: theme::BIG_CORNER, ..Default::default() }, p.sidebar);
+                for (i, color) in [p.accent, p.weak, p.weak].into_iter().enumerate() {
+                    painter.hline(egui::Rangef::new(side.left() + 8.0, side.right() - 8.0), side.top() + 18.0 + 12.0 * i as f32, (3.0, color));
+                }
+                let family = if p.sepia { fonts::serif_bold() } else { fonts::bold() };
+                painter.text(pos2(side.right() + 12.0, card.top() + 12.0), Align2::LEFT_TOP, "Aa", FontId::new(20.0, family), p.text);
+                painter.rect_filled(Rect::from_min_size(pos2(side.right() + 12.0, card.bottom() - 26.0), vec2(card.width() * 0.4, 14.0)), 3.0, p.accent);
+                let (width, color) = if on { (3.0, accent()) } else { (1.0, if response.hovered() { accent() } else { theme::now().border }) };
+                painter.rect_stroke(card, theme::BIG_CORNER, (width, color), egui::StrokeKind::Inside);
+                crate::desk::focus_ring(ui, rect, &response);
+                let family = if on { fonts::bold() } else { FontFamily::Proportional };
+                ui.painter().text(pos2(rect.center().x, rect.bottom() - 12.0), Align2::CENTER_CENTER, tr(name), FontId::new(13.0, family), ui.visuals().text_color());
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, tr(name)));
+                if response.clicked() {
+                    app.config.settings.look.appearance = *appearance;
+                }
+            }
+        });
+    }
+    ui.add_space(4.0);
+    let note = match app.config.settings.look.appearance {
+        Appearance::Desktop if app.desktop.theme.is_some() => tr("As the desktop, with the colors of the Omarchy theme in use."),
+        Appearance::Desktop => tr("As the desktop, light or dark."),
+        Appearance::Leonardo => tr("New notebooks have warm paper, and pens start from sepia. What is written stays as it is."),
+        _ => String::new(),
+    };
+    ui.label(RichText::new(note).small().weak());
+}
+
 /// One of a few, side by side.
 fn segments<T: Copy + PartialEq>(ui: &mut Ui, all: &[(T, &str)], chosen: &mut T) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
     let track = rect.shrink2(vec2(4.0, 5.0));
-    ui.painter().rect_filled(track, 9.0, theme::now().button);
+    ui.painter().rect_filled(track, crate::theme::CORNER, theme::now().button);
     let width = track.width() / all.len() as f32;
     for (i, (value, name)) in all.iter().enumerate() {
         let part = Rect::from_min_size(track.min + vec2(width * i as f32, 0.0), vec2(width, track.height()));
         let response = ui.interact(part, ui.scope_id().with(name), Sense::click());
         let on = *chosen == *value;
         if on {
-            ui.painter().rect_filled(part.shrink(2.0), 7.0, accent());
+            ui.painter().rect_filled(part.shrink(2.0), crate::theme::CORNER, accent());
         } else if response.hovered() {
-            ui.painter().rect_filled(part.shrink(2.0), 7.0, theme::now().hover);
+            ui.painter().rect_filled(part.shrink(2.0), crate::theme::CORNER, theme::now().hover);
         }
         let name = tr(name);
         let color = if on { on_accent() } else { ui.visuals().text_color() };

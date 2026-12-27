@@ -22,8 +22,6 @@ pub enum Icon {
     Clock,
     Star,
     Trash,
-    Select,
-    Sort,
     Lasso,
     Text,
     AddPage,
@@ -38,60 +36,154 @@ pub enum Icon {
     Search,
     Up,
     Down,
+    /// Shows or hides the pages beside the notebook.
+    Sidebar,
+    /// Six dots, to drag the tools by.
+    Grip,
+    Close,
+}
+
+/// The tools and the main commands, as paths of SVG on the same grid.
+fn path_of(icon: Icon) -> Option<&'static str> {
+    Some(match icon {
+        Icon::Pen => "M3 21L6 10L15 5L19 9L14 18Z M3 21L10 14M13 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0M16 2L22 8",
+        Icon::Highlighter => "M4 15L15 4L21 10L10 21Z M7 12L13 18M6 17L2 21H9",
+        Icon::Eraser => "M3 14L14 3L21 10L10 21H9Z M8 9L15 16M10 21H22",
+        Icon::Undo => "M9 5L3 11L9 17M3 11H15Q21 11 21 18",
+        Icon::Redo => "M15 5L21 11L15 17M21 11H9Q3 11 3 18",
+        Icon::Sidebar | Icon::Books => "M3 4H21V20H3ZM10 4V20M6 8H7M6 12H7",
+        Icon::Search => "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
+        Icon::Star => "M12 2l3 7 7 .5-5 5 1.5 7-6.5-4-6.5 4 1.5-7-5-5L9 9z",
+        Icon::Close => "M5 5l14 14M5 19L19 5",
+        Icon::Plus => "M12 4v16M4 12h16",
+        Icon::Back => "M15 5l-7 7 7 7",
+        Icon::Chevron => "M9 5l7 7-7 7",
+        Icon::Down => "M6 9l6 6 6-6",
+        Icon::Up => "M6 15l6-6 6 6",
+        Icon::Grip => "M9 5h.2M15 5h.2M9 12h.2M15 12h.2M9 19h.2M15 19h.2",
+        _ => return None,
+    })
+}
+
+/// Lines of a path with the commands used above, each with whether it is closed. Arcs are
+/// halves of circles.
+fn lines_of(path: &str) -> Vec<(Vec<(f32, f32)>, bool)> {
+    let mut commands: Vec<(char, Vec<f32>)> = Vec::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, commands: &mut Vec<(char, Vec<f32>)>| {
+        if let (Ok(n), Some(last)) = (word.parse(), commands.last_mut()) {
+            last.1.push(n);
+        }
+        word.clear();
+    };
+    for ch in path.chars() {
+        match ch {
+            'a'..='z' | 'A'..='Z' => {
+                flush(&mut word, &mut commands);
+                commands.push((ch, Vec::new()));
+            }
+            '-' => {
+                flush(&mut word, &mut commands);
+                word.push(ch);
+            }
+            '.' if word.contains('.') => {
+                flush(&mut word, &mut commands);
+                word.push(ch);
+            }
+            '.' | '0'..='9' => word.push(ch),
+            _ => flush(&mut word, &mut commands),
+        }
+    }
+    flush(&mut word, &mut commands);
+    let mut out: Vec<(Vec<(f32, f32)>, bool)> = Vec::new();
+    let (mut x, mut y) = (0.0, 0.0);
+    for (command, values) in commands {
+        let relative = command.is_ascii_lowercase();
+        let count = match command.to_ascii_uppercase() {
+            'M' | 'L' => 2,
+            'H' | 'V' => 1,
+            'Q' => 4,
+            'A' => 7,
+            _ => {
+                if let Some(last) = out.last_mut() {
+                    last.1 = true;
+                    (x, y) = last.0[0];
+                }
+                continue;
+            }
+        };
+        for (i, v) in values.chunks_exact(count).enumerate() {
+            let at = |dx: f32, dy: f32| if relative { (x + dx, y + dy) } else { (dx, dy) };
+            let from = (x, y);
+            (x, y) = match command.to_ascii_uppercase() {
+                'H' => (at(v[0], 0.0).0, y),
+                'V' => (x, at(0.0, v[0]).1),
+                _ => at(v[count - 2], v[count - 1]),
+            };
+            if command.eq_ignore_ascii_case(&'M') && i == 0 {
+                out.push((vec![(x, y)], false));
+                continue;
+            }
+            // After a closed one, another begins from where it did.
+            if out.last().is_none_or(|l| l.1) {
+                out.push((vec![from], false));
+            }
+            let line = &mut out.last_mut().unwrap().0;
+            match command.to_ascii_uppercase() {
+                'Q' => {
+                    let (cx, cy) = if relative { (from.0 + v[0], from.1 + v[1]) } else { (v[0], v[1]) };
+                    line.extend((1..=8).map(|i| {
+                        let (t, u) = (i as f32 / 8.0, 1.0 - i as f32 / 8.0);
+                        (u * u * from.0 + 2.0 * u * t * cx + t * t * x, u * u * from.1 + 2.0 * u * t * cy + t * t * y)
+                    }));
+                }
+                'A' => {
+                    let (cx, cy, r) = ((from.0 + x) / 2.0, (from.1 + y) / 2.0, v[0]);
+                    let start = (from.1 - cy).atan2(from.0 - cx);
+                    line.extend((1..=14).map(|i| {
+                        let a = start + i as f32 / 14.0 * std::f32::consts::PI;
+                        (cx + r * a.cos(), cy + r * a.sin())
+                    }));
+                }
+                _ => line.push((x, y)),
+            }
+        }
+    }
+    out
 }
 
 pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     let k = rect.width() / 24.0;
     let p = |x: f32, y: f32| pos2(rect.left() + x * k, rect.top() + y * k);
-    let stroke = Stroke::new(1.7 * k, color);
+    let stroke = Stroke::new(1.8 * k, color);
     let line = |points: &[(f32, f32)]| {
         painter.add(Shape::line(points.iter().map(|q| p(q.0, q.1)).collect(), stroke));
+        // Round ends. In one color with what is under: a see-through one would show them.
+        if color.a() == 255 {
+            for q in [points[0], points[points.len() - 1]] {
+                painter.circle_filled(p(q.0, q.1), 0.9 * k, color);
+            }
+        }
     };
+    if let Some(path) = path_of(icon) {
+        for (points, is_closed) in lines_of(path) {
+            if is_closed {
+                painter.add(Shape::closed_line(points.iter().map(|q| p(q.0, q.1)).collect(), stroke));
+            } else if icon == Icon::Grip {
+                painter.circle_filled(p(points[0].0, points[0].1), 1.2 * k, color);
+            } else {
+                line(&points);
+            }
+        }
+        return;
+    }
     let closed = |points: &[(f32, f32)]| {
         painter.add(Shape::closed_line(points.iter().map(|q| p(q.0, q.1)).collect(), stroke));
     };
-    let turn = |mirror: bool| {
-        let x = |v: f32| if mirror { 24.0 - v } else { v };
-        line(&[(x(8.5), 4.5), (x(4.5), 8.5), (x(8.5), 12.5)]);
-        let mut arc = vec![(x(4.5), 8.5), (x(14.5), 8.5)];
-        arc.extend((0..=12).map(|i| {
-            let a = -std::f32::consts::FRAC_PI_2 + i as f32 / 12.0 * std::f32::consts::PI;
-            (x(14.5 + 5.0 * a.cos()), 13.5 + 5.0 * a.sin())
-        }));
-        arc.push((x(9.0), 18.5));
-        line(&arc);
-    };
     match icon {
-        Icon::Back => line(&[(14.5, 5.0), (7.5, 12.0), (14.5, 19.0)]),
-        Icon::Undo => turn(false),
-        Icon::Redo => turn(true),
-        Icon::Plus => {
-            line(&[(12.0, 5.0), (12.0, 19.0)]);
-            line(&[(5.0, 12.0), (19.0, 12.0)]);
-        }
-        // A felt tip: the point down to the left.
-        Icon::Pen => {
-            closed(&[(16.5, 3.5), (20.5, 7.5), (10.0, 18.0), (6.0, 14.0)]);
-            line(&[(6.0, 14.0), (4.0, 20.0), (10.0, 18.0)]);
-        }
         Icon::Pencil => {
             closed(&[(17.0, 3.0), (21.0, 7.0), (8.0, 20.0), (3.0, 21.0), (4.0, 16.0)]);
             line(&[(14.0, 6.0), (18.0, 10.0)]);
-        }
-        Icon::Highlighter => {
-            closed(&[(15.0, 3.0), (21.0, 9.0), (13.0, 16.0), (8.0, 11.0)]);
-            closed(&[(8.0, 11.0), (13.0, 16.0), (10.5, 18.0), (6.0, 18.0), (6.0, 13.0)]);
-            line(&[(3.0, 21.5), (21.0, 21.5)]);
-        }
-        Icon::Eraser => {
-            closed(&[(13.5, 4.0), (20.5, 11.0), (12.5, 19.0), (8.0, 19.0), (3.5, 14.5)]);
-            line(&[(8.5, 9.0), (15.5, 16.0)]);
-            line(&[(8.0, 19.0), (20.0, 19.0)]);
-        }
-        Icon::Books => {
-            closed(&[(4.0, 4.0), (8.0, 4.0), (8.0, 20.0), (4.0, 20.0)]);
-            closed(&[(8.0, 4.0), (12.0, 4.0), (12.0, 20.0), (8.0, 20.0)]);
-            closed(&[(13.5, 5.0), (17.0, 4.0), (20.5, 19.0), (17.0, 20.0)]);
         }
         // Eight teeth around a ring.
         Icon::Gear => {
@@ -184,7 +276,6 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_stroke(p(12.0, 12.0), 8.5 * k, stroke);
             line(&[(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)]);
         }
-        Icon::Star => closed(&star(12.0, 12.5, 9.0)),
         Icon::Trash => {
             line(&[(4.5, 6.5), (19.5, 6.5)]);
             line(&[(9.5, 6.5), (10.0, 4.0), (14.0, 4.0), (14.5, 6.5)]);
@@ -192,23 +283,8 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(10.0, 10.0), (10.0, 16.5)]);
             line(&[(14.0, 10.0), (14.0, 16.5)]);
         }
-        Icon::Select => {
-            painter.circle_stroke(p(12.0, 12.0), 8.5 * k, stroke);
-            line(&[(8.0, 12.5), (11.0, 15.5), (16.5, 9.0)]);
-        }
-        Icon::Sort => {
-            line(&[(8.0, 19.0), (8.0, 5.0)]);
-            line(&[(4.5, 8.5), (8.0, 5.0), (11.5, 8.5)]);
-            line(&[(16.0, 5.0), (16.0, 19.0)]);
-            line(&[(12.5, 15.5), (16.0, 19.0), (19.5, 15.5)]);
-        }
-        Icon::Chevron => line(&[(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)]),
-        Icon::Search => {
-            painter.circle_stroke(p(10.5, 10.5), 6.0 * k, stroke);
-            line(&[(15.0, 15.0), (20.0, 20.0)]);
-        }
-        Icon::Up => line(&[(5.5, 15.0), (12.0, 8.5), (18.5, 15.0)]),
-        Icon::Down => line(&[(5.5, 9.0), (12.0, 15.5), (18.5, 9.0)]),
+        // Drawn above.
+        _ => {}
     }
 }
 
@@ -500,4 +576,22 @@ pub fn folder(painter: &Painter, rect: Rect, color: Color32) {
     painter.rect_filled(r(0.0, 0.0, 0.45, 0.5), w * 0.08, color);
     painter.rect_filled(r(0.0, 0.13, 1.0, 1.0), w * 0.09, color);
     painter.rect_filled(r(0.07, 0.25, 0.93, 0.32), w * 0.03, Color32::from_white_alpha(210));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_are_read() {
+        assert_eq!(lines_of("M3 4H21V20H3ZM10 4V20"), [(vec![(3.0, 4.0), (21.0, 4.0), (21.0, 20.0), (3.0, 20.0)], true), (vec![(10.0, 4.0), (10.0, 20.0)], false)]);
+        assert_eq!(lines_of("M9 5l7 7-7 7"), [(vec![(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)], false)]);
+        let star = lines_of(path_of(Icon::Star).unwrap());
+        assert_eq!((star.len(), star[0].0[2]), (1, (22.0, 9.5)));
+        for icon in [Icon::Pen, Icon::Highlighter, Icon::Eraser, Icon::Undo, Icon::Redo, Icon::Sidebar, Icon::Search, Icon::Folder, Icon::Grip] {
+            for (points, _) in lines_of(path_of(icon).unwrap()) {
+                assert!(points.iter().all(|p| (1.0..=23.0).contains(&p.0) && (1.0..=23.0).contains(&p.1)), "{icon:?} {points:?}");
+            }
+        }
+    }
 }

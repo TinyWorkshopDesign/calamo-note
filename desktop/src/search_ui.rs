@@ -117,8 +117,12 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
             }
         });
     });
+    let everywhere = icon_button(ui, Icon::Books, &tr("Search All Notebooks"), true, false).clicked();
     if ui.button(tr("Done")).clicked() {
         closes = true;
+    }
+    if everywhere {
+        return app.search_everywhere();
     }
     if closes {
         close(app);

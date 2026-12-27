@@ -40,6 +40,9 @@ pub fn sorted(mut list: Vec<Entry>, sort: Sort) -> Vec<Entry> {
     list
 }
 
+/// Covers with a motif, the first offered.
+pub const MOTIFS: [&str; 4] = ["rosette", "waves", "orbit", "leaf"];
+
 impl App {
     fn root(&self) -> Option<PathBuf> {
         self.config.settings.library.clone()
@@ -96,8 +99,29 @@ impl App {
         self.edit_all(&[dir.to_owned()], |nb| nb.set_title(&title));
     }
 
-    pub fn set_cover(&mut self, dir: &Path, cover: Cover) {
-        self.edit_all(&[dir.to_owned()], |nb| nb.set_cover(cover.clone()));
+    /// Writes what changed of the title and of the cover, also of the open notebook.
+    pub fn save_cover(&mut self, entry: &Entry, title: &str, cover: &Cover) {
+        let title = (title.trim() != entry.info.title).then(|| title.trim().to_owned());
+        let cover = (*cover != entry.info.cover).then(|| cover.clone());
+        if title.is_none() && cover.is_none() {
+            return;
+        }
+        let change = |nb: &mut notation_core::Notebook| {
+            if let Some(t) = &title {
+                nb.set_title(t);
+            }
+            if let Some(c) = &cover {
+                nb.set_cover(c.clone());
+            }
+        };
+        match &mut self.canvas {
+            Some(c) => {
+                change(&mut c.notebook);
+                c.edited(self.time);
+                c.save();
+            }
+            None => self.edit_all(std::slice::from_ref(&entry.dir), change),
+        }
     }
 
     pub fn set_favorite(&mut self, dirs: &[PathBuf], favorite: bool) {
@@ -174,7 +198,17 @@ impl App {
         let Some(root) = self.root() else { return };
         let vault = if self.place == Place::Secure { secure::vault_in_use(&self.library) } else { None };
         let folder = self.place.folder().to_owned();
-        match library::make(&root, &self.device(), &crate::config::uuid(), title.trim(), &folder, vault.as_deref(), template, cover) {
+        let made = library::make(&root, &self.device(), &crate::config::uuid(), title.trim(), &folder, vault.as_deref(), template, cover).and_then(|mut nb| {
+            // Written on warm paper, which stays its own whatever the theme is later.
+            if crate::theme::now().sepia {
+                if let Some(paper) = nb.info().pages.first().map(|p| p.paper) {
+                    nb.set_paper(None, notation_core::Paper { color: notation_core::Color(crate::page_ui::WARM), ..paper });
+                    nb.flush()?;
+                }
+            }
+            Ok(nb)
+        });
+        match made {
             Ok(nb) => {
                 if !folder.is_empty() {
                     self.note_used(&folder);
@@ -186,12 +220,14 @@ impl App {
         self.config.settings.list.next_cover += 1;
     }
 
-    /// Cover proposed for a new notebook: plain, a different color each time.
+    /// Cover proposed for a new notebook: another motif and another color each time.
     pub fn next_cover(&self) -> Cover {
         let catalog = notation_core::cover::catalog();
-        let Some(plain) = catalog.first().filter(|d| !d.variants.is_empty()) else { return Cover::default() };
-        let v = &plain.variants[self.config.settings.list.next_cover % plain.variants.len()];
-        Cover { design: plain.id.into(), color: format!("#{:06x}", v.color), ..Default::default() }
+        let n = self.config.settings.list.next_cover;
+        let motifs: Vec<_> = catalog.iter().filter(|d| MOTIFS.contains(&d.id)).collect();
+        let Some(design) = motifs.get(n % motifs.len().max(1)) else { return Cover::default() };
+        let v = &design.variants[n % design.variants.len()];
+        Cover { design: design.id.into(), color: format!("#{:06x}", v.color), ..Default::default() }
     }
 
     // MARK: - Secure notebooks
@@ -304,6 +340,38 @@ impl App {
         while opened.len() > 2 * RECENTS {
             let oldest = opened.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone()).unwrap_or_default();
             opened.remove(&oldest);
+            self.config.settings.list.pages.remove(&oldest);
+        }
+    }
+
+    /// Remembers the page a notebook is left at. Of a secure one nothing is written outside it.
+    pub fn note_page(&mut self) {
+        let Some(c) = &self.canvas else { return };
+        let (name, page) = (key(c.notebook.dir()), c.pages.get(c.shown_page()).map(|p| p.id.clone()));
+        let pages = &mut self.config.settings.list.pages;
+        match page.filter(|_| !c.is_secure()) {
+            Some(page) => pages.insert(name, page),
+            None => pages.remove(&name),
+        };
+    }
+
+    /// The notebook to go on with, the page it was left at, and when it was last used
+    /// (seconds since 1970).
+    pub fn to_resume(&self) -> Option<(Entry, usize, f64)> {
+        let e = self.library.listed().max_by(|a, b| self.last_use(a).total_cmp(&self.last_use(b)))?;
+        let left = self.config.settings.list.pages.get(&key(&e.dir));
+        let page = left.and_then(|id| e.info.pages.iter().position(|p| &p.id == id)).unwrap_or(0);
+        Some((e.clone(), page, self.last_use(e)))
+    }
+
+    /// How long ago that was.
+    pub fn ago(when: f64) -> String {
+        let minutes = ((seconds() - when).max(0.0) / 60.0) as usize;
+        match minutes {
+            0 => tr("Just now"),
+            1..60 => crate::lang::tr_count("%lld min ago", minutes),
+            60..1440 => crate::lang::tr_count("%lld h ago", minutes / 60),
+            _ => crate::lang::tr_count("%lld d ago", minutes / 1440),
         }
     }
 
@@ -350,6 +418,7 @@ impl App {
             self.note_used(&f.clone());
         }
         self.place = place;
+        self.finding = None;
         self.selection = None;
     }
 
