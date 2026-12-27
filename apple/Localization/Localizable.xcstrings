@@ -3089,6 +3089,16 @@
         }
       }
     },
+    "Motocross" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moto da cross"
+          }
+        }
+      }
+    },
     "Mountains" : {
       "localizations" : {
         "it" : {

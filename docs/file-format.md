@@ -376,7 +376,7 @@ nothing is lost but empty folders, colors and symbols.
   `art`, `work`, `home`, `travel`, `idea`, `heart`, `star`, `code`, `sport`,
   `health`, `food`, `money`, `archive`,
   `calendar`, `tasks`, `clock`, `flag`, `bookmark`, `camera`, `film`, `computer`, `mail`, `chat`,
-  `mountains`, `sun`, `weather`, `nature`, `location`, `car`, `coffee`, `gift`, `tools` or `chart`; `""` for none, as for unknown ones.
+  `mountains`, `sun`, `weather`, `nature`, `location`, `car`, `coffee`, `gift`, `tools`, `chart` or `motocross`; `""` for none, as for unknown ones.
 
 ## Secure notebooks
 
