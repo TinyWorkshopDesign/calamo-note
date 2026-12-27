@@ -17,6 +17,9 @@ pub const COVER_HEIGHT: f64 = 750.0;
 pub struct Cover {
     /// Id in `catalog()`, or `photo`.
     pub design: String,
+    /// The app chose this design and color. Older files give no such assurance.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
     /// `#rrggbb`, one of the design's colors; anything else means the first.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub color: String,
