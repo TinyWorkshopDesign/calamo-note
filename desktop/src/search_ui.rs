@@ -17,10 +17,7 @@ pub fn open(app: &mut App) {
     }
     c.finish_text(app.time);
     c.clear_selection();
-    if c.search.is_none() {
-        c.search = Some(Search::new());
-    }
-    app.ctx.memory_mut(|m| m.request_focus(field()));
+    c.search.get_or_insert_with(Search::new).focus_query = true;
 }
 
 pub fn close(app: &mut App) {
@@ -53,6 +50,10 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
     // In a narrow window the field is shorter.
     let window = ui.ctx().content_rect().width();
     let response = ui.add(egui::TextEdit::singleline(&mut s.query).id(field()).hint_text(tr("Search")).desired_width((window - 330.0).clamp(80.0, 200.0)).margin(egui::Margin::symmetric(4, 8)));
+    // The first pass of a newly opened area only measures it and discards focus.
+    if ui.is_visible() && std::mem::take(&mut s.focus_query) {
+        response.request_focus();
+    }
     if s.query != before {
         // Typing again starts from the first result.
         (s.dirty, s.current, s.chosen) = (true, None, false);
