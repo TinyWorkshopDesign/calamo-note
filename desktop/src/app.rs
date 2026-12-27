@@ -1012,7 +1012,7 @@ impl App {
     // MARK: - Keys
 
     pub fn key(&mut self, key: Key, pressed: bool, repeat: bool) {
-        if pressed && !self.ctx.egui_wants_keyboard_input() && self.shortcut(key) {
+        if pressed && (!self.ctx.egui_wants_keyboard_input() || crate::search_ui::shortcut(&self.ctx, self.modifiers, key)) && self.shortcut(key) {
             return;
         }
         self.events.push(Event::Key { key, physical_key: None, pressed, repeat, modifiers: self.modifiers });

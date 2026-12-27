@@ -33,6 +33,13 @@ fn field() -> egui::Id {
     egui::Id::unique("search field")
 }
 
+/// Search commands still belong to the notebook while its query has focus.
+/// In particular, leave word selection and ordinary typing to the text field.
+pub fn shortcut(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key) -> bool {
+    modifiers.ctrl && !modifiers.alt && (key == egui::Key::G || modifiers.shift && key == egui::Key::F)
+        && ctx.memory(|m| m.has_focus(field()))
+}
+
 /// The line of the search under the bar.
 pub fn bar(app: &mut App, ui: &mut Ui) {
     let Some(c) = &mut app.canvas else { return };
@@ -187,4 +194,27 @@ fn letters(galley: &egui::Galley, range: (usize, usize)) -> Vec<Rect> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Key, Modifiers};
+
+    #[test]
+    fn notebook_search_keeps_its_shortcuts_while_typing() {
+        let ctx = egui::Context::default();
+        let ctrl = Modifiers::CTRL;
+        let both = ctrl | Modifiers::SHIFT;
+        ctx.memory_mut(|m| m.request_focus(field()));
+        assert!(ctx.egui_wants_keyboard_input());
+        assert!(shortcut(&ctx, both, Key::F));
+        assert!(shortcut(&ctx, ctrl, Key::G));
+        assert!(shortcut(&ctx, both, Key::G));
+        assert!(!shortcut(&ctx, Modifiers::NONE, Key::P));
+        assert!(!shortcut(&ctx, both, Key::ArrowLeft));
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique("library search")));
+        assert!(!shortcut(&ctx, both, Key::F));
+        assert!(!shortcut(&ctx, ctrl, Key::G));
+    }
 }

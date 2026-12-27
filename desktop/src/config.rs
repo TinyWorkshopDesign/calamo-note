@@ -308,11 +308,15 @@ mod tests {
         assert_eq!(c.settings.desk, Desk { tools: Edge::Bottom, pages: true });
         c.settings.desk = Desk { tools: Edge::Left, pages: false };
         c.settings.look.appearance = crate::theme::Appearance::TokyoNight;
+        c.settings.list.pages.insert("book".into(), "page".into());
+        c.settings.tools.sepia = true;
         c.save().unwrap();
         assert!(Config::open(Some(dir.clone())).is_err(), "one at a time");
         drop(c);
         let c = Config::open(Some(dir.clone())).unwrap();
         assert_eq!((c.settings.device.clone(), c.settings.library.clone()), (device, Some("/somewhere".into())));
+        assert_eq!(c.settings.list.pages["book"], "page");
+        assert!(!c.settings.tools.sepia, "sepia comes from the current theme");
         assert_eq!((c.settings.desk.tools, c.settings.desk.pages, c.settings.look.appearance), (Edge::Left, false, crate::theme::Appearance::TokyoNight));
         drop(c);
         fs::write(dir.join("settings.json"), "{").unwrap();
