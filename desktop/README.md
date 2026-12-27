@@ -75,7 +75,8 @@ Secure notebooks are searched by title only in the library.
   theme in use, and change with it while the app is open; elsewhere it is light or dark as
   `gsettings` says. Pages stay the color of their paper. With Leonardo, titles have serifs,
   new notebooks have warm paper, and pen and pencil start from sepia; what is written
-  already does not change.
+  already does not change. Covers the app gave, that nobody chose (they have no color), show
+  a winch with this theme; it is not in the files, and any other cover stays as it is.
 - The icon: one of seven drawings, light, dark or in the colors of the theme.
 - Fonts: about twenty, of different kinds, each written in itself. Those installed are
   listed if they can write the languages of the app, one of each design; some that have
@@ -151,6 +152,7 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 | `secure.rs` | the password of secure notes, unlocking and locking |
 | `settings.rs` | the window of the settings, and the questions it asks |
 | `covers.rs` | covers in the list, with their titles, and pages for the search and to go on |
+| `cover_art.rs` | covers with a motif when small, and the winch of the theme Leonardo |
 | `home.rs` | the page to go on with, and the search of all notebooks |
 | `desk.rs` | around an open notebook: header, pages at the side, tools, keys |
 | `thumbs.rs` | the pages of the open notebook, small |

@@ -8,6 +8,7 @@ mod app_icon;
 mod calamo_paths;
 mod canvas;
 mod config;
+mod cover_art;
 mod covers;
 mod desk;
 mod dialogs;

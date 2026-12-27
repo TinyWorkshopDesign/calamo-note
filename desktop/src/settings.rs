@@ -281,6 +281,10 @@ fn themes(app: &mut App, ui: &mut Ui) {
                 }
                 let family = if p.sepia { fonts::serif_bold() } else { fonts::bold() };
                 painter.text(pos2(side.right() + 12.0, card.top() + 12.0), Align2::LEFT_TOP, "Aa", FontId::new(20.0, family), p.text);
+                if p.sepia {
+                    let size = vec2(34.0, 34.0 * crate::covers::TALL);
+                    crate::cover_art::winch(painter, Rect::from_min_size(card.right_center() - vec2(size.x + 10.0, size.y / 2.0), size));
+                }
                 painter.rect_filled(Rect::from_min_size(pos2(side.right() + 12.0, card.bottom() - 26.0), vec2(card.width() * 0.4, 14.0)), 3.0, p.accent);
                 let (width, color) = if on { (3.0, accent()) } else { (1.0, if response.hovered() { accent() } else { theme::now().border }) };
                 painter.rect_stroke(card, theme::BIG_CORNER, (width, color), egui::StrokeKind::Inside);
