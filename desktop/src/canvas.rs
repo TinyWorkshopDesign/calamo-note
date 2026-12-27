@@ -270,6 +270,14 @@ impl Canvas {
         Ok(())
     }
 
+    /// Keep the canvas alive if an ordinary close would discard unsaved edits.
+    pub fn prepare_close(&mut self, time: f64) -> bool {
+        self.finish_text(time);
+        self.clear_selection();
+        self.save();
+        !self.notebook.has_pending()
+    }
+
     pub fn save(&mut self) {
         self.edited = None;
         if self.notebook.has_pending() {
@@ -1213,6 +1221,20 @@ mod tests {
         c.top = 60.0;
         c.resize((800.0, 600.0), 1.0);
         (dir, c)
+    }
+
+    #[test]
+    fn closing_waits_for_the_notebook_to_be_writable() {
+        let (dir, mut c) = canvas("close");
+        let away = dir.with_extension("away");
+        std::fs::rename(&dir, &away).unwrap();
+        assert!(!c.prepare_close(0.0));
+        assert!(c.error.is_some() && c.notebook.has_pending());
+        std::fs::rename(away, &dir).unwrap();
+        assert!(c.prepare_close(1.0));
+        assert!(c.error.is_none());
+        assert_eq!(Notebook::open(&dir, "test").unwrap().page_ids().len(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn at(source: Source, x: f32, y: f32, time: f64) -> Touch {

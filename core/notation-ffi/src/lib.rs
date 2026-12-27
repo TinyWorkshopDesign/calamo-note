@@ -319,6 +319,13 @@ pub unsafe extern "C" fn nt_notebook_reload(nb: *mut NtNotebook) -> i32 {
     }
 }
 
+/// Save on forced lock, or recover on the next interactive open.
+#[no_mangle]
+pub unsafe extern "C" fn nt_notebook_secure_recovery(nb: *mut NtNotebook, root: *const c_char, saving: bool) -> bool {
+    let Some(root) = str_arg(root) else { return false };
+    (*nb).nb.secure_recovery(Path::new(root), saving).map_err(set_error).is_ok()
+}
+
 /// Appends pending local operations to this device's log. 0 = ok, -1 = error.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_flush(nb: *mut NtNotebook) -> i32 {

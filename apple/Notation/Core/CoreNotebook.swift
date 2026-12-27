@@ -378,6 +378,11 @@ final class CoreNotebook {
         return r == 1
     }
 
+    func secureRecovery(saving: Bool) throws {
+        let root = URL.applicationSupportDirectory.appendingPathComponent("Notation Recovery", isDirectory: true)
+        if !nt_notebook_secure_recovery(raw, root.path, saving) { throw CoreError.last() }
+    }
+
     func flush() throws {
         if nt_notebook_flush(raw) != 0 { throw CoreError.last() }
     }
