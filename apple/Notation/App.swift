@@ -13,10 +13,13 @@ enum Program {
 
 struct NotationApp: App {
     @StateObject private var store = NotebookStore.shared
+    #if targetEnvironment(macCatalyst)
+    @UIApplicationDelegateAdaptor private var window: MacWindow
+    #endif
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            OnlyWindow()
                 .modifier(AppFontsRoot())
                 .environmentObject(store)
                 .onAppear {
@@ -37,6 +40,23 @@ struct NotationApp: App {
         }
         .commands { AppCommands(actions: .shared) }
     }
+}
+
+/// The app in its window. On the Mac the system could make a second one: it stays empty
+/// until it is gone (`MacWindow`).
+private struct OnlyWindow: View {
+    #if targetEnvironment(macCatalyst)
+    @StateObject private var claim = MacWindow.Claim()
+
+    var body: some View {
+        if claim.isMain {
+            // Files opened from Finder come to the window there is.
+            RootView().handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+        }
+    }
+    #else
+    var body: some View { RootView() }
+    #endif
 }
 
 extension NotebookSession: Identifiable {}
@@ -78,7 +98,8 @@ extension NotebookSession: Identifiable {}
 ///   -fingerDraws YES  fingers draw too (simulator has no Pencil); scrolling then needs two fingers
 struct RootView: View {
     @EnvironmentObject private var store: NotebookStore
-    @State private var session: NotebookSession?
+    /// At first the one left by a window that was closed before all of it could be saved.
+    @State private var session = NotebookStore.shared.openSession
     @State private var openError: String?
     @State private var autoOpened = false
     /// Given by the system to open, until it can be done.
@@ -119,8 +140,11 @@ struct RootView: View {
             }
         }
         .onChange(of: session?.url, initial: true) { store.openSession = session }
-        .onReceive(store.asksToOpen) { url in
+        .onReceive(store.$asksToOpen) { url in
+            guard let url else { return }
             Task {
+                // Taken: another window is not to open it again.
+                store.asksToOpen = nil
                 if session?.url == url { return }
                 guard await clearScreen() else { return }
                 open(url)
