@@ -374,7 +374,7 @@ pub fn create(root: &Path, device: &str, title: &str, folder: &str, vault: Optio
     // One after the other, as they come.
     let id = crate::config::uuid();
     let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
-    let cover = Cover { design: design.id.into(), ..Default::default() };
+    let cover = Cover { design: design.id.into(), automatic: true, ..Default::default() };
     make(root, device, &id, title, folder, vault, notation_core::PageTemplate::Lined, cover)
 }
 
@@ -518,7 +518,7 @@ pub fn import_pdf(root: &Path, device: &str, source: &Path, folder: &str, vault:
         let title = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let designs = cover::catalog();
         let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
-        let cover = Cover { design: design.id.into(), ..Default::default() };
+        let cover = Cover { design: design.id.into(), automatic: true, ..Default::default() };
         let mut nb = make(&work, device, &id, &title, "", vault, notation_core::PageTemplate::Blank, cover).map_err(|e| e.to_string())?;
         let blank = nb.info().pages.first().map(|p| p.id.clone());
         let asset = format!("assets/{}.pdf", crate::config::uuid());

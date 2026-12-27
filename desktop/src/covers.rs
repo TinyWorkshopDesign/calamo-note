@@ -369,3 +369,31 @@ impl Title {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{self, Appearance, Desktop};
+
+    #[test]
+    fn only_automatic_covers_change_with_the_theme() {
+        let ctx = egui::Context::default();
+        let before = theme::now();
+        let mut entry = crate::dialogs::sample("Study");
+        entry.info.cover = Cover { design: "waves".into(), automatic: true, color: "#283f65".into(), ..Default::default() };
+        let original = entry.info.cover.clone();
+        let switch = |appearance| theme::wear(&ctx, Desktop::default().palette(appearance));
+        switch(Appearance::Light);
+        let ordinary = key(&entry, "Study", 240);
+        switch(Appearance::Leonardo);
+        assert!(has_winch(&entry.info.cover));
+        assert_ne!(key(&entry, "Study", 240), ordinary);
+        switch(Appearance::Dark);
+        assert_eq!(key(&entry, "Study", 240), ordinary);
+        assert_eq!(entry.info.cover, original);
+        entry.info.cover.automatic = false;
+        switch(Appearance::Leonardo);
+        assert_eq!(key(&entry, "Study", 240), ordinary);
+        theme::wear(&ctx, before);
+    }
+}

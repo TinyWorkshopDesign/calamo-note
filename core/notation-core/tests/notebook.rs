@@ -231,6 +231,22 @@ fn motif_covers_travel_between_devices_as_the_others() {
             assert!(render(&b.info().cover, seed_of(&b.info().id), 60, None).is_some());
         }
     }
+    // A title edit preserves the automatic choice. A legacy cover with no color
+    // remains distinct even when it uses exactly the same design.
+    let manual: Cover = serde_json::from_str(r#"{"design":"rosette"}"#).unwrap();
+    assert_eq!(serde_json::to_string(&manual).unwrap(), r#"{"design":"rosette"}"#);
+    let automatic = Cover { automatic: true, ..manual.clone() };
+    a.set_cover(automatic.clone());
+    a.flush().unwrap();
+    b.reload().unwrap();
+    b.set_title("Renamed");
+    b.flush().unwrap();
+    a.reload().unwrap();
+    assert_eq!(a.info().cover, automatic);
+    a.set_cover(manual.clone());
+    a.flush().unwrap();
+    b.reload().unwrap();
+    assert_eq!(b.info().cover, manual);
     // A design from later on is kept as it is by who can not draw it.
     let later = Cover { design: "fromTheFuture".into(), color: "#010203".into(), label: "new".into(), ..Default::default() };
     a.set_cover(later.clone());
