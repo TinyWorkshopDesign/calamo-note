@@ -9,16 +9,25 @@ pub enum Chosen {
     /// New notebooks from these documents.
     Import(Vec<PathBuf>),
     /// Pages of a document after the page in sight.
-    Insert(PathBuf),
+    Insert(PathBuf, String),
     /// The whole notebook as a document.
-    ExportPdf(PathBuf),
-    /// Page `.1` as a picture.
-    ExportPng(PathBuf, usize),
+    ExportPdf(PathBuf, String),
+    /// Session and stable page ID, independent of page order.
+    ExportPng(PathBuf, String, String),
+}
+
+impl Chosen {
+    pub fn applies_to(&self, session: Option<&str>) -> bool {
+        match self {
+            Self::Import(_) => true,
+            Self::ExportPdf(_, id) | Self::ExportPng(_, id, _) | Self::Insert(_, id) => session == Some(id.as_str()),
+        }
+    }
 }
 
 /// Asks for documents (`many`: more than one) and tells what was chosen.
 #[allow(unused_variables)]
-pub fn open_pdf(tell: Sender<Chosen>, wake: Arc<dyn Fn() + Send + Sync>, many: bool, then: fn(Vec<PathBuf>) -> Chosen) {
+pub fn open_pdf(tell: Sender<Chosen>, wake: Arc<dyn Fn() + Send + Sync>, many: bool, then: impl FnOnce(Vec<PathBuf>) -> Chosen + Send + 'static) {
     #[cfg(target_os = "linux")]
     std::thread::spawn(move || {
         let dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf", "PDF"]);
@@ -51,4 +60,17 @@ pub fn file_name(title: &str) -> String {
     let name: String = title.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '-' } else { c }).collect();
     let name = name.trim().trim_start_matches('.').to_string();
     if name.is_empty() { "Calamo Note".into() } else { name }
+}
+
+#[test]
+fn stale_dialogs_do_not_change_another_notebook() {
+    for action in [
+        Chosen::ExportPdf("a.pdf".into(), "first".into()),
+        Chosen::ExportPng("a.png".into(), "first".into(), "page".into()),
+        Chosen::Insert("a.pdf".into(), "first".into()),
+    ] {
+        assert!(action.applies_to(Some("first")));
+        assert!(!action.applies_to(Some("second")));
+        assert!(!action.applies_to(None));
+    }
 }

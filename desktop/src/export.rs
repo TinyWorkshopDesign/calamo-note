@@ -26,35 +26,43 @@ use std::sync::Arc;
 /// Of exported pages.
 const DPI: f32 = 250.0;
 
+type Documents = HashMap<String, (PdfDocument, Vec<(f32, f32)>)>;
+
+/// An unavailable imported page must never turn into blank paper.
+fn document_page(documents: &mut Documents, dir: &std::path::Path, asset: &str, index: usize) -> Result<(PdfDocument, (f32, f32), usize), String> {
+    if !documents.contains_key(asset) {
+        let bytes = vault::read_asset(dir, asset).map_err(|e| e.to_string())?;
+        let sizes = pdf::page_sizes(bytes.clone())?;
+        let pdf = krilla::pdf::Pdf::new(bytes).map_err(|_| "Export failed")?;
+        documents.insert(asset.to_owned(), (PdfDocument::new(Arc::new(pdf)), sizes));
+    }
+    let (doc, sizes) = &documents[asset];
+    Ok((doc.clone(), *sizes.get(index).ok_or("Export failed")?, index))
+}
+
 /// The pages `pages` (indices) of the notebook open, as a PDF.
 pub fn document(c: &mut Canvas, gfx: &mut Gfx, ctx: &egui::Context, fonts: &mut FontBook, pages: &[usize]) -> Result<Vec<u8>, String> {
     // Selected strokes are not in the meshes of their page.
     c.clear_selection();
     let mut doc = Document::new();
     doc.set_metadata(Metadata::new().title(c.title.clone()).creator("Calamo Note".into()));
-    let mut documents: HashMap<String, Option<(PdfDocument, Vec<(f32, f32)>)>> = HashMap::new();
+    let mut documents = Documents::new();
     let mut faces: HashMap<(String, bool), Option<Font>> = HashMap::new();
     for &i in pages {
-        let Some(page) = c.pages.get(i).cloned() else { continue };
+        let page = c.pages.get(i).cloned().ok_or("Export failed")?;
         let paper = (page.paper.width, page.paper.height);
         let most = gfx.device.limits().max_texture_dimension_2d as f32;
         let k = (DPI / 72.0).min(most / paper.0).min(most / paper.1);
         let pixels = ((paper.0 * k).round().max(1.0) as u32, (paper.1 * k).round().max(1.0) as u32);
         let size = Size::from_wh(paper.0, paper.1).ok_or("Export failed")?;
+        let background = page.background.as_ref().map(|bg| {
+            document_page(&mut documents, c.notebook.dir(), &bg.asset, bg.page as usize)
+        }).transpose()?;
         let mut p = doc.start_page_with(PageSettings::new(size));
         let mut surface = p.surface();
-        let background = page.background.as_ref().and_then(|bg| {
-            let entry = documents.entry(bg.asset.clone()).or_insert_with(|| {
-                let bytes = vault::read_asset(c.notebook.dir(), &bg.asset).ok()?;
-                let sizes = pdf::page_sizes(bytes.clone()).ok()?;
-                let pdf = krilla::pdf::Pdf::new(bytes).ok()?;
-                Some((PdfDocument::new(Arc::new(pdf)), sizes))
-            });
-            entry.as_ref().map(|(d, sizes)| (d.clone(), sizes.get(bg.page as usize).copied(), bg.page as usize))
-        });
         let place = Place { scale: k, x: 0.0, y: 0.0 };
         let ink = (page.stroke_count > 0).then(|| c.page_mesh(&page.id, gfx)).flatten();
-        if let Some((d, Some(natural), index)) = background {
+        if let Some((d, natural, index)) = background {
             fill_rect(&mut surface, [0.0, 0.0, paper.0, paper.1], page.paper.color);
             let a = pdf::placement(natural, page.rotation / 90 % 4, paper).as_coeffs();
             surface.push_transform(&Transform::from_row(a[0] as f32, a[1] as f32, a[2] as f32, a[3] as f32, a[4] as f32, a[5] as f32));
@@ -198,4 +206,16 @@ fn draw_text(surface: &mut Surface, t: &TextBox, ctx: &egui::Context, fonts: &mu
         }
     }
     surface.pop();
+}
+
+#[test]
+fn unavailable_import_is_an_export_error() {
+    let dir = std::env::temp_dir().join(format!("notation-missing-{}.notation", std::process::id()));
+    let _book = notation_core::Notebook::create(&dir, "test", "book", "", notation_core::PageTemplate::Blank).unwrap();
+    let mut docs = Documents::new();
+    assert!(document_page(&mut docs, &dir, "assets/missing.pdf", 0).is_err());
+    std::fs::create_dir(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("assets/missing.pdf"), b"incomplete").unwrap();
+    assert!(document_page(&mut docs, &dir, "assets/missing.pdf", 0).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }

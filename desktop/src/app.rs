@@ -489,7 +489,8 @@ impl App {
 
     /// Asks for a document to put in the notebook open.
     pub fn ask_insert(&self) {
-        crate::files::open_pdf(self.files.0.clone(), self.wake.clone(), false, |mut p| crate::files::Chosen::Insert(p.remove(0)));
+        let Some(session) = self.canvas.as_ref().map(|c| c.session.clone()) else { return };
+        crate::files::open_pdf(self.files.0.clone(), self.wake.clone(), false, move |mut p| crate::files::Chosen::Insert(p.remove(0), session));
     }
 
     /// Asks where to write the notebook open as a document, or page `page` as a picture.
@@ -497,9 +498,13 @@ impl App {
         let Some(c) = &self.canvas else { return };
         let title = if c.title.is_empty() { tr("Untitled") } else { c.title.clone() };
         let name = crate::files::file_name(&title);
+        let session = c.session.clone();
         match page {
-            None => crate::files::save(self.files.0.clone(), self.wake.clone(), name, "PDF", crate::files::Chosen::ExportPdf),
-            Some(i) => crate::files::save(self.files.0.clone(), self.wake.clone(), format!("{name} {}", i + 1), "PNG", move |p| crate::files::Chosen::ExportPng(p, i)),
+            None => crate::files::save(self.files.0.clone(), self.wake.clone(), name, "PDF", move |p| crate::files::Chosen::ExportPdf(p, session)),
+            Some(i) => {
+                let Some(id) = c.pages.get(i).map(|p| p.id.clone()) else { return };
+                crate::files::save(self.files.0.clone(), self.wake.clone(), format!("{name} {}", i + 1), "PNG", move |p| crate::files::Chosen::ExportPng(p, session, id));
+            }
         }
     }
 
@@ -507,6 +512,7 @@ impl App {
     pub fn chosen_file(&mut self, chosen: crate::files::Chosen) {
         use crate::files::Chosen;
         let time = self.time;
+        if !chosen.applies_to(self.canvas.as_ref().map(|c| c.session.as_str())) { return; }
         match chosen {
             Chosen::Import(paths) => {
                 let Some(root) = self.config.settings.library.clone() else { return };
@@ -519,25 +525,29 @@ impl App {
                 self.working = Some("Importing…");
                 self.run(move || Done::Imported(paths.iter().map(|p| library::import_pdf(&root, &device, p, &folder, vault.as_deref())).collect()));
             }
-            Chosen::Insert(path) => {
+            Chosen::Insert(path, _) => {
                 if let Some(c) = &mut self.canvas {
                     if let Err(e) = c.insert_pdf(&path, time) {
                         self.error = Some(tr(&e));
                     }
                 }
             }
-            Chosen::ExportPdf(path) => {
+            Chosen::ExportPdf(path, _) => {
                 let Some(c) = &mut self.canvas else { return };
                 let pages: Vec<usize> = (0..c.pages.len()).collect();
                 let made = crate::export::document(c, &mut self.gfx, &self.ctx, &mut self.fonts, &pages);
-                if let Err(e) = made.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                if let Err(e) = made.and_then(|bytes| notation_core::store::write_atomic(&path, |f| std::io::Write::write_all(f, &bytes)).map_err(|e| e.to_string())) {
                     self.error = Some(format!("{}: {e}", tr("Export failed")));
                 }
             }
-            Chosen::ExportPng(path, i) => {
+            Chosen::ExportPng(path, _, id) => {
                 let Some(c) = &mut self.canvas else { return };
+                let Some(i) = c.pages.iter().position(|p| p.id == id) else {
+                    self.error = Some(tr("Export failed"));
+                    return;
+                };
                 let made = crate::export::picture(c, &mut self.gfx, &self.ctx, &mut self.fonts, i);
-                if let Err(e) = made.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                if let Err(e) = made.and_then(|bytes| notation_core::store::write_atomic(&path, |f| std::io::Write::write_all(f, &bytes)).map_err(|e| e.to_string())) {
                     self.error = Some(format!("{}: {e}", tr("Export failed")));
                 }
             }

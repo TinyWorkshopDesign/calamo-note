@@ -16,37 +16,30 @@ pub const LIMIT: usize = 500;
 /// Letters shown around a result.
 const AROUND: usize = 30;
 
-/// The text as compared, and for each of its letters the letter it comes from.
-pub fn folded(text: &str) -> (Vec<char>, Vec<usize>) {
-    let mut out = Vec::new();
-    let mut from = Vec::new();
-    for (i, c) in text.chars().enumerate() {
-        for f in c.to_lowercase().collect::<String>().nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)) {
-            out.push(f);
-            from.push(i);
-        }
-    }
-    (out, from)
+/// Keep the source character index through case folding and decomposition.
+fn folded(text: &str) -> impl Iterator<Item = (char, usize)> + '_ {
+    text.chars().enumerate().flat_map(|(i, c)| {
+        c.to_lowercase().nfd().filter(|f| !unicode_normalization::char::is_combining_mark(*f)).map(move |f| (f, i))
+    })
 }
 
-/// Where `query` is in `text`: ranges of letters of `text`.
-pub fn find(text: &str, query: &str) -> Vec<(usize, usize)> {
-    let (q, _) = folded(query.trim());
-    if q.is_empty() {
-        return Vec::new();
-    }
-    let (t, from) = folded(text);
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + q.len() <= t.len() {
-        if t[i..i + q.len()] == q[..] {
-            out.push((from[i], from[i + q.len() - 1] + 1));
-            i += q.len();
-        } else {
-            i += 1;
+/// Non-overlapping ranges. Stopping at the result limit also stops reading the text.
+pub fn find<'a>(text: &'a str, query: &str) -> impl Iterator<Item = (usize, usize)> + use<'a> {
+    let q: Vec<_> = folded(query.trim()).map(|(c, _)| c).collect();
+    let mut window = std::collections::VecDeque::new();
+    let mut letters = folded(text);
+    std::iter::from_fn(move || {
+        if q.is_empty() { return None; }
+        loop {
+            while window.len() < q.len() { window.push_back(letters.next()?); }
+            if window.iter().map(|(c, _)| c).eq(q.iter()) {
+                let range = (window[0].1, window[q.len() - 1].1 + 1);
+                window.clear();
+                return Some(range);
+            }
+            window.pop_front();
         }
-    }
-    out
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -129,6 +122,7 @@ impl Search {
                 break;
             }
             let mut is_unread = !is_secure && !self.find_in_writing(page, notebook);
+            if self.hits.len() >= LIMIT { break; }
             if let Some(bg) = &page.background {
                 let key = PageKey { package: package.to_path_buf(), asset: bg.asset.clone(), page: bg.page, turns: 0 };
                 match self.texts.get(&key) {
@@ -149,13 +143,14 @@ impl Search {
             self.unread += is_unread as usize;
             for t in &page.texts {
                 let text = &t.content.text;
-                for range in find(text, &self.query) {
+                if self.hits.len() >= LIMIT { break; }
+                for range in find(text, &self.query).take(LIMIT - self.hits.len()) {
                     let (before, found, after) = around(text, range);
                     self.hits.push(Hit { page: page.id.clone(), place: Place::Text { id: t.id.clone(), range }, before, found, after });
                 }
             }
         }
-        self.hits.truncate(LIMIT);
+        debug_assert!(self.hits.len() <= LIMIT);
         // The same result stays the current one; else the first from the page in sight.
         let same = before.as_ref().filter(|_| self.chosen).and_then(|b| self.hits.iter().position(|h| h.page == b.0 && h.place == b.1));
         // While pages are still read, the first from the page in sight may be among them.
@@ -183,7 +178,7 @@ impl Search {
         let is_read = read.iter().all(Option::is_some);
         // Lines read are searched also while others are not.
         let lines: Vec<_> = read.into_iter().flatten().collect();
-        for w in written::find_written(&lines, &self.query) {
+        for w in written::find_written(&lines, &self.query, LIMIT - self.hits.len()) {
             self.hits.push(Hit { page: page.id.clone(), place: Place::Page { rects: w.rects }, before: w.before, found: w.found, after: w.after });
         }
         is_read
@@ -201,7 +196,7 @@ impl Search {
                 Some(reading) if !reading.text.is_empty() => {
                     // Places are on the document page as shown.
                     let size = if turns % 2 == 1 { (text.size.1, text.size.0) } else { text.size };
-                    for range in find(&reading.text, &self.query) {
+                    for range in find(&reading.text, &self.query).take(LIMIT - self.hits.len()) {
                         let rects = reading.rects(range).into_iter().map(|r| pdf::on_paper(size, 0, paper, r)).collect();
                         let (before, found, after) = around(&reading.text, range);
                         self.hits.push(Hit { page: page.id.clone(), place: Place::Page { rects }, before, found, after });
@@ -211,7 +206,7 @@ impl Search {
                 known => is_read = known.is_some(),
             }
         }
-        for range in find(&all, &self.query) {
+        for range in find(&all, &self.query).take(LIMIT - self.hits.len()) {
             // One rectangle per line.
             let mut rects: Vec<[f32; 4]> = Vec::new();
             for l in &text.letters[range.0..range.1.min(text.letters.len())] {
@@ -254,18 +249,14 @@ impl Search {
 
 /// The text before a result, the result, and the text after it, on one line.
 pub fn around(text: &str, range: (usize, usize)) -> (String, String, String) {
-    let chars: Vec<char> = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
     let start = range.0.saturating_sub(AROUND);
-    let end = (range.1 + AROUND).min(chars.len());
-    let mut before: String = chars[start..range.0].iter().collect();
-    if start > 0 {
-        before.insert(0, '…');
-    }
-    let mut after: String = chars[range.1..end].iter().collect();
-    if end < chars.len() {
-        after.push('…');
-    }
-    (before, chars[range.0..range.1].iter().collect(), after)
+    let mut chars = text.chars().skip(start).map(|c| if c.is_whitespace() { ' ' } else { c });
+    let mut before: String = chars.by_ref().take(range.0 - start).collect();
+    if start > 0 { before.insert(0, '…'); }
+    let found = chars.by_ref().take(range.1 - range.0).collect();
+    let mut after: String = chars.by_ref().take(AROUND).collect();
+    if chars.next().is_some() { after.push('…'); }
+    (before, found, after)
 }
 
 #[cfg(test)]
@@ -274,10 +265,25 @@ mod tests {
 
     #[test]
     fn finds_without_case_or_accents() {
-        assert_eq!(find("Caffè e CAFFE", "caffe"), vec![(0, 5), (8, 13)]);
-        assert_eq!(find("perché", "PERCHE"), vec![(0, 6)]);
-        assert_eq!(find("abc", " "), vec![]);
-        assert_eq!(find("aaaa", "aa"), vec![(0, 2), (2, 4)]);
+        assert_eq!(find("Caffè e CAFFE", "caffe").collect::<Vec<_>>(), vec![(0, 5), (8, 13)]);
+        assert_eq!(find("perché", "PERCHE").collect::<Vec<_>>(), vec![(0, 6)]);
+        assert_eq!(find("abc", " ").collect::<Vec<_>>(), vec![]);
+        assert_eq!(find("aaaa", "aa").collect::<Vec<_>>(), vec![(0, 2), (2, 4)]);
+    }
+
+    #[test]
+    fn caps_results_inside_a_single_long_text_box() {
+        let dir = std::env::temp_dir().join(format!("notation-many-hits-{}.notation", std::process::id()));
+        let mut book = Notebook::create(&dir, "test", "book", "", notation_core::PageTemplate::Blank).unwrap();
+        let text = serde_json::json!({ "page": book.page_ids()[0], "x": 5000, "y": 5000, "width": 20000,
+            "height": 2000, "text": "é".repeat(10000), "size": 1700, "color": "#1c1c1eff" });
+        book.add_text(serde_json::from_value(text).unwrap()).unwrap();
+        let mut search = Search::new();
+        search.query = "E".into();
+        search.update(&book.info().pages, &book, None, 0);
+        assert_eq!(search.hits.len(), LIMIT);
+        assert_eq!(search.hits.last().unwrap().found, "é");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
