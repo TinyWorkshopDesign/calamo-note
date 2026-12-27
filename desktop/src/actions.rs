@@ -198,16 +198,7 @@ impl App {
         let Some(root) = self.root() else { return };
         let vault = if self.place == Place::Secure { secure::vault_in_use(&self.library) } else { None };
         let folder = self.place.folder().to_owned();
-        let made = library::make(&root, &self.device(), &crate::config::uuid(), title.trim(), &folder, vault.as_deref(), template, cover).and_then(|mut nb| {
-            // Written on warm paper, which stays its own whatever the theme is later.
-            if crate::theme::now().sepia {
-                if let Some(paper) = nb.info().pages.first().map(|p| p.paper) {
-                    nb.set_paper(None, notation_core::Paper { color: notation_core::Color(crate::page_ui::WARM), ..paper });
-                    nb.flush()?;
-                }
-            }
-            Ok(nb)
-        });
+        let made = library::make(&root, &self.device(), &crate::config::uuid(), title.trim(), &folder, vault.as_deref(), template, cover, crate::theme::now().sepia);
         match made {
             Ok(nb) => {
                 if !folder.is_empty() {
