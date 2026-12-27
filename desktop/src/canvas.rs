@@ -8,7 +8,7 @@ use notation_core::geometry::Affine;
 use notation_core::notebook::{HANDLE_RADIUS, PageInfo, ROTATE_HANDLE_OFFSET, SELECTION_PADDING};
 use notation_core::{Color, Eraser, Mesh, Notebook, RawSample, TextBox, TextFrame, mesh};
 use crate::pdf::{self, PageKey};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
@@ -117,7 +117,9 @@ pub struct Canvas {
     /// Dialogs belong to one opening, even if the same notebook is reopened.
     pub session: String,
     pub notebook: Notebook,
+    pub id: String,
     pub title: String,
+    pub cover: notation_core::Cover,
     pub pages: Vec<PageInfo>,
     /// Where the pages are, in page points.
     pub frames: Vec<Frame>,
@@ -126,10 +128,10 @@ pub struct Canvas {
     size: (f32, f32),
     /// Pixels per point of the screen.
     pixels: f32,
-    /// Pixels covered by the bar.
-    top: f32,
-    /// Frames left in which the bar takes its place: the pages start below it.
-    opening: u8,
+    /// Pixels taken on each side by what is around the pages: left, top, right, bottom.
+    around: [f32; 4],
+    /// Pixels from the top covered by the bar and by what opens under it, over the pages.
+    covered: f32,
     gesture: Option<(Source, Gesture)>,
     reload_pending: bool,
     /// When the gesture began, and where its pointer was last (pixels).
@@ -161,6 +163,8 @@ pub struct Canvas {
     pub documents: Option<Sender<pdf::Job>>,
     /// Pictures of imported pages, by page.
     pictures: HashMap<String, Picture>,
+    /// Pages whose small picture waits for that of the document.
+    waited: HashSet<String>,
     /// The page to show once the window size is known.
     pub go_to: Option<usize>,
     /// The search bar is open.
@@ -179,14 +183,16 @@ impl Canvas {
         let mut c = Canvas {
             session: crate::config::uuid(),
             notebook,
+            id: String::new(),
             title: String::new(),
+            cover: Default::default(),
             pages: Vec::new(),
             frames: Vec::new(),
             view: Place { scale: 0.0, x: 0.0, y: 0.0 },
             size: (0.0, 0.0),
             pixels: 1.0,
-            top: 0.0,
-            opening: 3,
+            around: [0.0; 4],
+            covered: 0.0,
             gesture: None,
             reload_pending: false,
             started: 0.0,
@@ -212,6 +218,7 @@ impl Canvas {
             thumbnails: Vec::new(),
             documents: None,
             pictures: HashMap::new(),
+            waited: HashSet::new(),
             search: None,
             go_to: None,
         };
@@ -235,7 +242,9 @@ impl Canvas {
             s.dirty = true;
         }
         let info = self.notebook.info();
+        self.id = info.id;
         self.title = info.title;
+        self.cover = info.cover;
         self.pages = info.pages;
         let widest = self.pages.iter().map(|p| p.paper.width).fold(0.0, f32::max);
         let mut y = GAP;
@@ -324,36 +333,50 @@ impl Canvas {
         (widest + 2.0 * GAP, self.frames.last().map_or(0.0, |f| f.y + f.height + GAP))
     }
 
-    /// Scale where the pages fill the width of the window, within reason.
+    /// Where the pages are seen: left, top, right and bottom, pixels.
+    fn room(&self) -> [f32; 4] {
+        let [left, top, right, bottom] = self.around;
+        [left, top, (self.size.0 - right).max(left + 1.0), (self.size.1 - bottom).max(top + 1.0)]
+    }
+
+    /// Scale where the pages fill the width they have, within reason.
     fn fit(&self) -> f32 {
-        (self.size.0 / self.document().0.max(1.0)).clamp(0.1, 1.8 * self.pixels)
+        let [left, _, right, _] = self.room();
+        ((right - left) / self.document().0.max(1.0)).clamp(0.1, 1.8 * self.pixels)
     }
 
     pub fn zoom(&self) -> f32 {
         self.view.scale / self.fit()
     }
 
-    /// What the bar covers changes also with the options of a tool, which open over the pages:
-    /// those move only while the notebook opens.
-    pub fn set_top(&mut self, top: f32) {
-        if self.opening > 0 {
-            self.opening -= 1;
-            if self.view.scale > 0.0 {
-                self.view.y += top - self.top;
-            }
-        }
-        self.top = top;
+    /// What is around the pages changed: the same place stays at the top.
+    pub fn set_around(&mut self, around: [f32; 4]) {
+        self.lay(self.size, self.pixels, around);
+    }
+
+    /// What opens over the pages does not move them, but the cursor stays below it.
+    pub fn set_covered(&mut self, covered: f32) {
+        self.covered = covered;
     }
 
     pub fn resize(&mut self, size: (f32, f32), pixels: f32) {
-        if self.size == size && self.pixels == pixels {
+        self.lay(size, pixels, self.around);
+    }
+
+    fn lay(&mut self, size: (f32, f32), pixels: f32, around: [f32; 4]) {
+        if self.size == size && self.pixels == pixels && self.around == around {
             return;
         }
         let first = self.view.scale == 0.0;
         // The same place stays at the top, at the same size relative to the window.
-        let (zoom, top) = (if first { 1.0 } else { self.zoom() }, (self.top - self.view.y) / self.view.scale.max(1e-6));
-        let middle = (self.size.0 / 2.0 - self.view.x) / self.view.scale.max(1e-6);
-        (self.size, self.pixels) = (size, pixels);
+        let scale = self.view.scale.max(1e-6);
+        let [_, was_top, ..] = self.room();
+        let (zoom, top, middle) = (if first { 1.0 } else { self.zoom() }, (was_top - self.view.y) / scale, (self.middle().0 - self.view.x) / scale);
+        (self.size, self.pixels, self.around) = (size, pixels, around);
+        // The window is not there yet.
+        if size.0 <= 0.0 {
+            return;
+        }
         self.view.scale = self.fit() * zoom;
         if first {
             self.show_whole_width();
@@ -361,31 +384,34 @@ impl Canvas {
                 self.show_page(page);
             }
         } else {
-            self.view.x = size.0 / 2.0 - middle * self.view.scale;
-            self.view.y = self.top - top * self.view.scale;
+            self.view.x = self.middle().0 - middle * self.view.scale;
+            self.view.y = self.around[1] - top * self.view.scale;
         }
         self.keep_in_sight();
     }
 
     /// Back to where the pages fill the window.
     pub fn show_whole_width(&mut self) {
-        let y = (self.top - self.view.y) / self.view.scale;
+        let top = self.around[1];
+        let y = (top - self.view.y) / self.view.scale;
         let first = !y.is_finite() || self.view.y == 0.0;
         self.view.scale = self.fit();
-        self.view.x = (self.size.0 - self.document().0 * self.view.scale) / 2.0;
-        self.view.y = if first { self.top } else { self.top - y * self.view.scale };
+        self.view.x = self.middle().0 - self.document().0 * self.view.scale / 2.0;
+        self.view.y = if first { top } else { top - y * self.view.scale };
         self.keep_in_sight();
     }
 
     /// Pages go anywhere, but some of them stays in the window.
     fn keep_in_sight(&mut self) {
         let (w, h) = self.document();
-        let keep = |at: f32, length: f32, window: f32| {
-            let rest = (window * 0.35).min(length);
-            at.clamp(rest - length, (window - rest).max(rest - length))
+        let [left, top, right, bottom] = self.room();
+        let keep = |at: f32, length: f32, from: f32, to: f32| {
+            let rest = ((to - from) * 0.35).min(length);
+            let least = from + rest - length;
+            at.clamp(least, (to - rest).max(least))
         };
-        self.view.x = keep(self.view.x, w * self.view.scale, self.size.0);
-        self.view.y = keep(self.view.y, h * self.view.scale, self.size.1);
+        self.view.x = keep(self.view.x, w * self.view.scale, left, right);
+        self.view.y = keep(self.view.y, h * self.view.scale, top, bottom);
     }
 
     pub fn pan(&mut self, dx: f32, dy: f32) {
@@ -404,18 +430,19 @@ impl Canvas {
     }
 
     pub fn middle(&self) -> (f32, f32) {
-        (self.size.0 / 2.0, self.size.1 / 2.0)
+        let [left, top, right, bottom] = self.room();
+        ((left + right) / 2.0, (top + bottom) / 2.0)
     }
 
     /// Page in the middle of the window.
     pub fn shown_page(&self) -> usize {
-        let y = (self.size.1 / 2.0 - self.view.y) / self.view.scale;
+        let y = (self.middle().1 - self.view.y) / self.view.scale;
         self.frames.iter().position(|f| y < f.y + f.height + GAP / 2.0).unwrap_or(self.frames.len().saturating_sub(1))
     }
 
     pub fn show_page(&mut self, i: usize) {
         if let Some(f) = self.frames.get(i) {
-            self.view.y = self.top - (f.y - GAP) * self.view.scale;
+            self.view.y = self.around[1] - (f.y - GAP) * self.view.scale;
             self.keep_in_sight();
         }
     }
@@ -932,14 +959,16 @@ impl Canvas {
     /// pixels), when it moved, or when the room for the pages changed. `at`: the letter it is
     /// before, and how many there are. True if it scrolled.
     pub fn show_cursor(&mut self, cursor: [f32; 4], at: (usize, usize)) -> bool {
-        let now = Some((at.0, at.1, self.size, self.top));
+        let covered = self.covered.max(self.around[1]);
+        let now = Some((at.0, at.1, self.size, covered));
         let Some(e) = self.editing.as_mut().filter(|e| e.seen != now) else { return false };
         e.seen = now;
         let room = CURSOR_ROOM * self.pixels;
         // The start comes first where not all of it fits.
         let by = |from: f32, length: f32, first: f32, last: f32| (last - from - length).min(0.0).max(first - from);
         let [x, y, w, h] = cursor;
-        let (left, right, top, bottom) = (room, self.size.0 - room, self.top + room / 2.0, self.size.1 - room);
+        let [left, _, right, bottom] = self.room();
+        let (left, right, top, bottom) = (left + room, right - room, covered + room / 2.0, bottom - room);
         let before = (self.view.x, self.view.y);
         self.pan(by(x, w, left, right), by(y, h, top, bottom));
         before != (self.view.x, self.view.y)
@@ -995,6 +1024,44 @@ impl Canvas {
         Place { scale: self.view.scale, x: self.view.x + f.x * self.view.scale, y: self.view.y + f.y * self.view.scale }
     }
 
+    fn paper(&mut self, i: usize, gfx: &Gfx) -> Option<Arc<GpuMesh>> {
+        let page = &self.pages[i];
+        let p = &page.paper;
+        let key = format!("{:?} {} {} {:?} {}", page.template, p.width, p.height, p.color, p.spacing);
+        self.papers.entry(key).or_insert_with(|| gfx.upload(&mesh::paper_mesh(page.template, p))).clone()
+    }
+
+    fn ink(&mut self, i: usize, gfx: &Gfx) -> Option<Arc<GpuMesh>> {
+        let page = &self.pages[i];
+        if self.meshes.get(&page.id).is_none_or(|m| m.0 != page.revision) {
+            let ink = gfx.upload(&self.notebook.page_mesh(&page.id));
+            self.meshes.insert(page.id.clone(), (page.revision, ink));
+        }
+        self.meshes[&page.id].1.clone()
+    }
+
+    /// Page `i` alone, `scale` pixels per point, and whether all of it is there. The picture
+    /// of a document the window has is used at any size: it is asked for only if there is none.
+    pub fn small(&mut self, i: usize, gfx: &Gfx, scale: f32) -> (Vec<Draw>, bool) {
+        let place = Place { scale, x: 0.0, y: 0.0 };
+        let key = self.page_key(i);
+        let has = |e: Option<&Picture>| e.and_then(|e| e.shown.as_ref()).filter(|s| Some(&s.0) == key.as_ref()).map(|s| s.3.clone());
+        let id = self.pages[i].id.clone();
+        let entry = self.pictures.get(&id);
+        let mut document = has(entry);
+        if key.is_some() && document.is_none() {
+            if entry.is_none_or(|e| e.asked.is_none()) {
+                document = self.picture(i, scale);
+            }
+            self.waited.insert(id.clone());
+        } else {
+            self.waited.remove(&id);
+        }
+        let is_complete = key.is_none() || document.is_some();
+        let layers = [(self.paper(i, gfx), false), (document, false), (self.ink(i, gfx), true)];
+        (layers.into_iter().filter_map(|(mesh, ink)| Some(Draw { mesh: mesh?, place, ink, clip: None })).collect(), is_complete)
+    }
+
     pub fn draws(&mut self, gfx: &Gfx, tools: &Tools) -> Vec<Draw> {
         let mut out = Vec::new();
         let (scale, window) = (self.view.scale, self.size);
@@ -1008,24 +1075,16 @@ impl Canvas {
             if clip[1] > window.1 || clip[1] + clip[3] < 0.0 || clip[0] > window.0 || clip[0] + clip[2] < 0.0 {
                 continue;
             }
-            let page = &self.pages[i];
-            let p = &page.paper;
-            let key = format!("{:?} {} {} {:?} {}", page.template, p.width, p.height, p.color, p.spacing);
-            let paper = self.papers.entry(key).or_insert_with(|| gfx.upload(&mesh::paper_mesh(page.template, p)));
-            out.extend(paper.clone().map(|mesh| Draw { mesh, place, ink: false, clip: small.then_some(clip) }));
+            out.extend(self.paper(i, gfx).map(|mesh| Draw { mesh, place, ink: false, clip: small.then_some(clip) }));
             let picture = self.picture(i, place.scale);
-            let page = &self.pages[i];
             if let Some(mesh) = picture {
                 out.push(Draw { mesh, place, ink: false, clip: Some(clip) });
             }
-            if self.meshes.get(&page.id).is_none_or(|m| m.0 != page.revision) {
-                let ink = gfx.upload(&self.notebook.page_mesh(&page.id));
-                self.meshes.insert(page.id.clone(), (page.revision, ink));
-            }
-            out.extend(self.meshes[&page.id].1.clone().map(|mesh| Draw { mesh, place, ink: true, clip: Some(clip) }));
+            out.extend(self.ink(i, gfx).map(|mesh| Draw { mesh, place, ink: true, clip: Some(clip) }));
             if small {
                 continue;
             }
+            let page = &self.pages[i];
             if self.selected_page.as_deref() == Some(&page.id) {
                 if std::mem::take(&mut self.selection_dirty) {
                     self.selection_mesh = gfx.upload(&self.notebook.selection_mesh());
@@ -1125,11 +1184,13 @@ impl Canvas {
         let f = self.frames[i];
         let (x, y) = (self.view.x + (f.x + r[0]) * self.view.scale, self.view.y + (f.y + r[1]) * self.view.scale);
         let (w, h) = (r[2] * self.view.scale, r[3] * self.view.scale);
-        if y < self.top + 20.0 || y + h > self.size.1 - 20.0 {
-            self.view.y = (self.top + self.size.1) / 2.0 - (f.y + r[1] + r[3] / 2.0) * self.view.scale;
+        let [left, _, right, bottom] = self.room();
+        let top = self.covered.max(self.around[1]);
+        if y < top + 20.0 || y + h > bottom - 20.0 {
+            self.view.y = (top + bottom) / 2.0 - (f.y + r[1] + r[3] / 2.0) * self.view.scale;
         }
-        if x < 0.0 || x + w > self.size.0 {
-            self.view.x = self.size.0 / 2.0 - (f.x + r[0] + r[2] / 2.0) * self.view.scale;
+        if x < left || x + w > right {
+            self.view.x = (left + right) / 2.0 - (f.x + r[0] + r[2] / 2.0) * self.view.scale;
         }
         self.keep_in_sight();
     }
@@ -1160,7 +1221,7 @@ impl Canvas {
         // Those far from what is shown are let go.
         let shown = self.shown_page();
         let near: Vec<String> = self.pages.iter().enumerate().filter(|(i, _)| i.abs_diff(shown) <= 3 || !self.thumbnails.is_empty()).map(|(_, p)| p.id.clone()).collect();
-        self.pictures.retain(|id, _| near.contains(id));
+        self.pictures.retain(|id, _| near.contains(id) || self.waited.contains(id));
     }
 
     /// Where the pen or the mouse would write: a dot like its ink, or the outline of the eraser.
@@ -1216,7 +1277,7 @@ mod tests {
         notebook.add_page_after(None, None);
         let mut c = Canvas::new(notebook);
         c.drawing.finger_draws = true;
-        c.top = 60.0;
+        c.set_around([0.0, 60.0, 0.0, 0.0]);
         c.resize((800.0, 600.0), 1.0);
         (dir, c)
     }
@@ -1376,11 +1437,34 @@ mod tests {
     }
 
     #[test]
+    fn what_is_around_the_pages_moves_them_and_nothing_else() {
+        let (dir, mut c) = canvas("around");
+        c.resize((900.0, 700.0), 1.0);
+        c.show_page(1);
+        c.pan(0.0, -120.0);
+        let place = |c: &Canvas| (c.around[1] - c.view.y) / c.view.scale;
+        let pending = c.notebook.has_pending();
+        let (before, page, paper) = (place(&c), c.shown_page(), (c.pages[0].paper.width, c.pages[0].paper.height));
+        for around in [[166.0, 52.0, 0.0, 30.0], [230.0, 52.0, 0.0, 30.0], [166.0, 52.0, 64.0, 0.0], [166.0, 110.0, 0.0, 0.0], [0.0, 60.0, 0.0, 0.0]] {
+            c.set_around(around);
+            assert!((place(&c) - before).abs() < 0.5, "{around:?}");
+            assert!((c.zoom() - 1.0).abs() < 1e-3);
+            // As wide as the room between the sides.
+            let left = c.place(0).x;
+            let right = left + c.frames[0].width * c.view.scale;
+            assert!(left >= around[0] && right <= 900.0 - around[2] + 0.5, "{around:?}: {left} {right}");
+        }
+        assert_eq!((page, paper), (c.shown_page(), (c.pages[0].paper.width, c.pages[0].paper.height)));
+        assert_eq!(c.notebook.has_pending(), pending);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn the_cursor_and_the_page_stay_in_sight_when_the_window_changes() {
         let (dir, mut c) = canvas("window");
         c.show_page(1);
         c.pan(0.0, -200.0);
-        let place = |c: &Canvas| (c.top - c.view.y) / c.view.scale;
+        let place = |c: &Canvas| (c.around[1] - c.view.y) / c.view.scale;
         let before = place(&c);
         for size in [(420.0, 900.0), (900.0, 420.0), (800.0, 600.0)] {
             c.resize(size, 1.0);
@@ -1400,7 +1484,7 @@ mod tests {
         c.resize((800.0, 300.0), 1.0);
         assert!(c.show_cursor(cursor(&c), (0, 0)));
         let y = cursor(&c)[1];
-        assert!(y >= c.top && y + 20.0 <= 300.0);
+        assert!(y >= c.around[1] && y + 20.0 <= 300.0);
         // Where there is no room at all, it still ends somewhere.
         c.resize((60.0, 40.0), 1.0);
         c.show_cursor([10.0, 10.0, 1.0, 90.0], (0, 0));

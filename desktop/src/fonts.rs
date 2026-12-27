@@ -12,6 +12,11 @@ pub fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
+/// Of titles: with serifs in the theme Leonardo.
+pub fn title() -> FontFamily {
+    if crate::theme::now().sepia { serif_bold() } else { bold() }
+}
+
 /// Of the names of folders.
 pub fn folders() -> FontFamily {
     FontFamily::Name("folders".into())

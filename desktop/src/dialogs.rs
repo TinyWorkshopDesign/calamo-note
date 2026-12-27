@@ -34,7 +34,8 @@ pub const TABS: [(&str, &str); 4] = [("simple", "Simple"), ("paper", "Papers"), 
 
 pub enum Dialog {
     Rename { dir: PathBuf, text: String },
-    Cover { entry: Entry, draft: Cover, tab: &'static str },
+    /// Of a notebook of the list, or of the open one.
+    Cover { entry: Entry, title: String, draft: Cover },
     NewNotebook { title: String, template: PageTemplate, cover: Cover, tab: &'static str },
     /// Makes a folder (`path` None) or changes one; `items` of the selection go into a new one.
     Folder { path: Option<String>, name: String, parent: String, color: String, symbol: String, items: Vec<String>, at_top: bool },
@@ -47,6 +48,10 @@ pub enum Dialog {
 }
 
 impl Dialog {
+    pub fn cover(entry: Entry) -> Dialog {
+        Dialog::Cover { title: entry.info.title.clone(), draft: entry.info.cover.clone(), entry }
+    }
+
     pub fn new_folder(parent: &str, items: Vec<String>, at_top: bool) -> Dialog {
         Dialog::Folder { path: None, name: String::new(), parent: parent.into(), color: String::new(), symbol: String::new(), items, at_top }
     }
@@ -103,7 +108,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(mut dialog) = app.dialog.take() else { return };
     let keep = match &mut dialog {
         Dialog::Rename { dir, text } => rename(app, ctx, dir, text),
-        Dialog::Cover { entry, draft, tab } => cover_sheet(app, ctx, entry, draft, tab),
+        Dialog::Cover { entry, title, draft } => cover_sheet(app, ctx, entry, title, draft),
         Dialog::NewNotebook { title, template, cover, tab } => new_notebook(app, ctx, title, template, cover, tab),
         Dialog::Folder { path, name, parent, color, symbol, items, at_top } => folder_sheet(app, ctx, path, name, parent, color, symbol, items, *at_top),
         Dialog::DeleteFolders { paths, notebooks } => delete_folders(app, ctx, paths, notebooks),
@@ -142,25 +147,132 @@ fn rename(app: &mut App, ctx: &egui::Context, dir: &PathBuf, text: &mut String) 
     !(done || cancel || modal.should_close())
 }
 
-fn cover_sheet(app: &mut App, ctx: &egui::Context, entry: &Entry, draft: &mut Cover, tab: &mut &'static str) -> bool {
-    let (mut cancel, mut done) = (false, false);
-    let title = crate::ui::title(entry);
-    let modal = egui::Modal::new(egui::Id::unique("cover")).frame(sheet_frame(ctx)).show(ctx, |ui| {
-        ui.set_width(520.0_f32.min(ctx.content_rect().width() - 40.0));
-        done = header(ui, &tr("Cover"), &tr("Done"), true, &mut cancel);
-        sheet_body(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(150.0, 150.0 * crate::covers::TALL), Sense::hover());
-                preview(app, ui, rect, entry, draft, &title);
+/// The cover and the title of a notebook: over the list, or in the place of the pages.
+fn cover_sheet(app: &mut App, ctx: &egui::Context, entry: &Entry, title: &mut String, draft: &mut Cover) -> bool {
+    let (mut cancel, mut save) = (false, false);
+    if app.canvas.is_some() {
+        let desk = app.config.settings.desk;
+        crate::desk::cover_screen(ctx, &desk, |ui| (cancel, save) = cover_form(app, ui, entry, title, draft));
+    } else {
+        let modal = egui::Modal::new(egui::Id::unique("cover")).frame(sheet_frame(ctx)).show(ctx, |ui| {
+            ui.set_width(720.0_f32.min(ctx.content_rect().width() - 40.0));
+            sheet_body(ui, |ui| (cancel, save) = cover_form(app, ui, entry, title, draft));
+        });
+        cancel |= modal.should_close();
+    }
+    if save {
+        app.save_cover(entry, title, draft);
+    }
+    !(save || cancel)
+}
+
+/// A large cover, and what can be changed of it. Whether it was cancelled, or saved.
+fn cover_form(app: &mut App, ui: &mut Ui, entry: &Entry, title: &mut String, draft: &mut Cover) -> (bool, bool) {
+    let shown = if title.trim().is_empty() { tr("Untitled") } else { title.trim().to_owned() };
+    let room = ui.available_size();
+    let beside = room.x >= 520.0;
+    // In steps: each width is drawn anew.
+    let tall = if beside { ui.clip_rect().height().min(560.0) - 70.0 } else { 230.0 };
+    let width = (((room.x * 0.46).min(tall / crate::covers::TALL) / 20.0).floor() * 20.0).clamp(120.0, 380.0);
+    let mut out = (false, false);
+    let art = |app: &mut App, ui: &mut Ui, draft: &Cover| {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, width * crate::covers::TALL + 12.0), Sense::hover());
+        preview(app, ui, Rect::from_min_size(rect.min, vec2(width, width * crate::covers::TALL)), entry, draft, &shown);
+    };
+    if beside {
+        ui.add_space(8.0);
+        ui.horizontal_top(|ui| {
+            let form = 330.0_f32.min(room.x - width - 40.0);
+            ui.add_space(((room.x - width - form - 48.0) / 2.0).max(0.0));
+            art(app, ui, draft);
+            ui.add_space(32.0);
+            ui.vertical(|ui| {
+                ui.set_width(form);
+                ui.add_space(((width * crate::covers::TALL - 380.0) / 2.0).max(0.0));
+                out = cover_fields(app, ui, entry, title, draft, &shown);
             });
-            ui.add_space(10.0);
-            cover_chooser(app, ui, draft, tab, &title, entry);
+        });
+    } else {
+        ui.vertical_centered(|ui| art(app, ui, draft));
+        ui.add_space(10.0);
+        out = cover_fields(app, ui, entry, title, draft, &shown);
+    }
+    out
+}
+
+fn cover_fields(app: &mut App, ui: &mut Ui, entry: &Entry, title: &mut String, draft: &mut Cover, shown: &str) -> (bool, bool) {
+    let label = |ui: &mut Ui, name: &str| {
+        ui.add_space(10.0);
+        ui.label(RichText::new(tr(name)).family(fonts::bold()));
+    };
+    ui.label(RichText::new(tr("Cover")).size(20.0).family(fonts::title()));
+    label(ui, "Title");
+    let field = ui.add(egui::TextEdit::singleline(title).hint_text(tr("Untitled")).desired_width(f32::INFINITY).margin(Margin::symmetric(12, 10)));
+    let mut save = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let catalog = cover::catalog();
+    let design = catalog.iter().find(|d| d.id == draft.design);
+    if design.is_some_and(|d| d.variants.len() > 1) {
+        label(ui, "Color");
+        swatches(ui, draft);
+    }
+    label(ui, "Motif");
+    let name = match design {
+        Some(d) => tr(d.name),
+        None if draft.asset.is_none() => tr("First Page"),
+        // Chosen on a device that has photos.
+        None => tr("Photo"),
+    };
+    let mut chosen = None;
+    egui::ComboBox::from_id_salt("motif").selected_text(name).width(ui.available_width()).height(330.0).show_ui(ui, |ui| {
+        // Those with a motif first.
+        let (first, rest): (Vec<_>, Vec<_>) = catalog.iter().partition(|d| crate::actions::MOTIFS.contains(&d.id));
+        for d in first.into_iter().chain(rest) {
+            let selected = draft.design == d.id;
+            let cover = with_design(draft, d);
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), 52.0), Sense::click());
+            if selected || response.hovered() || response.has_focus() {
+                ui.painter().rect_filled(rect, crate::theme::CORNER, if selected { crate::theme::now().tint } else { crate::theme::now().hover });
+            }
+            if ui.is_rect_visible(rect) {
+                let art = Rect::from_min_size(rect.min + vec2(8.0, 4.0), vec2(43.0 / crate::covers::TALL, 43.0));
+                preview(app, ui, art, entry, &cover, shown);
+                crate::ui::line(ui, pos2(art.right() + 12.0, rect.center().y - 9.0), rect.right() - art.right() - 16.0, &tr(d.name), egui::FontId::proportional(14.5), ui.visuals().text_color());
+            }
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, tr(d.name)));
+            if response.clicked() {
+                chosen = Some(cover);
+                ui.close();
+            }
+        }
+        if ui.selectable_label(draft.design.is_empty() && draft.asset.is_none(), tr("First Page")).clicked() {
+            chosen = Some(Cover::default());
+        }
+    });
+    if let Some(cover) = chosen {
+        *draft = cover;
+    }
+    if !draft.design.is_empty() {
+        ui.add_space(10.0);
+        title_style(ui, draft);
+    }
+    ui.add_space(18.0);
+    let mut cancel = false;
+    ui.horizontal(|ui| {
+        cancel = ui.button(tr("Cancel")).clicked();
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            save |= ui.add(egui::Button::new(RichText::new(tr("Save")).family(fonts::bold()).color(on_accent())).fill(accent())).clicked();
         });
     });
-    if done && *draft != entry.info.cover {
-        app.set_cover(&entry.dir, draft.clone());
+    (cancel, save && !cancel)
+}
+
+/// Another design in the same color, if it comes in it.
+fn with_design(now: &Cover, d: &cover::Design) -> Cover {
+    if now.design == d.id {
+        return now.clone();
     }
-    !(done || cancel || modal.should_close())
+    let color = d.variants.iter().find(|v| format!("#{:06x}", v.color) == now.color).or(d.variants.first());
+    Cover { design: d.id.into(), color: color.map(|v| format!("#{:06x}", v.color)).unwrap_or_default(), ..Default::default() }
 }
 
 /// A cover drawn for the list, but with another design.
@@ -172,7 +284,7 @@ fn preview(app: &mut App, ui: &Ui, rect: Rect, entry: &Entry, cover: &Cover, tit
 }
 
 /// A notebook that is not there yet, for its covers to be drawn.
-fn sample(title: &str) -> Entry {
+pub fn sample(title: &str) -> Entry {
     let info = NotebookInfo {
         id: "new".into(),
         title: title.into(),
@@ -223,8 +335,7 @@ fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'stat
                 for d in catalog.iter().filter(|d| d.group == *tab) {
                     let selected = d.id == draft.design;
                     // Simple designs share their colors: the chosen one is kept.
-                    let color = d.variants.iter().find(|v| format!("#{:06x}", v.color) == draft.color).or(d.variants.first()).map(|v| format!("#{:06x}", v.color)).unwrap_or_default();
-                    let cover = if selected { draft.clone() } else { Cover { design: d.id.into(), color, ..Default::default() } };
+                    let cover = with_design(draft, d);
                     let (art, response) = cell(ui, &tr(d.name), selected);
                     preview(app, ui, art, entry, &cover, title);
                     if response.clicked() && !selected {
@@ -234,7 +345,7 @@ fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'stat
             } else {
                 let selected = draft.design.is_empty();
                 let (art, response) = cell(ui, &tr("First Page"), selected);
-                ui.painter().rect_filled(art, 4.0, Color32::WHITE);
+                ui.painter().rect_filled(art, crate::theme::CORNER, Color32::WHITE);
                 ui.painter().rect_stroke(art, 4.0, (1.0, Color32::from_black_alpha(40)), egui::StrokeKind::Inside);
                 template_drawing(ui, art.shrink(4.0), entry.info.pages.first().map_or(PageTemplate::Lined, |p| p.template));
                 if response.clicked() {
@@ -243,6 +354,15 @@ fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'stat
             }
         });
     });
+    swatches(ui, draft);
+    if !draft.design.is_empty() {
+        title_style(ui, draft);
+    }
+}
+
+/// The colors the design comes in.
+fn swatches(ui: &mut Ui, draft: &mut Cover) {
+    let catalog = cover::catalog();
     if let Some(d) = catalog.iter().find(|d| d.id == draft.design).filter(|d| d.variants.len() > 1) {
         ui.horizontal_wrapped(|ui| {
             let current = d.variants.iter().position(|v| format!("#{:06x}", v.color) == draft.color).unwrap_or(0);
@@ -259,7 +379,13 @@ fn cover_chooser(app: &mut App, ui: &mut Ui, draft: &mut Cover, tab: &mut &'stat
             }
         });
     }
-    if !draft.design.is_empty() {
+}
+
+/// How the title is on the cover.
+fn title_style(ui: &mut Ui, draft: &mut Cover) {
+    let catalog = cover::catalog();
+    let design = catalog.iter().find(|d| d.id == draft.design);
+    {
         let round = draft.label.ends_with(ROUND);
         let name = draft.label.strip_suffix(ROUND).unwrap_or(&draft.label).to_owned();
         let label = LABELS.iter().find(|l| l.0 == name).or_else(|| design.and_then(|d| LABELS.iter().find(|l| l.0 == d.label))).unwrap_or(&LABELS[0]).0;
@@ -461,7 +587,7 @@ fn folder_sheet(
                     let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
                     let selected = *symbol == id;
                     let fill = if selected { crate::ui::color_of(color) } else { crate::theme::now().button };
-                    ui.painter().rect_filled(rect.shrink(2.0), 10.0, fill);
+                    ui.painter().rect_filled(rect.shrink(2.0), crate::theme::CORNER, fill);
                     let ink = if selected { Color32::WHITE } else { ui.visuals().text_color() };
                     let r = Rect::from_center_size(rect.center(), Vec2::splat(22.0));
                     if id.is_empty() { icons::folder_outline(ui.painter(), r, ink) } else { icons::symbol(ui.painter(), r, id, ink) }
@@ -565,5 +691,25 @@ fn remove(app: &mut App, ctx: &egui::Context, dirs: &[PathBuf]) -> bool {
         }
         Some(None) => false,
         None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_motif_keeps_the_color_it_can() {
+        let catalog = cover::catalog();
+        let find = |id: &str| catalog.iter().find(|d| d.id == id).unwrap();
+        let now = Cover { design: "rosette".into(), color: "#513120".into(), ..Default::default() };
+        assert_eq!(with_design(&now, find("rosette")), now);
+        let other = with_design(&now, find("orbit"));
+        assert_eq!((other.design.as_str(), other.color.as_str()), ("orbit", "#513120"));
+        // Of a photo nothing is left behind.
+        let photo = Cover { asset: Some("assets/a.jpg".into()), ..Default::default() };
+        let leaf = with_design(&photo, find("leaf"));
+        assert_eq!((leaf.design.as_str(), leaf.asset.as_deref()), ("leaf", None));
+        assert!(!leaf.color.is_empty());
     }
 }

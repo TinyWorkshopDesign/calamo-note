@@ -7,13 +7,9 @@ use crate::lang::{tr, tr_args};
 use crate::page_ui;
 use crate::library::Entry;
 use crate::settings;
-use crate::theme::{accent, on_accent};
-use crate::tools::{KINDS, Kind, PENS, Tools};
+use crate::theme::{BIG_CORNER, CORNER, accent, on_accent};
 use egui::{Align2, Color32, FontId, Frame, Margin, Rect, Response, RichText, Sense, Ui, Vec2, pos2, vec2};
 use std::path::PathBuf;
-
-/// Windows narrower than this (points) have the tools under the other buttons.
-const TWO_LINES: f32 = 500.0;
 
 pub fn set_style(ctx: &egui::Context) {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
@@ -68,12 +64,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn bubble(ui: &Ui) -> Frame {
+pub fn bubble(ui: &Ui) -> Frame {
     Frame::new()
         .fill(ui.visuals().window_fill)
         .stroke(ui.visuals().window_stroke)
         .shadow(egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(45) })
-        .corner_radius(16)
+        .corner_radius(BIG_CORNER)
         .inner_margin(Margin::symmetric(10, 6))
 }
 
@@ -101,11 +97,12 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, enabled: bool, selected:
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(38.0), if enabled { Sense::click() } else { Sense::hover() });
     let color = if selected { on_accent() } else { ui.visuals().text_color() };
     if selected {
-        ui.painter().rect_filled(rect, 10.0, accent());
+        ui.painter().rect_filled(rect, CORNER, accent());
     } else if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, 10.0, ui.visuals().widgets.hovered.weak_bg_fill);
+        ui.painter().rect_filled(rect, CORNER, ui.visuals().widgets.hovered.weak_bg_fill);
     }
     icons::draw(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(22.0)), icon, if enabled { color } else { color.gamma_multiply(0.3) });
+    crate::desk::focus_ring(ui, rect, &response);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
     response.on_hover_text(name)
 }
@@ -176,100 +173,31 @@ fn notebook(app: &mut App, ui: &mut Ui) {
     page_ui::texts(app, ui);
     crate::search_ui::marks(app, ui);
     page_ui::editor(app, ui);
-    let mut leaves = false;
-    let window = ui.ctx().content_rect();
-    let bar = egui::Area::new(egui::Id::unique("bar")).anchor(Align2::CENTER_TOP, vec2(0.0, 10.0)).order(egui::Order::Middle).show(ui.ctx(), |ui| {
-        bubble(ui).show(ui, |ui| {
-            // What does not fit scrolls sideways. In a very narrow window the tools have a line of their own.
-            let room = window.width() - 42.0;
-            let narrow = window.width() < TWO_LINES;
-            fitting(ui, "notebook", room, |ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                leaves = icon_button(ui, Icon::Back, &tr("Notebooks"), true, false).clicked();
-                // In a narrow window the name goes, and the buttons of pages go in More.
-                let roomy = window.width() > 760.0;
-                if roomy || narrow {
-                    name(app, ui, if narrow { 12 } else { 22 });
-                }
-                ui.separator();
-                if !narrow {
-                    tools(app, ui, window.width() > 1080.0);
-                    ui.separator();
-                }
-                let (undo, redo) = app.canvas.as_ref().map_or((false, false), |c| (c.notebook.can_undo(), c.notebook.can_redo()));
-                let time = app.time;
-                for (icon, text, enabled, back) in [(Icon::Undo, "Undo", undo, true), (Icon::Redo, "Redo", redo, false)] {
-                    if icon_button(ui, icon, &tr(text), enabled, false).clicked() {
-                        app.canvas.as_mut().into_iter().for_each(|c| c.undo(back, time));
-                    }
-                }
-                ui.separator();
-                more(app, ui, !roomy);
-                if roomy {
-                    if icon_button(ui, Icon::AddPage, &tr("Add Page After"), true, false).clicked() {
-                        add_page(app);
-                    }
-                    if icon_button(ui, Icon::Pages, &tr("All Pages"), true, false).clicked() {
-                        show_pages(app);
-                    }
-                    if app.canvas.as_ref().is_some_and(|c| c.has_text()) && icon_button(ui, Icon::Search, &tr("Search"), true, app.canvas.as_ref().is_some_and(|c| c.search.is_some())).clicked() {
-                        if app.canvas.as_ref().is_some_and(|c| c.search.is_some()) {
-                            crate::search_ui::close(app);
-                        } else {
-                            crate::search_ui::open(app);
-                        }
-                    }
-                }
-            });
-            if narrow {
-                ui.separator();
-                fitting(ui, "tools", room, |ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    tools(app, ui, false);
-                });
-            }
-            if app.canvas.as_ref().is_some_and(|c| c.search.is_some()) {
-                ui.separator();
-                fitting(ui, "search", room, |ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    crate::search_ui::bar(app, ui);
-                });
-            }
-            // The options of text, on a line of their own.
-            if app.config.settings.tools.kind == Kind::Text {
-                ui.separator();
-                fitting(ui, "text", room, |ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    page_ui::text_options(app, ui);
-                });
-            }
-        });
-    });
-    app.bar_height = bar.response.rect.bottom();
-    status(app, ui);
+    crate::desk::show(app, ui);
+    if app.canvas.is_none() || app.dialog.is_some() {
+        return;
+    }
     page_ui::selection_bar(app, ui);
     page_ui::page_menu(app, ui);
     page_ui::paper_sheet(app, ui);
-    if leaves {
-        app.close();
-    }
 }
 
-/// The menu of the notebook: renaming it, and how pens, the mouse and fingers write.
-fn add_page(app: &mut App) {
+pub fn add_page(app: &mut App) {
     let time = app.time;
     app.canvas.as_mut().into_iter().for_each(|c| page_ui::add_page(c, time));
 }
 
-fn show_pages(app: &mut App) {
+pub fn show_pages(app: &mut App) {
     let time = app.time;
     app.canvas.as_mut().into_iter().for_each(|c| c.finish_text(time));
     app.pages_shown = true;
 }
 
-fn more(app: &mut App, ui: &mut Ui, pages: bool) {
+/// The menu of the notebook: renaming it, and how pens, the mouse and fingers write.
+/// `pages`: with what has no button in a narrow window.
+pub fn more(app: &mut App, ui: &mut Ui, pages: bool) {
     let button = icon_button(ui, Icon::Ellipsis, &tr("More"), true, false);
-    let mut renames = false;
+    let (mut renames, mut covers) = (false, false);
     let mut adds = false;
     let mut shows = false;
     let mut finds = false;
@@ -342,6 +270,11 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
                 renames = true;
                 ui.close();
             }
+            if ui.add(egui::Button::new(tr("Cover…")).frame_when_inactive(false)).clicked() {
+                covers = true;
+                ui.close();
+            }
+            ui.menu_button(tr("Move Tools"), |ui| crate::desk::edges(app, ui, false));
             if cfg!(target_os = "linux") {
                 let shown = app.canvas.as_ref().map_or(0, |c| c.shown_page());
                 if ui.add(egui::Button::new(tr("Insert PDF…")).frame_when_inactive(false)).clicked() {
@@ -375,6 +308,9 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
         app.renaming = app.canvas.as_ref().map(|c| c.title.clone());
         ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::unique("rename now"), true));
     }
+    if covers {
+        crate::desk::open_cover(app);
+    }
     match files {
         Some(None) => app.ask_insert(),
         Some(Some(page)) => app.ask_export(page),
@@ -395,7 +331,7 @@ fn more(app: &mut App, ui: &mut Ui, pages: bool) {
 fn toggle(ui: &mut Ui, on: &mut bool, name: &str, note: &str) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 8.0, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
+        ui.painter().rect_filled(rect, CORNER, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
     }
     if response.clicked() {
         *on = !*on;
@@ -412,12 +348,11 @@ fn toggle(ui: &mut Ui, on: &mut bool, name: &str, note: &str) {
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, name));
 }
 
-/// `most` letters of the title.
-fn name(app: &mut App, ui: &mut Ui, most: usize) {
+/// The title, cut where the room ends.
+pub fn name(app: &mut App, ui: &mut Ui) {
     let Some(c) = &mut app.canvas else { return };
     let shown = if c.title.is_empty() { tr("Untitled") } else { c.title.clone() };
-    let short: String = if shown.chars().count() > most { shown.chars().take(most - 1).chain(['…']).collect() } else { shown };
-    let button = ui.add(egui::Button::new(RichText::new(short).family(crate::fonts::bold())).frame(false)).on_hover_text(tr("Rename"));
+    let button = ui.add(egui::Button::new(RichText::new(shown).family(crate::fonts::title())).frame(false).truncate()).on_hover_text(tr("Rename"));
     // From the menu of the notebook.
     let asked = ui.ctx().memory_mut(|m| m.data.remove_temp::<bool>(egui::Id::unique("rename now"))).unwrap_or(false);
     if asked {
@@ -439,107 +374,5 @@ fn name(app: &mut App, ui: &mut Ui, most: usize) {
         if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             ui.close();
         }
-    });
-}
-
-/// In narrow windows (not `wide`) colors and sizes are in the menu of the tool.
-fn tools(app: &mut App, ui: &mut Ui, wide: bool) {
-    let time = app.time;
-    let tools = &mut app.config.settings.tools;
-    for kind in KINDS {
-        let icon = match kind {
-            Kind::Pen => Icon::Pen,
-            Kind::Pencil => Icon::Pencil,
-            Kind::Highlighter => Icon::Highlighter,
-            Kind::Eraser => Icon::Eraser,
-            Kind::Lasso => Icon::Lasso,
-            Kind::Text => Icon::Text,
-        };
-        let was = tools.kind == kind;
-        let button = icon_button(ui, icon, &tr(kind.name()), true, was);
-        if button.clicked() {
-            tools.choose(kind);
-            app.canvas.as_mut().into_iter().for_each(|c| c.tool_changed(kind, time));
-        }
-        // Touched again, it shows what else there is.
-        if (matches!(kind, Kind::Pen | Kind::Eraser) || !wide && !matches!(kind, Kind::Lasso | Kind::Text)) && was {
-            egui::Popup::menu(&button).gap(12.0).show(|ui| {
-                ui.set_min_width(150.0);
-                match kind {
-                    Kind::Pen => PENS.iter().enumerate().for_each(|(i, (_, name))| {
-                        ui.selectable_value(&mut tools.pen, i, tr(name));
-                    }),
-                    Kind::Eraser => {
-                        ui.selectable_value(&mut tools.partial, true, tr("Partial"));
-                        ui.selectable_value(&mut tools.partial, false, tr("Whole Strokes"));
-                    }
-                    _ => {}
-                }
-                if !wide {
-                    ui.horizontal(|ui| colors(tools, ui));
-                    ui.horizontal(|ui| sizes(tools, ui));
-                }
-            });
-        }
-    }
-    if wide && !matches!(tools.kind, Kind::Lasso | Kind::Text) {
-        ui.separator();
-        colors(tools, ui);
-        if !tools.kind.colors().is_empty() {
-            ui.separator();
-        }
-        sizes(tools, ui);
-    }
-}
-
-fn colors(tools: &mut Tools, ui: &mut Ui) {
-    let kind = tools.kind;
-    for (i, c) in kind.colors().iter().enumerate() {
-        let selected = tools.choice(kind).color == i;
-        let (rect, response) = ui.allocate_exact_size(vec2(30.0, 38.0), Sense::click());
-        let [r, g, b, _] = c.to_be_bytes();
-        ui.painter().circle(rect.center(), 10.0, Color32::from_rgb(r, g, b), (1.0, ui.visuals().text_color().gamma_multiply(0.25)));
-        if selected {
-            ui.painter().circle_stroke(rect.center(), 13.5, (2.0, accent()));
-        }
-        if response.clicked() {
-            tools.choice(kind).color = i;
-        }
-    }
-}
-
-fn sizes(tools: &mut Tools, ui: &mut Ui) {
-    let kind = tools.kind;
-    for i in 0..3 {
-        let selected = tools.choice(kind).size == i;
-        let (rect, response) = ui.allocate_exact_size(vec2(32.0, 38.0), Sense::click());
-        if selected {
-            ui.painter().rect_filled(rect.shrink2(vec2(1.0, 3.0)), 9.0, accent().gamma_multiply(0.22));
-        }
-        if selected || response.hovered() {
-            ui.painter().circle_stroke(rect.center(), 13.0, (if selected { 2.0 } else { 1.0 }, accent()));
-        }
-        let response = response.on_hover_text(format!("{} · {} pt", tr("Size"), kind.sizes()[i]));
-        ui.painter().circle_filled(rect.center(), 2.5 + 2.6 * i as f32, ui.visuals().text_color());
-        if response.clicked() {
-            tools.choice(kind).size = i;
-        }
-    }
-}
-
-/// Page and zoom, in a corner.
-fn status(app: &mut App, ui: &mut Ui) {
-    let Some(c) = &mut app.canvas else { return };
-    egui::Area::new(egui::Id::unique("status")).anchor(Align2::RIGHT_BOTTOM, vec2(-14.0, -14.0)).order(egui::Order::Middle).show(ui.ctx(), |ui| {
-        bubble(ui).inner_margin(Margin::symmetric(4, 0)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.label(RichText::new(format!("  {} / {}   ", c.shown_page() + 1, c.pages.len())).small());
-                let zoom = RichText::new(format!("{:.0}%", c.zoom() * 100.0)).small();
-                if ui.add(egui::Button::new(zoom).frame(false)).clicked() {
-                    c.show_whole_width();
-                }
-            });
-        });
     });
 }
