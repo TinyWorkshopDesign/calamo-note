@@ -649,7 +649,11 @@ mod tests {
                 }
             }
         }
-        create(&root, "here", "Plain", "", None).unwrap();
+        // Nor is a page of it drawn small, for the search or to go on writing.
+        assert!(page(nb.dir(), "reader", &nb.page_ids()[0], 200).is_none());
+        let plain = create(&root, "here", "Plain", "", None).unwrap();
+        assert_eq!(page(plain.dir(), "reader", &plain.page_ids()[0], 200).unwrap().pixels.0, 200);
+        assert!(page(plain.dir(), "reader", "another", 200).is_none());
         let mut r = Reader { root: root.clone(), folders: Vec::new(), packages: HashMap::new() };
         let library = r.read("here", true).0.unwrap();
         assert_eq!((library.notebooks.len(), library.secure.len(), library.locked.len()), (1, 1, 0));

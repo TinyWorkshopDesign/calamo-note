@@ -385,7 +385,7 @@ fn icon_list(app: &mut App, ui: &mut Ui) {
 fn sample(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
     let icon = Rect::from_center_size(pos2(rect.left() + 30.0, rect.center().y), Vec2::splat(36.0));
-    icons::folder(ui.painter(), icon, Color32::from_rgb(0x4a, 0x55, 0xc0));
+    icons::folder(ui.painter(), icon, Color32::from_rgb(0x4a, 0x55, 0xc0), icons::FolderState::Closed);
     let text = ui.visuals().text_color();
     ui.painter().text(pos2(rect.left() + 60.0, rect.center().y - 1.0), Align2::LEFT_BOTTOM, tr("School"), FontId::new(16.0, fonts::folders_bold()), text);
     ui.painter().text(pos2(rect.left() + 60.0, rect.center().y + 3.0), Align2::LEFT_TOP, tr("2 folders · 12 notebooks"), FontId::proportional(12.0), text.gamma_multiply(0.6));
@@ -401,7 +401,7 @@ fn folder(app: &mut App, ui: &mut Ui, view: &mut View) {
             let name = if root.is_dir() { config::short(&root) } else { tr_args("%@ (not available)", &[&config::short(&root)]) };
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
             let text = ui.visuals().text_color();
-            icons::folder(ui.painter(), Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0)), accent());
+            icons::folder(ui.painter(), Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0)), accent(), icons::FolderState::Closed);
             ui.painter().text(pos2(rect.left() + 40.0, rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(15.0), text);
             icons::draw(ui.painter(), Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), Vec2::splat(18.0)), Icon::Check, accent());
         }

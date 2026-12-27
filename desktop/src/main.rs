@@ -3,6 +3,9 @@
 mod actions;
 mod app;
 mod app_icon;
+/// The icons, drawn once for all platforms.
+#[path = "../../assets/calamo-v2/native/calamo_paths.rs"]
+mod calamo_paths;
 mod canvas;
 mod config;
 mod covers;
