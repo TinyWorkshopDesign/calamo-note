@@ -86,7 +86,7 @@ enum ScanReader {
         await withCheckedContinuation { done in
             queue.async {
                 let result = autoreleasepool { recognize(package: package, background: bg) }
-                if let result, !Core.isSecure(package), let data = try? JSONEncoder().encode(result) {
+                if let result, let identity = Core.identify(package), identity.vault == nil, let data = try? JSONEncoder().encode(result) {
                     let url = file(bg)
                     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try? data.write(to: url, options: .atomic)
