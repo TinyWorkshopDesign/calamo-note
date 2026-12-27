@@ -159,7 +159,7 @@ func placed(_ g: CGContext, at p: CGPoint, degrees: Double = 0, scale: Double = 
     g.restoreGState()
 }
 
-// MARK: - The nib, shared by several icons: tip at the origin, pointing down, 600 long
+// MARK: - A nib seen from above, shared by several icons: tip at the origin, pointing down, 600 long
 
 let nibPath = bezier([P(0, 0), P(34, -120), P(150, -210), P(150, -350), P(150, -450), P(104, -500), P(98, -600),
                       P(40, -572), P(-40, -572), P(-98, -600), P(-104, -500), P(-150, -450), P(-150, -350),
@@ -172,23 +172,20 @@ let nibLine = [P(92, 836), P(146, 730), P(216, 712), P(244, 798), P(272, 888), P
 
 // MARK: - Icons
 
+/// The nib of Calamo: slanting, its slit and hole cut out of it. On a grid of 100.
 func drawNib(_ g: CGContext, _ dark: Bool) {
-    gradient(g, dark ? [0x143834, 0x081513] : [0xFBF8F1, 0xE8DECB], from: P(300, 0), to: P(700, side))
-    let inkColor = dark ? 0x62D9BE : 0x14665B
-    ink(g, curve(nibLine), wide: 78, thin: 32, taper: (0.3, 0.22), least: 0.08) { _ in rgb(inkColor) }
-    placed(g, at: nibPlace.tip, degrees: nibPlace.degrees) {
-        layer(g, drop: 20, blur: 48, rgb(0x04201C, dark ? 0.5 : 0.32)) {
-            gradient(g, dark ? [0xD2FBEF, 0x8FE6D0] : [0x2A9A89, 0x1A7568], from: P(-150, 0), to: P(0, 0), in: nibPath)
-            g.saveGState()
-            g.clip(to: CGRect(x: 0, y: -700, width: 300, height: 800))
-            gradient(g, dark ? [0x5CC9B0, 0x37A08A] : [0x135B51, 0x0A3A34], from: P(0, 0), to: P(150, 0), in: nibPath)
-            g.restoreGState()
-            g.setBlendMode(.clear)
-            fill(g, circle(nibHole, 40), rgb(0))
-            fill(g, nibSlit, rgb(0))
-            g.setBlendMode(.normal)
-        }
-    }
+    let ground = dark ? 0x0C2A26 : 0x07594F, metal = rgb(dark ? 0xF3DFA9 : 0xFBE8B6)
+    fill(g, CGPath(rect: CGRect(x: 0, y: 0, width: side, height: side), transform: nil), rgb(ground))
+    g.saveGState()
+    g.scaleBy(x: side / 100, y: side / 100)
+    fill(g, polygon([P(17, 81), P(27, 40), P(62, 22), P(78, 38), P(60, 73)]), metal)
+    g.setLineCap(.butt)
+    g.setStrokeColor(metal); g.setLineWidth(8)
+    g.addPath(line(P(65, 16), P(84, 35))); g.strokePath()
+    fill(g, circle(P(47, 51), 7), rgb(ground))
+    g.setStrokeColor(rgb(ground)); g.setLineWidth(5)
+    g.addPath(line(P(15, 83), P(47, 51))); g.strokePath()
+    g.restoreGState()
 }
 
 func drawBlueprint(_ g: CGContext, _ dark: Bool) {
