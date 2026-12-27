@@ -73,9 +73,9 @@ Secure notebooks are searched by title only in the library.
 - Themes: System, Apple Light and Dark, Gruvbox, Catppuccin, Nord, Tokyo Night, Everforest
   and Leonardo. System is as the desktop: with Omarchy, the colors are made of those of the
   theme in use, and change with it while the app is open; elsewhere it is light or dark as
-  `gsettings` says. Pages stay the color of their paper. With Leonardo, titles have serifs,
-  new notebooks have warm paper, and pen and pencil start from sepia; what is written
-  already does not change. Only covers marked `automatic: true` show the winch in this
+  `gsettings` says. With Leonardo, titles have serifs and pen and pencil start from sepia.
+  White paper looks warm on screen. Custom colors, documents, exports and existing
+  strokes stay unchanged. Only covers marked `automatic: true` show the winch in this
   theme. The stored design and color stay the same. Older covers keep their original
   appearance even when the file omits the color.
 - The icon: one of seven drawings, light, dark or in the colors of the theme.

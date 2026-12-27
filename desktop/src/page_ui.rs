@@ -22,8 +22,17 @@ const SIZES: [(&str, f32, f32); 5] = [("A4", 595.0, 842.0), ("A5", 420.0, 595.0)
 /// Paper colors, with their names.
 const PAPERS: [(u32, &str); 6] = [(0xFFFFFFFF, "White"), (0xFBF6E9FF, "Cream"), (WARM, "Warm"), (0xF1F1F3FF, "Gray"), (0xEEF4FBFF, "Blue"), (0xF0F7EEFF, "Green")];
 
-/// The paper of notebooks made with the theme Leonardo.
+/// A paper swatch, also used to display white paper in Leonardo.
 pub const WARM: u32 = 0xF8EACAFF;
+
+/// Change only the copy sent to the screen renderer. Imported pages keep their paper.
+pub fn screen_paper(page: &notation_core::notebook::PageInfo, sepia: bool) -> notation_core::Paper {
+    let mut paper = page.paper;
+    if sepia && page.background.is_none() && paper.color == Color(0xFFFFFFFF) {
+        paper.color = Color(WARM);
+    }
+    paper
+}
 
 /// Names above, for the test of the catalog.
 #[cfg(test)]
@@ -719,7 +728,7 @@ pub fn paper_sheet(app: &mut App, ui: &mut Ui) {
                 for (t, name) in TEMPLATES {
                     let (rect, response) = ui.allocate_exact_size(vec2(78.0, 128.0), Sense::click());
                     let r = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(70.0, 99.0));
-                    ui.painter().rect_filled(r, 3.0, rgb(paper.color.0));
+                    ui.painter().rect_filled(r, 3.0, rgb(screen_paper(&page, crate::theme::now().sepia).color.0));
                     template_drawing(ui, r, t);
                     let (w, color) = if template == t { (3.0, accent()) } else { (1.0, Color32::from_gray(190)) };
                     ui.painter().rect_stroke(r, 4.0, (w, color), egui::StrokeKind::Outside);

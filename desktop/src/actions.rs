@@ -198,7 +198,7 @@ impl App {
         let Some(root) = self.root() else { return };
         let vault = if self.place == Place::Secure { secure::vault_in_use(&self.library) } else { None };
         let folder = self.place.folder().to_owned();
-        let made = library::make(&root, &self.device(), id, title.trim(), &folder, vault.as_deref(), template, cover, crate::theme::now().sepia);
+        let made = library::make(&root, &self.device(), id, title.trim(), &folder, vault.as_deref(), template, cover);
         match made {
             Ok(nb) => {
                 if !folder.is_empty() {

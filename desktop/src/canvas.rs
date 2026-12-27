@@ -1026,7 +1026,7 @@ impl Canvas {
 
     fn paper(&mut self, i: usize, gfx: &Gfx) -> Option<Arc<GpuMesh>> {
         let page = &self.pages[i];
-        let p = &page.paper;
+        let p = &crate::page_ui::screen_paper(page, crate::theme::now().sepia);
         let key = format!("{:?} {} {} {:?} {}", page.template, p.width, p.height, p.color, p.spacing);
         self.papers.entry(key).or_insert_with(|| gfx.upload(&mesh::paper_mesh(page.template, p))).clone()
     }
