@@ -302,7 +302,7 @@ fn themes(app: &mut App, ui: &mut Ui) {
     let note = match app.config.settings.look.appearance {
         Appearance::Desktop if app.desktop.theme.is_some() => tr("As the desktop, with the colors of the Omarchy theme in use."),
         Appearance::Desktop => tr("As the desktop, light or dark."),
-        Appearance::Leonardo => tr("New notebooks have warm paper, and pens start from sepia. What is written stays as it is."),
+        Appearance::Leonardo => tr("Themes change the app, not your notebooks. With Leonardo white paper looks warm on this device; exports stay white."),
         _ => String::new(),
     };
     ui.label(RichText::new(note).small().weak());

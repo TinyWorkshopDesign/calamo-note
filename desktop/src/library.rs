@@ -133,9 +133,9 @@ pub enum Job {
     /// A first-page cover before the notebook exists.
     NewPage { key: String, template: notation_core::PageTemplate, paper: notation_core::Paper, width: usize },
     /// Draws what is on the first page, for a card this wide (pixels).
-    FirstPage { key: String, dir: PathBuf, width: usize },
+    FirstPage { key: String, dir: PathBuf, sepia: bool, width: usize },
     /// Draws a page (by id) of a notebook that is not secure, this wide (pixels).
-    Page { key: String, dir: PathBuf, page: String, width: usize },
+    Page { key: String, dir: PathBuf, page: String, sepia: bool, width: usize },
 }
 
 pub enum News {
@@ -161,11 +161,11 @@ pub struct FirstPage {
 }
 
 /// Reads the first page of a notebook, to be shown `width` pixels wide at most.
-fn first_page(dir: &Path, device: &str, width: usize) -> Option<FirstPage> {
+fn first_page(dir: &Path, device: &str, width: usize, sepia: bool) -> Option<FirstPage> {
     let nb = Notebook::open(dir, device).ok().filter(|nb| !nb.is_secure())?;
     let page = nb.info().pages.into_iter().next()?;
     let scale = cover_scale(page.paper, width);
-    drawn(nb, page, scale)
+    drawn(nb, page, scale, sepia)
 }
 
 fn page_pixels(paper: notation_core::Paper, scale: f32) -> (u32, u32) {
@@ -179,16 +179,16 @@ fn cover_scale(paper: notation_core::Paper, width: usize) -> f32 {
 
 /// A page for the search or to go on writing. Of a secure notebook there is none, also
 /// while it is unlocked: it could have become so after this was asked for.
-fn page(dir: &Path, device: &str, id: &str, width: usize) -> Option<FirstPage> {
+fn page(dir: &Path, device: &str, id: &str, width: usize, sepia: bool) -> Option<FirstPage> {
     let nb = Notebook::open(dir, device).ok().filter(|nb| !nb.is_secure())?;
     let page = nb.info().pages.into_iter().find(|p| p.id == id)?;
     let scale = width.max(1) as f32 / page.paper.width;
     // Long pages stay within what a card can hold.
     let most = 4096.0 / page.paper.height.max(1.0);
-    drawn(nb, page, scale.min(most))
+    drawn(nb, page, scale.min(most), sepia)
 }
 
-fn drawn(mut nb: Notebook, page: notation_core::notebook::PageInfo, scale: f32) -> Option<FirstPage> {
+fn drawn(mut nb: Notebook, page: notation_core::notebook::PageInfo, scale: f32, sepia: bool) -> Option<FirstPage> {
     let size = (page.paper.width, page.paper.height);
     let pixels = page_pixels(page.paper, scale);
     let document = page.background.as_ref().and_then(|b| {
@@ -196,7 +196,7 @@ fn drawn(mut nb: Notebook, page: notation_core::notebook::PageInfo, scale: f32) 
         crate::pdf::page_picture(bytes, b.page, page.rotation / 90 % 4, size, pixels)
     });
     let is_complete = document.is_some() || page.background.is_none();
-    Some(FirstPage { size, pixels, paper: mesh::paper_mesh(page.template, &page.paper), document, ink: nb.page_mesh(&page.id), is_complete })
+    Some(FirstPage { size, pixels, paper: mesh::paper_mesh(page.template, &crate::page_ui::screen_paper(&page, sepia)), document, ink: nb.page_mesh(&page.id), is_complete })
 }
 
 /// Starts the thread that reads. `wake` is called when there are news.
@@ -316,12 +316,12 @@ fn work(device: &str, todo: &Receiver<Job>, tell: impl Fn(News)) {
                 };
                 tell(News::FirstPage { key, page: Some(page) });
             }
-            Ok(Job::FirstPage { key, dir, width }) => {
-                let page = first_page(&dir, device, width);
+            Ok(Job::FirstPage { key, dir, sepia, width }) => {
+                let page = first_page(&dir, device, width, sepia);
                 tell(News::FirstPage { key, page });
             }
-            Ok(Job::Page { key, dir, page: id, width }) => {
-                let page = page(&dir, device, &id, width);
+            Ok(Job::Page { key, dir, page: id, sepia, width }) => {
+                let page = page(&dir, device, &id, width, sepia);
                 tell(News::FirstPage { key, page });
             }
             Err(RecvTimeoutError::Disconnected) => return,
@@ -395,12 +395,12 @@ pub fn create(root: &Path, device: &str, title: &str, folder: &str, vault: Optio
     let id = crate::config::uuid();
     let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
     let cover = Cover { design: design.id.into(), automatic: true, ..Default::default() };
-    make(root, device, &id, title, folder, vault, notation_core::PageTemplate::Lined, cover, crate::theme::now().sepia)
+    make(root, device, &id, title, folder, vault, notation_core::PageTemplate::Lined, cover)
 }
 
 /// Makes a notebook with this paper and cover.
 #[allow(clippy::too_many_arguments)]
-pub fn make(root: &Path, device: &str, id: &str, title: &str, folder: &str, vault: Option<&str>, template: notation_core::PageTemplate, cover: Cover, warm: bool) -> io::Result<Notebook> {
+pub fn make(root: &Path, device: &str, id: &str, title: &str, folder: &str, vault: Option<&str>, template: notation_core::PageTemplate, cover: Cover) -> io::Result<Notebook> {
     fs::create_dir_all(root)?;
     let dir = root.join(format!("{id}.{}", store::PACKAGE_EXTENSION));
     let mut nb = match vault {
@@ -408,12 +408,6 @@ pub fn make(root: &Path, device: &str, id: &str, title: &str, folder: &str, vaul
         None => Notebook::create(&dir, device, id, title, template)?,
     };
     nb.set_cover(cover);
-    // Apply the initial paper only at creation, before the first flush.
-    if warm {
-        if let Some(paper) = nb.info().pages.first().map(|p| p.paper) {
-            nb.set_paper(None, notation_core::Paper { color: notation_core::Color(crate::page_ui::WARM), ..paper });
-        }
-    }
     if !folder.is_empty() {
         nb.set_folder(folder);
         // It stays when the last notebook leaves.
@@ -545,7 +539,7 @@ pub fn import_pdf(root: &Path, device: &str, source: &Path, folder: &str, vault:
         let designs = cover::catalog();
         let design = &designs[id.bytes().map(usize::from).sum::<usize>() % designs.len()];
         let cover = Cover { design: design.id.into(), automatic: true, ..Default::default() };
-        let mut nb = make(&work, device, &id, &title, "", vault, notation_core::PageTemplate::Blank, cover, false).map_err(|e| e.to_string())?;
+        let mut nb = make(&work, device, &id, &title, "", vault, notation_core::PageTemplate::Blank, cover).map_err(|e| e.to_string())?;
         let blank = nb.info().pages.first().map(|p| p.id.clone());
         let asset = format!("assets/{}.pdf", crate::config::uuid());
         vault::add_asset(nb.dir(), &asset, source).map_err(|_| "The PDF could not be read.".to_string())?;
@@ -661,7 +655,7 @@ mod tests {
         let mut nb = create(&root, "here", "Diary", "", Some(&vault)).unwrap();
         crate::theme::wear(&ctx, before);
         let reopened = Notebook::open(nb.dir(), "reader").unwrap().info();
-        assert_eq!(reopened.pages[0].paper.color.0, crate::page_ui::WARM);
+        assert_eq!(reopened.pages[0].paper.color.0, 0xFFFFFFFF);
         assert!(reopened.cover.automatic);
         nb.set_title("Secret");
         let text = serde_json::json!({ "page": nb.page_ids()[0], "x": 5000, "y": 5000, "width": 20000,
@@ -683,11 +677,13 @@ mod tests {
             }
         }
         // Nor is a page of it drawn small, for the search or to go on writing.
-        assert!(first_page(nb.dir(), "reader", 200).is_none());
-        assert!(page(nb.dir(), "reader", &nb.page_ids()[0], 200).is_none());
+        for sepia in [false, true] {
+            assert!(first_page(nb.dir(), "reader", 200, sepia).is_none());
+            assert!(page(nb.dir(), "reader", &nb.page_ids()[0], 200, sepia).is_none());
+        }
         let plain = create(&root, "here", "Plain", "", None).unwrap();
-        assert_eq!(page(plain.dir(), "reader", &plain.page_ids()[0], 200).unwrap().pixels.0, 200);
-        assert!(page(plain.dir(), "reader", "another", 200).is_none());
+        assert_eq!(page(plain.dir(), "reader", &plain.page_ids()[0], 200, false).unwrap().pixels.0, 200);
+        assert!(page(plain.dir(), "reader", "another", 200, false).is_none());
         let mut r = Reader { root: root.clone(), folders: Vec::new(), packages: HashMap::new() };
         let library = r.read("here", true).0.unwrap();
         assert_eq!((library.notebooks.len(), library.secure.len(), library.locked.len()), (1, 1, 0));
@@ -795,7 +791,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("notation-first-page-{}", crate::config::random_hex(6)));
         let mut nb = create(&root, "here", "Imported", "", None).unwrap();
         let dir = nb.dir().to_path_buf();
-        assert!(first_page(&dir, "here", 100).is_some_and(|p| p.is_complete && p.document.is_none()));
+        assert!(first_page(&dir, "here", 100, false).is_some_and(|p| p.is_complete && p.document.is_none()));
         // A page of 200 by 100 points, black on its left half.
         let mut document = krilla::Document::new();
         let mut page = document.start_page_with(krilla::page::PageSettings::from_wh(200.0, 100.0).unwrap());
@@ -812,10 +808,10 @@ mod tests {
         // The pages came before the document.
         let mut r = Reader { root: root.clone(), folders: Vec::new(), packages: HashMap::new() };
         r.read("here", true);
-        assert!(first_page(&dir, "here", 100).is_some_and(|p| !p.is_complete));
+        assert!(first_page(&dir, "here", 100, false).is_some_and(|p| !p.is_complete));
         vault::add_asset(&dir, "assets/a.pdf", &source).unwrap();
         assert_eq!(r.read("here", false).1, [dir.clone()]);
-        let p = first_page(&dir, "here", 100).unwrap();
+        let p = first_page(&dir, "here", 100, false).unwrap();
         assert_eq!((p.pixels, p.is_complete), ((100, 50), true));
         let alpha = |x: usize, y: usize| p.document.as_ref().unwrap()[(y * 100 + x) * 4 + 3];
         assert_eq!((alpha(25, 25), alpha(75, 25)), (255, 0));
@@ -823,7 +819,7 @@ mod tests {
         let page = nb.info().pages[0].id.clone();
         nb.rotate_page(&page, 1, false);
         nb.flush().unwrap();
-        let p = first_page(&dir, "here", 100).unwrap();
+        let p = first_page(&dir, "here", 100, false).unwrap();
         let (w, h) = (p.pixels.0 as usize, p.pixels.1 as usize);
         let alpha = |x: usize, y: usize| p.document.as_ref().unwrap()[(y * w + x) * 4 + 3];
         assert!(h > w);

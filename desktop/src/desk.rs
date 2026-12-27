@@ -267,8 +267,7 @@ fn rail(app: &mut App, ui: &mut Ui, at: Rect, on_cover: bool) {
                 ui.ctx().data_mut(|d| d.insert_temp(moved, current));
                 let pages = c.pages.clone();
                 for (i, page) in pages.iter().enumerate() {
-                    let shape = vec2(page.paper.width, page.paper.height);
-                    let size = shape * (vec2(108.0, 150.0) / shape).min_elem();
+                    let size = crate::thumbs::rail_size(page);
                     let (rect, response) = rail_row(ui, size.y, &tr_args("Page %lld", &[&(i + 1).to_string()]), i == current && !on_cover);
                     if follows && i == current {
                         response.scroll_to_me(None);

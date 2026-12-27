@@ -314,13 +314,10 @@ pub fn sample(title: &str) -> Entry {
 
 /// Use the eventual notebook id for the paper texture, and the chosen template
 /// for a first-page cover. No package is written until Create.
-fn new_entry(id: &str, title: &str, template: PageTemplate, warm: bool) -> Entry {
+fn new_entry(id: &str, title: &str, template: PageTemplate) -> Entry {
     let mut entry = sample(title);
     entry.info.id = id.to_owned();
-    let mut paper = notation_core::Paper::default();
-    if warm {
-        paper.color = notation_core::Color(crate::page_ui::WARM);
-    }
+    let paper = notation_core::Paper::default();
     entry.info.pages.push(notation_core::notebook::PageInfo {
         id: String::new(), template, paper, revision: 0, stroke_count: 0, ink: 0,
         rotation: 0, background: None, texts: Vec::new(),
@@ -514,7 +511,7 @@ fn new_notebook(app: &mut App, ctx: &egui::Context, id: &str, title: &mut String
             ui.add_space(10.0);
             ui.label(RichText::new(tr("Cover")).small().weak());
             let shown = if title.trim().is_empty() { tr("Untitled") } else { title.trim().to_owned() };
-            let entry = new_entry(id, &shown, *template, crate::theme::now().sepia);
+            let entry = new_entry(id, &shown, *template);
             let width = if ui.available_width() >= 510.0 { 150.0 } else { 100.0 };
             let layout = if ui.available_width() >= 460.0 { Layout::left_to_right(Align::Min) } else { Layout::top_down(Align::Min) };
             ui.with_layout(layout, |ui| {
@@ -742,6 +739,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn leonardo_changes_only_white_screen_paper_and_its_preview_key() {
+        use crate::page_ui::{screen_paper, WARM};
+        use crate::theme::{self, Appearance, Desktop};
+        let ctx = egui::Context::default();
+        let before = theme::now();
+        let mut entry = new_entry("test", "Study", PageTemplate::Lined);
+        let page = &mut entry.info.pages[0];
+        theme::wear(&ctx, Desktop::default().palette(Appearance::Light));
+        let white = crate::covers::state(page);
+        theme::wear(&ctx, Desktop::default().palette(Appearance::Leonardo));
+        assert_ne!(white, crate::covers::state(page));
+        assert_eq!(screen_paper(page, true).color.0, WARM);
+        assert_eq!(screen_paper(page, false), notation_core::Paper::default());
+        assert_eq!(page.paper.color.0, 0xFFFFFFFF);
+        page.background = Some(notation_core::Background { asset: "assets/test.pdf".into(), page: 0 });
+        assert_eq!(screen_paper(page, true), page.paper);
+        page.background = None;
+        page.paper.color = notation_core::Color(0xEEF4FBFF);
+        assert_eq!(screen_paper(page, true), page.paper);
+        theme::wear(&ctx, before);
+    }
+
+    #[test]
     fn leonardo_preview_survives_creation_and_selecting_the_same_motif() {
         use crate::theme::{self, Appearance, Desktop};
         let ctx = egui::Context::default();
@@ -755,9 +775,9 @@ mod tests {
         assert_eq!(given.color, clicked.color);
         for (draft, winch) in [(given, true), (clicked, false), (Cover::default(), false)] {
             let id = crate::config::uuid();
-            let entry = new_entry(&id, "Study", PageTemplate::Grid, true);
+            let entry = new_entry(&id, "Study", PageTemplate::Grid);
             assert_eq!(crate::covers::has_winch(&draft), winch);
-            let nb = crate::library::make(&root, "here", &id, "Study", "", None, PageTemplate::Grid, draft.clone(), true).unwrap();
+            let nb = crate::library::make(&root, "here", &id, "Study", "", None, PageTemplate::Grid, draft.clone()).unwrap();
             let info = notation_core::Notebook::open(nb.dir(), "there").unwrap().info();
             assert_eq!(info.id, entry.info.id);
             assert_eq!(info.cover, draft);

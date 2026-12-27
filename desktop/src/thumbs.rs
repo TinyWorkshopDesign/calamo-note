@@ -22,6 +22,11 @@ pub struct Thumbs {
 
 const EACH_FRAME: usize = 2;
 
+pub fn rail_size(page: &notation_core::notebook::PageInfo) -> egui::Vec2 {
+    let shape = egui::vec2(page.paper.width, page.paper.height);
+    shape * (egui::vec2(108.0, 150.0) / shape).min_elem()
+}
+
 impl Thumbs {
     /// Before those of a frame. Forgets the pages that are no longer there.
     pub fn begin(&mut self, c: &Canvas, renderer: &mut egui_wgpu::Renderer) {
@@ -44,7 +49,9 @@ impl Thumbs {
     #[allow(clippy::too_many_arguments)]
     pub fn show(&mut self, painter: &Painter, rect: Rect, c: &mut Canvas, i: usize, gfx: &mut Gfx, renderer: &mut egui_wgpu::Renderer, on_pages: &BTreeSet<String>) {
         let page = c.pages[i].clone();
-        let width = (rect.width() * painter.pixels_per_point()).round().max(1.0);
+        // The cover and first page can be shown in the same frame. Share the
+        // larger texture so the second row never frees the first row's texture.
+        let width = (rail_size(&page).x * painter.pixels_per_point()).round().max(1.0);
         let state = format!("{} {width}", crate::covers::state(&page));
         let before = self.pages.get(&page.id).map(|s| (s.state == state, s.is_complete));
         if before != Some((true, true)) {
@@ -67,9 +74,10 @@ impl Thumbs {
             }
         }
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let color = crate::page_ui::screen_paper(&page, crate::theme::now().sepia).color;
         match self.pages.get(&page.id) {
             Some(small) => painter.image(small.texture, rect, whole, Color32::WHITE),
-            None => painter.rect_filled(rect, 2.0, Color32::from_rgb((page.paper.color.0 >> 24) as u8, (page.paper.color.0 >> 16) as u8, (page.paper.color.0 >> 8) as u8)),
+            None => painter.rect_filled(rect, 2.0, Color32::from_rgb((color.0 >> 24) as u8, (color.0 >> 16) as u8, (color.0 >> 8) as u8)),
         };
         let inside = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
         for t in &page.texts {

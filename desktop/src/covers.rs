@@ -41,7 +41,7 @@ struct Item {
 /// A page with all that changes how it looks.
 pub fn state(p: &PageInfo) -> String {
     let document = p.background.as_ref().map(|b| format!("{}:{}:{}", b.asset, b.page, p.rotation));
-    format!("{} r{} {:?} {} {}x{} {:?} {document:?}", p.id, p.revision ^ p.ink, p.template, p.stroke_count, p.paper.width, p.paper.height, p.paper.color)
+    format!("{} r{} {:?} {} {}x{} {:?} {document:?}", p.id, p.revision ^ p.ink, p.template, p.stroke_count, p.paper.width, p.paper.height, crate::page_ui::screen_paper(p, crate::theme::now().sepia).color)
 }
 
 #[derive(Default)]
@@ -114,8 +114,8 @@ impl Covers {
                 Item { title, picture: Picture::Asked, fonts, page: None }
             } else {
                 let job = match e.info.pages.first() {
-                    Some(p) if e.dir.as_os_str().is_empty() => Job::NewPage { key, template: p.template, paper: p.paper, width },
-                    _ => Job::FirstPage { key, dir: e.dir.clone(), width },
+                    Some(p) if e.dir.as_os_str().is_empty() => Job::NewPage { key, template: p.template, paper: crate::page_ui::screen_paper(p, crate::theme::now().sepia), width },
+                    _ => Job::FirstPage { key, dir: e.dir.clone(), sepia: crate::theme::now().sepia, width },
                 };
                 let _ = jobs.send(job);
                 Item { title: None, picture: Picture::Asked, fonts, page: None }
@@ -172,7 +172,7 @@ impl Covers {
         let state = state(p);
         let key = format!("small {} {state} {width}", e.info.id);
         let item = self.items.entry(key.clone()).or_insert_with(|| {
-            let _ = jobs.send(Job::Page { key, dir: e.dir.clone(), page: p.id.clone(), width });
+            let _ = jobs.send(Job::Page { key, dir: e.dir.clone(), page: p.id.clone(), sepia: crate::theme::now().sepia, width });
             Item { title: None, picture: Picture::Asked, fonts: 0, page: Some((e.info.id.clone(), state)) }
         });
         let Picture::Page { id, .. } = &item.picture else {
