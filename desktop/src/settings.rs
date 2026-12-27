@@ -382,22 +382,27 @@ fn folder(app: &mut App, ui: &mut Ui, view: &mut View) {
 
 /// Copy the notebooks to the folder just chosen?
 fn moving(app: &mut App, ctx: &egui::Context) {
-    let Some(to) = app.moving_to.clone() else { return };
+    let Some((to, count)) = app.moving_to.clone() else { return };
     let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| config::short(&to));
-    let count = app.movable();
-    let notebooks = if count == 1 { tr("1 Notebook") } else { tr_count("%lld Notebooks", count) };
+
     let mut answer: Option<Option<bool>> = None;
     let modal = egui::Modal::new(egui::Id::unique("moving")).frame(sheet_frame(ctx)).show(ctx, |ui| {
         ui.set_width(360.0);
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(tr_args("Use “%@”?", &[&name])).family(fonts::bold()).size(17.0));
             ui.add_space(6.0);
+            if count.is_none() {
+                ui.colored_label(ui.visuals().error_fg_color, tr("They could not be reached."));
+            }
             ui.label(RichText::new(tr("A notebook that is there already is joined with yours. Those you leave stay where they are, and are shown again when you go back there.")).small());
             ui.add_space(12.0);
         });
         ui.with_layout(Layout::top_down_justified(Align::Center), |ui| {
-            if primary(ui, &tr_args("Copy %@ There", &[&notebooks]), true) {
-                answer = Some(Some(true));
+            if let Some(n) = count {
+                let notebooks = if n == 1 { tr("1 Notebook") } else { tr_count("%lld Notebooks", n) };
+                if primary(ui, &tr_args("Copy %@ There", &[&notebooks]), true) {
+                    answer = Some(Some(true));
+                }
             }
             if ui.button(tr("Leave Them Where They Are")).clicked() {
                 answer = Some(Some(false));

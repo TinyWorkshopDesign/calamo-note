@@ -130,7 +130,7 @@ pub struct App {
     /// What it was asked for; None: to see them all.
     pub after_unlock: Option<AfterUnlock>,
     /// A folder chosen for the notebooks, waiting for an answer: copy them there?
-    pub moving_to: Option<PathBuf>,
+    pub moving_to: Option<(PathBuf, Option<usize>)>,
     /// Notebooks copied so far, of how many.
     pub copying: Option<(usize, usize)>,
     /// Something runs apart: a password is tried or set.
@@ -279,8 +279,10 @@ impl App {
             self.error = Some(e.to_string());
             return;
         }
-        self.config.settings.library = Some(root.to_owned());
-        self.save_settings();
+        if let Err(e) = self.config.select_library(root) {
+            self.error = Some(e.to_string());
+            return;
+        }
         self.place = Place::Main;
         self.selection = None;
         self.library = Library::default();
@@ -294,28 +296,24 @@ impl App {
         if same(&now, root) {
             return;
         }
-        if library::packages(&now).is_empty() {
+        let count = library::packages(&now).ok().map(|items| items.len());
+        if count == Some(0) && notation_core::library::folders(&now).is_ok_and(|folders| !folders.iter().any(|f| f.listed)) {
             self.use_library(root);
         } else {
-            self.moving_to = Some(root.to_owned());
+            self.moving_to = Some((root.to_owned(), count));
         }
-    }
-
-    /// How many notebooks would be taken along to another folder.
-    pub fn movable(&self) -> usize {
-        self.config.settings.library.as_deref().map_or(0, |r| library::packages(r).len())
     }
 
     /// The answer about `moving_to`.
     pub fn move_library(&mut self, copies: bool) {
-        let Some(to) = self.moving_to.take() else { return };
+        let Some((to, count)) = self.moving_to.take() else { return };
         let (Some(from), true) = (self.config.settings.library.clone(), copies) else { return self.use_library(&to) };
         if let Err(e) = std::fs::create_dir_all(&to) {
             self.error = Some(tr_args("This folder can not be used: %@", &[&e.to_string()]));
             return;
         }
         if !self.close() { return; }
-        self.copying = Some((0, self.movable()));
+        self.copying = Some((0, count.unwrap_or_default()));
         let (device, tell, wake) = (self.config.settings.device.clone(), self.tasks.0.clone(), self.wake.clone());
         std::thread::spawn(move || {
             let outcome = library::copy_all(&from, &to, &device, |done, count| {
@@ -651,8 +649,9 @@ impl App {
                             1 => tr_args("A notebook stayed where it was, nothing is lost: %@", &[&reason]),
                             n => tr_args("%lld notebooks stayed where they were, nothing is lost: %@", &[&n.to_string(), &reason]),
                         });
+                    } else {
+                        self.use_library(&to);
                     }
-                    self.use_library(&to);
                 }
             }
         }

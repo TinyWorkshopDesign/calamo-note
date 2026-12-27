@@ -275,7 +275,7 @@ final class NotebookStore: ObservableObject {
     /// `takes`: with the notebooks shown now. They are moved from the app's own
     /// folder, but only copied from a shared one, where other devices have them.
     func use(_ choice: Choice, takes: Bool) async {
-        if takes { await take(to: choice.access.root) }
+        if takes { guard await take(to: choice.access.root) else { return } }
         choice.folder.save()
         show(choice.folder, choice.access)
         folderChanged()
@@ -283,7 +283,7 @@ final class NotebookStore: ObservableObject {
 
     func useOwnFolder(takes: Bool) async {
         guard let ownRoot, LibraryFolder.saved != nil else { return }
-        if takes { await take(to: ownRoot) }
+        if takes { guard await take(to: ownRoot) else { return } }
         LibraryFolder.forget()
         show(ownRoot, ownLocation)
         folderChanged()
@@ -295,8 +295,11 @@ final class NotebookStore: ObservableObject {
         #endif
     }
 
-    private func take(to root: URL) async {
-        guard let from = rootURL, let location else { return }
+    private func take(to root: URL) async -> Bool {
+        guard let from = rootURL, let location else {
+            folderError = loc("They could not be reached.")
+            return false
+        }
         moving = (0, movable)
         let removes = location == ownLocation
         let outcome = await Task.detached(priority: .userInitiated) {
@@ -310,6 +313,7 @@ final class NotebookStore: ObservableObject {
             folderError = n == 0 ? reason
                 : n == 1 ? loc("A notebook stayed where it was, nothing is lost: \(reason)") : loc("\(n) notebooks stayed where they were, nothing is lost: \(reason)")
         }
+        return outcome.copiedAll
     }
 
     /// iCloud: watch the container so notebooks from other devices are

@@ -214,6 +214,16 @@ impl Config {
         Ok(config)
     }
 
+    /// Switch only if the new path can be saved.
+    pub fn select_library(&mut self, root: &Path) -> io::Result<()> {
+        let previous = self.settings.library.replace(root.to_owned());
+        if let Err(error) = self.save() {
+            self.settings.library = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Writes the settings if they changed.
     pub fn save(&mut self) -> io::Result<()> {
         if self.settings == self.saved {
@@ -238,6 +248,17 @@ pub fn short(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_library_switch_keeps_the_previous_path() {
+        let dir = std::env::temp_dir().join(format!("notation-switch-{}", random_hex(6)));
+        let mut c = Config::open(Some(dir.clone())).unwrap();
+        c.select_library(Path::new("first")).unwrap();
+        fs::create_dir(dir.join("settings.json.new")).unwrap();
+        assert!(c.select_library(Path::new("second")).is_err());
+        assert_eq!(c.settings.library.as_deref(), Some(Path::new("first")));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn settings_come_back() {
