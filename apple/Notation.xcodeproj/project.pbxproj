@@ -72,6 +72,7 @@
 		4A2E65C7669969C0C4A6EABC /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 56FFCC0CA8281F5EF9D480CB /* Localizable.xcstrings */; };
 		4D353DD931E44D13E7D4D775 /* TextBoxEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2792B653500DC5EBB775F9B /* TextBoxEditor.swift */; };
 		4DD9E5E3285DEDF7C3AB41D6 /* UIKitNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A59E84EC76B2BB56026592BD /* UIKitNames.swift */; };
+		4EF13B4F0339C2C68E52D6A5 /* MacWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5456FE85B27E2CC5E25D3DBE /* MacWindow.swift */; };
 		4FABCC7A36928214F6092D01 /* SecureNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55896A442C29D4983D80274C /* SecureNotes.swift */; };
 		50EF94A7CF8787A3ACAF111E /* AppFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE579320AE2D58F1FCAB5C8B /* AppFonts.swift */; };
 		5127D124BE8CFA8802673397 /* PaperTexture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEF7F845010D03EEB1AE02C /* PaperTexture.swift */; };
@@ -273,6 +274,7 @@
 		4EC26550A1F6A7D4B6F16F24 /* DocumentPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentPages.swift; sourceTree = "<group>"; };
 		5274BCB3541B79B8167A6EFC /* NotebookBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookBar.swift; sourceTree = "<group>"; };
 		538B1D5D47C60070EECB5E89 /* AppShortcuts.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = AppShortcuts.xcstrings; sourceTree = "<group>"; };
+		5456FE85B27E2CC5E25D3DBE /* MacWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWindow.swift; sourceTree = "<group>"; };
 		55896A442C29D4983D80274C /* SecureNotes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureNotes.swift; sourceTree = "<group>"; };
 		56FFCC0CA8281F5EF9D480CB /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		59D02F740FFD41C48C93B8B8 /* AppCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCommands.swift; sourceTree = "<group>"; };
@@ -374,6 +376,7 @@
 				832D32DF0857F2B9A32D55E9 /* LibraryLocationView.swift */,
 				AEA12865454F054710743D59 /* LibraryResults.swift */,
 				D14C68DB9A827E7391CC53DA /* LibrarySidebar.swift */,
+				5456FE85B27E2CC5E25D3DBE /* MacWindow.swift */,
 				5274BCB3541B79B8167A6EFC /* NotebookBar.swift */,
 				E19D173565865FC21CF220D0 /* NotebookListView.swift */,
 				DF4D2775AC566EF5FDAE8E9F /* NotebookView.swift */,
@@ -753,6 +756,7 @@
 				836055CF5AB39318758D7E8E /* LibraryResults.swift in Sources */,
 				D32D20D8AAC0BC19CBBCCCE9 /* LibrarySearch.swift in Sources */,
 				ACEF44E46F06726AFD193458 /* LibrarySidebar.swift in Sources */,
+				4EF13B4F0339C2C68E52D6A5 /* MacWindow.swift in Sources */,
 				30493563C14DD4335DB67E2C /* NotebookBar.swift in Sources */,
 				B013E3A669D2E11A25725B08 /* NotebookListView.swift in Sources */,
 				76FDCA41788C4A41A0F51D7D /* NotebookSession.swift in Sources */,
@@ -1094,6 +1098,8 @@
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
 				MARKETING_VERSION = 1.0;
+				NOTATION_KEEPS_RUNNING = NO;
+				"NOTATION_KEEPS_RUNNING[sdk=macosx*]" = YES;
 				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation;
@@ -1115,6 +1121,7 @@
 				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
 				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSBackgroundOnly = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1141,6 +1148,7 @@
 				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
 				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSBackgroundOnly = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1179,6 +1187,8 @@
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
 				MARKETING_VERSION = 1.0;
+				NOTATION_KEEPS_RUNNING = NO;
+				"NOTATION_KEEPS_RUNNING[sdk=macosx*]" = YES;
 				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation;

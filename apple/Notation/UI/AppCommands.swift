@@ -18,6 +18,10 @@ final class AppActions: ObservableObject {
     @Published var notebookTitle: String?
     /// The list shown takes new notebooks.
     @Published var canAdd = true
+    /// On the Mac the app stays when its window is closed (`MacWindow`).
+    @Published var hasWindow = true
+
+    func windowClosed() { (hasWindow, tools, notebookTitle) = (false, nil, nil) }
 
     func opened(_ tools: ToolState) { self.tools = tools }
     func closed(_ tools: ToolState) { if self.tools === tools { (self.tools, notebookTitle) = (nil, nil) } }
@@ -56,21 +60,21 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { actions.library.send(.settings) }
                 .keyboardShortcut(",")
-                .disabled(inNotebook)
+                .disabled(inNotebook || !actions.hasWindow)
         }
         CommandGroup(replacing: .newItem) {
             Button("New Notebook") { actions.library.send(.newNotebook) }
                 .keyboardShortcut("n")
-                .disabled(inNotebook || !actions.canAdd)
+                .disabled(inNotebook || !actions.canAdd || !actions.hasWindow)
             Button("New Folder") { actions.library.send(.newFolder) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
-                .disabled(inNotebook || !actions.canAdd)
+                .disabled(inNotebook || !actions.canAdd || !actions.hasWindow)
             Divider()
             Button(inNotebook ? "Insert PDF…" : "Import PDF…") {
                 if inNotebook { actions.notebook.send(.importPDF) } else { actions.library.send(.importPDF) }
             }
             .keyboardShortcut("o")
-            .disabled(!inNotebook && !actions.canAdd)
+            .disabled(!inNotebook && !(actions.canAdd && actions.hasWindow))
             Button("Export as PDF…") { actions.notebook.send(.exportPDF) }
                 .keyboardShortcut("e")
                 .disabled(!inNotebook)
@@ -89,11 +93,12 @@ struct AppCommands: Commands {
                 if inNotebook { actions.notebook.send(.find) } else { actions.library.send(.find) }
             }
             .keyboardShortcut("f")
+            .disabled(!actions.hasWindow)
         }
         CommandGroup(replacing: .sidebar) {
             Button(showsSidebar ? "Hide Sidebar" : "Show Sidebar") { showsSidebar.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
-                .disabled(inNotebook)
+                .disabled(inNotebook || !actions.hasWindow)
             Divider()
             Button("Zoom In") { actions.notebook.send(.zoomIn) }.keyboardShortcut("+").disabled(!inNotebook)
             Button("Zoom Out") { actions.notebook.send(.zoomOut) }.keyboardShortcut("-").disabled(!inNotebook)
