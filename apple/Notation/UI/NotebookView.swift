@@ -122,6 +122,7 @@ struct NotebookView: View {
                 })) {
                     if let glyph = slot.glyph { Label(slot.title, image: glyph) } else { Label(slot.title, systemImage: slot.symbol) }
                 }
+                .disabled(coverEdit != nil)
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {

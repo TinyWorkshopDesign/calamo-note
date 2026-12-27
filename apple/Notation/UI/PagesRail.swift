@@ -98,10 +98,13 @@ struct CoverThumbnail: View {
     @ObservedObject var session: NotebookSession
     @ObservedObject var thumbnails: PageThumbnails
     var width: CGFloat
+    @Environment(\.appTheme) private var theme
 
     var body: some View {
         let info = session.info
-        if info.cover.isFirstPage || Covers.design(info.cover.design) == nil && !info.cover.isPhoto, let first = info.pages.first {
+        if MiniCover.suits(info.cover, width: width), !LeonardoCover.suits(info.cover, theme: theme) {
+            MiniCover(cover: info.cover, width: width)
+        } else if info.cover.isFirstPage || Covers.design(info.cover.design) == nil && !info.cover.isPhoto, let first = info.pages.first {
             PageThumbnail(session: session, thumbnails: thumbnails, page: first)
                 .clipShape(CoverShape(size: width))
                 .overlay(CoverShape(size: width).stroke(.theme(\.line)))

@@ -18,16 +18,23 @@ GLYPHS = {
     "Folder": "folder", "FolderOpen": "folder-open", "FolderSelected": "folder-selected", "FolderFull": "folder-full",
 }
 
-for name, file in GLYPHS.items():
-    out = CATALOG / f"Glyph{name}.imageset"
+def write_set(out, file, template):
     out.mkdir(exist_ok=True)
-    shutil.copyfile(ART / f"icons/{file}.svg", out / f"Glyph{name}.svg")
+    shutil.copyfile(file, out / f"{out.stem}.svg")
     contents = {
-        "images": [{"filename": f"Glyph{name}.svg", "idiom": "universal"}],
+        "images": [{"filename": f"{out.stem}.svg", "idiom": "universal"}],
         "info": {"author": "xcode", "version": 1},
-        "properties": {"preserves-vector-representation": True, "template-rendering-intent": "template"},
+        "properties": {"preserves-vector-representation": True, "template-rendering-intent": "template" if template else "original"},
     }
     (out / "Contents.json").write_text(json.dumps(contents, indent=2) + "\n")
+
+
+for name, file in GLYPHS.items():
+    write_set(CATALOG / f"Glyph{name}.imageset", ART / f"icons/{file}.svg", template=True)
+
+# Artwork of the Leonardo theme.
+write_set(CATALOG / "LeonardoCover.imageset", ART / "covers/leonardo.svg", template=False)
+write_set(CATALOG / "LeonardoCoverMini.imageset", ART / "covers/leonardo-mini.svg", template=False)
 
 for name, file in {"light": "apple", "dark": "apple-dark", "tinted": "apple-tinted"}.items():
     shutil.copyfile(ART / f"app/{file}.png", CATALOG / f"AppIcon.appiconset/{name}.png")

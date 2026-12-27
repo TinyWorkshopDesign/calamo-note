@@ -74,7 +74,7 @@ struct LibrarySidebar: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
-        .background { Rectangle().fill(.theme(\.rail)).ignoresSafeArea() }
+        .themedScreen(\.rail)
         .onAppear { icon = .current }
         .onReceive(NotificationCenter.default.publisher(for: AppIconChoice.changed)) { _ in icon = .current }
         .navigationTitle("Library")

@@ -170,6 +170,13 @@ struct ThemedForm<Content: View>: View {
     }
 }
 
+extension View {
+    /// A page of the library, or of its side bar.
+    func themedScreen(_ role: KeyPath<Palette, UInt32> = \.background) -> some View {
+        foregroundStyle(.theme(\.ink)).background { Rectangle().fill(.theme(role)).ignoresSafeArea() }
+    }
+}
+
 /// Behind the rows of a list.
 struct ThemedRow: View {
     var body: some View { Rectangle().fill(.theme(\.rail)) }
@@ -232,7 +239,7 @@ struct ThemeChooser: View {
                             ThemeSample(palette: item.palette(isDark: true))
                         }
                     } else {
-                        ThemeSample(palette: item.palette(isDark: false))
+                        ThemeSample(palette: item.palette(isDark: false), art: item == .leonardo ? "LeonardoCoverMini" : nil)
                     }
                 }
                 .frame(height: 96)
@@ -256,6 +263,7 @@ struct ThemeChooser: View {
 /// The app in small: sidebar, title, a line of text and a button.
 private struct ThemeSample: View {
     var palette: Palette
+    var art: String?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -269,6 +277,9 @@ private struct ThemeSample: View {
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(Color(rgb: palette.background))
+            .overlay(alignment: .trailing) {
+                if let art { Image(art).resizable().aspectRatio(Covers.aspectRatio, contentMode: .fit).clipShape(CoverShape(size: 50)).frame(height: 70).padding(.trailing, 12) }
+            }
         }
         .accessibilityHidden(true)
     }

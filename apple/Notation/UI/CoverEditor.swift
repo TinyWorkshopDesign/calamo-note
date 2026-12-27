@@ -85,7 +85,7 @@ struct CoverEditor: View {
             }
             field("Motif") {
                 Menu {
-                    Picker("Motif", selection: Binding(get: { cover.design }, set: { if $0 != cover.design { edit.take($0) } })) {
+                    Picker("Motif", selection: Binding(get: { cover.design }, set: { if $0 != cover.design || cover.automatic { edit.take($0) } })) {
                         ForEach(Covers.motifs.compactMap(Covers.design)) { Text($0.name).tag($0.id) }
                         Divider()
                         ForEach(Covers.catalog.filter { !Covers.motifs.contains($0.id) }) { Text($0.name).tag($0.id) }
@@ -108,7 +108,7 @@ struct CoverEditor: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Motif")
             }
-            Button("More Styles…") { choosing = true }.frame(minHeight: 32)
+            Button("More Styles…") { choosing = true }.foregroundStyle(.theme(\.accent)).frame(minHeight: 32)
             HStack(spacing: 16) {
                 Button("Cancel", role: .cancel, action: cancel).frame(minHeight: 44).keyboardShortcut(.cancelAction)
                 Spacer()
@@ -132,9 +132,9 @@ struct CoverEditor: View {
 
     private func colors(_ design: CoverDesign) -> some View {
         let current = design.variants.first { $0.color == cover.color } ?? design.variants[0]
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], alignment: .leading, spacing: 4) {
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 0)], alignment: .leading, spacing: 4) {
             ForEach(design.variants) { v in
-                Button { edit.draft.cover.color = v.color } label: {
+                Button { (edit.draft.cover.automatic, edit.draft.cover.color) = (false, v.color) } label: {
                     Circle().fill(Color(rgba: v.rgba)).frame(width: 30, height: 30)
                         .overlay(Circle().strokeBorder(.theme(\.line)))
                         .padding(4)
