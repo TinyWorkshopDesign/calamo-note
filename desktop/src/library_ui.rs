@@ -557,6 +557,11 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
         Item::Notebook(e) => title(e),
     };
     if ui.is_rect_visible(rect) {
+        let highlighted = response.hovered() || response.context_menu_opened() || response.has_focus();
+        if highlighted || chosen == Some(true) {
+            let strength = if chosen == Some(true) { 0.18 } else { 0.09 };
+            ui.painter().rect_filled(rect.expand(6.0), 12.0, accent().gamma_multiply(strength));
+        }
         let (detail, family) = match item {
             Item::Folder(f) => {
                 folder_icon(ui, cover, &f.color, &f.symbol);
@@ -590,8 +595,8 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
                 (detail, crate::fonts::bold())
             }
         };
-        if chosen == Some(true) || response.hovered() || response.context_menu_opened() {
-            ui.painter().rect_stroke(cover.expand(3.0), 6.0, (2.0, accent()), StrokeKind::Outside);
+        if chosen == Some(true) || response.has_focus() {
+            ui.painter().rect_stroke(rect.expand(6.0), 12.0, (2.0, accent()), StrokeKind::Inside);
         }
         if let Some(on) = chosen {
             let c = cover.left_top() + vec2(16.0, 16.0);
@@ -602,7 +607,7 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
             }
         }
         line(ui, pos2(rect.left(), cover.bottom() + 8.0), CARD, &name, FontId::new(14.0, family), text);
-        line(ui, pos2(rect.left(), cover.bottom() + 27.0), CARD, &detail, FontId::proportional(12.0), text.gamma_multiply(0.6));
+        line(ui, pos2(rect.left(), cover.bottom() + 27.0), CARD, &detail, FontId::proportional(13.0), text.gamma_multiply(0.72));
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
     if app.selection.is_some() {

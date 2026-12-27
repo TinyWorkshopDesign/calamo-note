@@ -154,7 +154,7 @@ struct NotebookView: View {
                     }
                 }
                 CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset, title: title,
-                                    titleFont: fonts.interface.font(size: 24, weight: .heavy), showsRuler: tools.showsRuler,
+                                    titleFont: fonts.interface.font(size: 22, weight: .semibold), showsRuler: tools.showsRuler,
                                     shownPage: $shownPage, scrollRequest: $scrollRequest,
                                     onPencilGesture: handlePencil, onFinishedErasing: finishedErasing, onTitle: rename)
                     .onDrop(of: FileDrop.pages, delegate: PageDrop(page: { canvas.canvas?.page(near: $0) }, target: $dropPage, insert: insertDropped))

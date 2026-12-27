@@ -360,6 +360,119 @@ pub fn symbol(painter: &Painter, rect: Rect, name: &str, color: Color32) {
             painter.circle_filled(p(6.5, 12.0), 1.0 * k, color);
             painter.circle_filled(p(17.5, 12.0), 1.0 * k, color);
         }
+        "calendar" => {
+            painter.rect_stroke(rect_at(3.0, 5.0, 21.0, 21.0), 2.0 * k, stroke, egui::StrokeKind::Middle);
+            line(&[(3.0, 10.0), (21.0, 10.0)]);
+            line(&[(8.0, 2.0), (8.0, 7.0)]);
+            line(&[(16.0, 2.0), (16.0, 7.0)]);
+            painter.circle_filled(p(9.0, 15.0), 2.0 * k, color);
+        }
+        "tasks" => {
+            painter.circle_stroke(p(12.0, 12.0), 9.0 * k, stroke);
+            line(&[(7.0, 12.0), (11.0, 16.0), (17.0, 8.0)]);
+        }
+        "clock" => {
+            painter.circle_stroke(p(12.0, 12.0), 9.0 * k, stroke);
+            line(&[(12.0, 5.0), (12.0, 12.0), (17.0, 15.0)]);
+        }
+        "flag" => {
+            line(&[(5.0, 22.0), (5.0, 3.0)]);
+            fill(&[(5.0, 3.0), (20.0, 3.0), (16.0, 8.0), (5.0, 8.0)]);
+            fill(&[(5.0, 8.0), (16.0, 8.0), (20.0, 13.0), (5.0, 13.0)]);
+        }
+        "bookmark" => {
+            line(&[(5.0, 21.0), (5.0, 3.0), (19.0, 3.0), (19.0, 21.0), (12.0, 16.0), (5.0, 21.0)]);
+        }
+        "camera" => {
+            painter.rect_stroke(rect_at(2.0, 7.0, 22.0, 20.0), 2.0 * k, stroke, egui::StrokeKind::Middle);
+            painter.circle_stroke(p(12.0, 13.0), 4.0 * k, stroke);
+            fill(&[(7.0, 7.0), (9.0, 3.0), (15.0, 3.0), (17.0, 7.0)]);
+        }
+        "film" => {
+            painter.rect_stroke(rect_at(3.0, 3.0, 21.0, 21.0), 2.0 * k, stroke, egui::StrokeKind::Middle);
+            line(&[(7.0, 3.0), (7.0, 21.0)]);
+            line(&[(17.0, 3.0), (17.0, 21.0)]);
+            line(&[(3.0, 9.0), (7.0, 9.0)]);
+            line(&[(17.0, 9.0), (21.0, 9.0)]);
+            line(&[(3.0, 15.0), (7.0, 15.0)]);
+            line(&[(17.0, 15.0), (21.0, 15.0)]);
+            fill(&[(10.0, 8.0), (15.0, 12.0), (10.0, 16.0)]);
+        }
+        "computer" => {
+            painter.rect_stroke(rect_at(2.0, 4.0, 22.0, 17.0), 2.0 * k, stroke, egui::StrokeKind::Middle);
+            line(&[(12.0, 17.0), (12.0, 21.0)]);
+            line(&[(6.0, 21.0), (18.0, 21.0)]);
+        }
+        "mail" => {
+            painter.rect_stroke(rect_at(2.0, 5.0, 22.0, 19.0), 2.0 * k, stroke, egui::StrokeKind::Middle);
+            line(&[(3.0, 6.0), (12.0, 13.0), (21.0, 6.0)]);
+        }
+        "chat" => {
+            line(&[(3.0, 4.0), (21.0, 4.0), (21.0, 17.0), (11.0, 17.0), (6.0, 21.0), (6.0, 17.0), (3.0, 17.0), (3.0, 4.0)]);
+            line(&[(7.0, 9.0), (17.0, 9.0)]);
+            line(&[(7.0, 13.0), (14.0, 13.0)]);
+        }
+        "mountains" => {
+            fill(&[(1.0, 20.0), (10.0, 4.0), (19.0, 20.0)]);
+            fill(&[(12.0, 20.0), (17.0, 10.0), (23.0, 20.0)]);
+        }
+        "sun" => {
+            painter.circle_stroke(p(12.0, 12.0), 5.0 * k, stroke);
+            line(&[(12.0, 1.0), (12.0, 5.0)]);
+            line(&[(12.0, 19.0), (12.0, 23.0)]);
+            line(&[(1.0, 12.0), (5.0, 12.0)]);
+            line(&[(19.0, 12.0), (23.0, 12.0)]);
+            line(&[(4.0, 4.0), (7.0, 7.0)]);
+            line(&[(17.0, 17.0), (20.0, 20.0)]);
+            line(&[(4.0, 20.0), (7.0, 17.0)]);
+            line(&[(17.0, 7.0), (20.0, 4.0)]);
+        }
+        "weather" => {
+            painter.circle_filled(p(7.0, 13.0), 5.0 * k, color);
+            painter.circle_filled(p(12.0, 10.0), 6.0 * k, color);
+            painter.circle_filled(p(17.0, 13.0), 5.0 * k, color);
+            fill(&[(7.0, 12.0), (17.0, 12.0), (17.0, 18.0), (7.0, 18.0)]);
+        }
+        "nature" => {
+            line(&[(2.0, 22.0), (15.0, 9.0)]);
+            line(&[(5.0, 18.0), (5.0, 11.0), (9.0, 6.0), (21.0, 3.0), (19.0, 14.0), (14.0, 19.0), (7.0, 19.0)]);
+        }
+        "location" => {
+            painter.circle_stroke(p(12.0, 10.0), 7.0 * k, stroke);
+            painter.circle_filled(p(12.0, 10.0), 2.0 * k, color);
+            fill(&[(6.0, 14.0), (18.0, 14.0), (12.0, 23.0)]);
+        }
+        "car" => {
+            painter.rect_stroke(rect_at(3.0, 10.0, 21.0, 18.0), 2.0 * k, stroke, egui::StrokeKind::Middle);
+            line(&[(4.0, 10.0), (7.0, 4.0), (17.0, 4.0), (20.0, 10.0)]);
+            line(&[(6.0, 18.0), (6.0, 21.0)]);
+            line(&[(18.0, 18.0), (18.0, 21.0)]);
+            painter.circle_filled(p(7.0, 14.0), 1.5 * k, color);
+            painter.circle_filled(p(17.0, 14.0), 1.5 * k, color);
+        }
+        "coffee" => {
+            line(&[(3.0, 8.0), (17.0, 8.0), (17.0, 14.0), (14.0, 18.0), (6.0, 18.0), (3.0, 14.0), (3.0, 8.0)]);
+            line(&[(17.0, 9.0), (21.0, 9.0), (21.0, 13.0), (17.0, 14.0)]);
+            line(&[(2.0, 21.0), (19.0, 21.0)]);
+            line(&[(8.0, 2.0), (8.0, 5.0)]);
+            line(&[(13.0, 2.0), (13.0, 5.0)]);
+        }
+        "gift" => {
+            painter.rect_stroke(rect_at(4.0, 11.0, 20.0, 21.0), 2.0 * k, stroke, egui::StrokeKind::Middle);
+            painter.rect_stroke(rect_at(2.0, 7.0, 22.0, 11.0), 2.0 * k, stroke, egui::StrokeKind::Middle);
+            line(&[(12.0, 7.0), (12.0, 21.0)]);
+            painter.circle_stroke(p(9.0, 5.0), 3.0 * k, stroke);
+            painter.circle_stroke(p(15.0, 5.0), 3.0 * k, stroke);
+        }
+        "tools" => {
+            fill(&[(2.0, 19.0), (13.0, 8.0), (16.0, 11.0), (5.0, 22.0)]);
+            fill(&[(8.0, 6.0), (13.0, 2.0), (22.0, 11.0), (18.0, 15.0)]);
+        }
+        "chart" => {
+            fill(&[(3.0, 21.0), (3.0, 12.0), (7.0, 12.0), (7.0, 21.0)]);
+            fill(&[(10.0, 21.0), (10.0, 3.0), (14.0, 3.0), (14.0, 21.0)]);
+            fill(&[(17.0, 21.0), (17.0, 8.0), (21.0, 8.0), (21.0, 21.0)]);
+        }
         "archive" => {
             painter.rect_filled(rect_at(2.0, 4.0, 22.0, 8.5), 1.5 * k, color);
             painter.rect_stroke(rect_at(4.0, 10.0, 20.0, 20.0), 1.5 * k, stroke, egui::StrokeKind::Middle);

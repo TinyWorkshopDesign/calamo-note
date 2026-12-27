@@ -298,12 +298,7 @@ struct NotebookListView: View {
             }
             if !folders.isEmpty {
                 if place == .main {
-                    Text("Recent Folders")
-                        .appFont(.subheadline, weight: .semibold)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 28)
-                        .padding(.top, 18)
+                    sectionTitle("Recent Folders", symbol: "folder")
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: isPhone ? 440 : 320), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(folders) { folderCard($0) }
@@ -311,8 +306,39 @@ struct NotebookListView: View {
                 .padding(.horizontal, 28)
                 .padding(.top, place == .main ? 2 : 16)
             }
-            grid(notebooks).padding(28)
+            if place == .main, notebooks.isEmpty, selection == nil, store.missingFolder == nil, !store.listed.isEmpty {
+                // Shortcuts only. Selection and sorting still act on the current folder.
+                sectionTitle("Recents", symbol: "clock")
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 22) {
+                        ForEach(store.recents) { nb in
+                            Button { open(nb.url) } label: {
+                                NotebookCard(notebook: nb, detail: nb.info.folder)
+                                    .frame(width: isPhone ? 126 : 148)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu { notebookMenu(nb) }
+                        }
+                    }
+                    .padding(.vertical, 10)
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .contentMargins(.horizontal, 28, for: .scrollContent)
+                .padding(.bottom, 24)
+            } else {
+                grid(notebooks).padding(28)
+            }
         }
+    }
+
+    private func sectionTitle(_ title: LocalizedStringKey, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .appFont(.headline, weight: .semibold)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 28)
+            .padding(.top, 18)
     }
 
     private func grid(_ list: [NotebookSummary], isMixed: Bool = false) -> some View {
@@ -689,7 +715,7 @@ struct NotebookCard: View {
             HStack(spacing: 5) {
                 Text(notebook.title)
                     .appFont(.headline)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 if notebook.info.favorite {
                     Image(systemName: "star.fill")
                         .font(.caption)
@@ -699,7 +725,9 @@ struct NotebookCard: View {
             }
             Text(detail ?? (notebook.isLocked ? "" : "\(pages) · ") + date.formatted(date: .abbreviated, time: .shortened))
                 .appFont(.caption1)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.68))
+                .lineLimit(2)
+                .truncationMode(.middle)
         }
     }
 
@@ -715,7 +743,9 @@ struct NotebookCard: View {
                 .resizable()
                 .aspectRatio(Covers.aspectRatio, contentMode: .fit)
                 .clipShape(CoverShape(size: 200))
-                .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
+                .overlay(CoverShape(size: 200).stroke(.black.opacity(0.12), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.13), radius: 1, y: 1)
+                .shadow(color: .black.opacity(0.13), radius: 5, y: 4)
         } else {
             Group {
                 if let image = notebook.thumbnail {
