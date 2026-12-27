@@ -452,10 +452,10 @@ for Calamo Note alone in the system settings.
 - Hover (Pencil models that support it): a dot with the tool's size and color,
   or the eraser outline, follows the Pencil before it touches (can be turned off).
 
-Size presets are sizes on screen: a stroke started at 3x zoom is a third as
-wide on the page, for precise corrections (the eraser works the same way). What a finger
-writes on an iPhone has the same width on the page at any zoom, as there one always zooms in
-to write.
+On iPad and when writing with a finger on iPhone, ink width is in page points:
+the same preset gives the same line on paper at any zoom. On Mac and with a pen
+on iPhone, zooming in makes new strokes finer on paper. The eraser keeps its
+screen size.
 Pencil grain scales with the stroke width.
 
 All width and opacity curves are in `core/notation-core/src/ink.rs`.

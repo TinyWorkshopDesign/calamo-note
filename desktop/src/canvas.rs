@@ -6,7 +6,7 @@ use crate::gfx::{Draw, Gfx, GpuMesh, Place};
 use crate::tools::{Kind, TextStyle, Tools};
 use notation_core::geometry::Affine;
 use notation_core::notebook::{HANDLE_RADIUS, PageInfo, ROTATE_HANDLE_OFFSET, SELECTION_PADDING};
-use notation_core::{Color, Eraser, Mesh, Notebook, RawSample, StrokeStyle, TextBox, TextFrame, mesh};
+use notation_core::{Color, Eraser, Mesh, Notebook, RawSample, TextBox, TextFrame, mesh};
 use crate::pdf::{self, PageKey};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -435,13 +435,6 @@ impl Canvas {
         ((x - self.view.x) / self.view.scale - f.x, (y - self.view.y) / self.view.scale - f.y)
     }
 
-    /// Sizes are those on screen: zoomed in, strokes are finer on the page.
-    fn style(&self, tools: &Tools) -> Option<StrokeStyle> {
-        let mut style = tools.ink()?;
-        style.width /= self.zoom();
-        Some(style)
-    }
-
     fn sample(&self, page: usize, t: &Touch) -> RawSample {
         let (x, y) = self.on_page(page, t.x, t.y);
         let pressure = t.pressure.unwrap_or(MOUSE_PRESSURE);
@@ -498,7 +491,7 @@ impl Canvas {
             return self.write_at(page, p, &tools.text, t.time);
         }
         self.finish_text(t.time);
-        let style = if t.source == Source::Eraser { None } else { self.style(tools) };
+        let style = if t.source == Source::Eraser { None } else { tools.ink() };
         let gesture = if t.source != Source::Eraser && tools.kind == Kind::Lasso {
             let p = self.on_page(page, t.x, t.y);
             match self.grab(page, p) {
@@ -1180,7 +1173,7 @@ impl Canvas {
         let (x, y) = self.on_page(page, t.x, t.y);
         let mut m = Mesh::new();
         let point = self.pixels / self.view.scale;
-        match self.style(tools).filter(|_| t.source != Source::Eraser) {
+        match tools.ink().filter(|_| t.source != Source::Eraser) {
             Some(style) => m.disc(x, y, (style.width * 0.5).max(point), notation_core::Color(style.color.0 & 0xFFFFFF00 | 0x99).packed_le()),
             None => m.ring(x, y, tools.eraser() * point, 1.5 * point, notation_core::Color(0x5A5A5EFF).packed_le()),
         }
@@ -1269,6 +1262,23 @@ mod tests {
         for i in 0..fingers {
             c.release(at(Source::Finger(i), 300.0, 300.0, time + 0.1));
         }
+    }
+
+    #[test]
+    fn ink_has_the_same_page_width_at_different_zooms() {
+        let measure = |zoom| {
+            let (dir, mut c) = canvas("ink-zoom");
+            c.zoom_by(zoom, (350.0, 300.0));
+            line(&mut c, Source::Mouse, &Tools::default(), (200.0, 300.0), (500.0, 300.0), 1.0);
+            c.release(at(Source::Mouse, 500.0, 300.0, 1.2));
+            let ink = strokes(&mut c);
+            assert!(!ink.is_empty());
+            let ys = || ink.iter().map(|v| v[1]);
+            std::fs::remove_dir_all(dir).unwrap();
+            ys().fold(f32::NEG_INFINITY, f32::max) - ys().fold(f32::INFINITY, f32::min)
+        };
+        let (a, b) = (measure(1.0), measure(3.0));
+        assert!(a > 0.0 && (a - b).abs() < 0.01, "{a} vs {b}");
     }
 
     #[test]

@@ -287,7 +287,14 @@ struct ToolPanel<Extras: View>: View {
         } label: {
             BarIcon(symbol: slot.symbol, width: toolWidth)
                 .symbolVariant(selected ? .fill : .none)
-                .opacity(selected ? 1 : 0.6)
+                .opacity(selected ? 1 : 0.7)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.16))
+                            .padding(3)
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     if slot.hasColor || selected {
                         Capsule()
@@ -387,7 +394,7 @@ struct ToolPanel<Extras: View>: View {
                 Circle()
                     .fill(.primary.opacity(selected ? 0.22 : 0.08))
                     .overlay { Circle().fill(.primary).frame(width: dot(size), height: dot(size)) }
-                    .overlay(Circle().strokeBorder(.primary, lineWidth: selected ? 1.5 : 0))
+                    .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: selected ? 2 : 0))
                     .frame(width: 28, height: 28)
                     .frame(width: swatchWidth, height: BarMetrics.row)
                     .contentShape(Rectangle())
@@ -407,6 +414,7 @@ struct ToolPanel<Extras: View>: View {
                 .frame(width: 280)
                 .presentationCompactAdaptation(.popover)
             }
+            .help(selected ? loc("Edit Size") : loc("\(decimal(size)) points"))
             .accessibilityLabel(loc("Size \(i + 1), \(decimal(size)) points"))
             .accessibilityAddTraits(selected ? .isSelected : [])
         }

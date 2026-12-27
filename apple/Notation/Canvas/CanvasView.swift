@@ -207,6 +207,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// The same in the view, also outside the pages.
     private var pointer: CGPoint?
     private weak var activeTouch: UITouch?
+    private var fingerShortcuts: [UIGestureRecognizer] = []
     private var touchBeganAt: TimeInterval = 0
     /// A second finger this soon after the first one means scrolling, not writing.
     private static let secondFingerDelay: TimeInterval = 0.3
@@ -294,6 +295,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             let tap = UITapGestureRecognizer(target: self, action: action)
             tap.numberOfTouchesRequired = count
             tap.allowedTouchTypes = fingers
+            fingerShortcuts.append(tap)
             scrollView.addGestureRecognizer(tap)
         }
 
@@ -301,6 +303,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         touch.cancelsTouchesInView = false
         // The Pencil and the mouse go to the content view.
         touch.allowedTouchTypes = fingers
+        fingerShortcuts.append(touch)
         scrollView.addGestureRecognizer(touch)
 
         // Imported pages are turned with two fingers, or from the menu of a right
@@ -311,6 +314,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         turn.delegate = self
         // On the Mac only from the menu: a pinch on the trackpad easily turns too.
         turn.isEnabled = !isMac
+        if !isMac { fingerShortcuts.append(turn) }
         scrollView.addGestureRecognizer(turn)
         let click = UITapGestureRecognizer(target: self, action: #selector(secondaryClick(_:)))
         click.buttonMaskRequired = .secondary
@@ -1429,12 +1433,16 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     fileprivate func inputBegan(_ touches: Set<UITouch>, _ event: UIEvent?) {
         if touches.contains(where: { $0.type == .pencil || $0.type == .direct }) { PointerDevice.shared.otherWasUsed() }
-        if touches.contains(where: { $0.type == .pencil }) { PencilSettings.pencilWasUsed() }
-        if touches.contains(where: { $0.type == .direct }), fingersDown(event) > 1 {
+        // A batch can include the tip and multiple palm contacts in any order.
+        let pencil = touches.first { $0.type == .pencil }
+        if pencil != nil {
+            PencilSettings.pencilWasUsed()
+            if activeTouch?.type == .direct { abandonGesture() }
+        } else if touches.contains(where: { $0.type == .direct }), fingersDown(event) > 1 {
             if let t = activeTouch, t.type == .direct, (touches.first?.timestamp ?? 0) - touchBeganAt < Self.secondFingerDelay { abandonGesture() }
             return
         }
-        guard activeTouch == nil, let session, let t = touches.first(where: accepts), event?.buttonMask.contains(.secondary) != true else { return }
+        guard activeTouch == nil, let session, let t = pencil ?? touches.first(where: accepts), event?.buttonMask.contains(.secondary) != true else { return }
         if let editor, t.view?.isDescendant(of: editor) == true { return }
         if isMac { becomeFirstResponder() }
         delegate?.canvasViewWasTouched(self)
@@ -1468,6 +1476,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         touchBeganAt = t.timestamp
         // A resting palm or finger must not scroll the page while the Pencil is down.
         // After a finger, a second one still can for a moment (see `ingest`).
+        if t.type == .pencil {
+            for shortcut in fingerShortcuts { shortcut.isEnabled = false }
+        }
         if t.type != .direct { setScrolling(false) }
         ruler.isMovable = false
         ingest(t, event)
@@ -1482,7 +1493,15 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         event?.touches(for: contentView)?.filter { $0.type == .direct && $0.phase != .ended && $0.phase != .cancelled }.count ?? 0
     }
 
-    /// What the first of two fingers did before the other came is taken back.
+    private func releaseInput() {
+        gesture = nil
+        activeTouch = nil
+        setScrolling(true)
+        for shortcut in fingerShortcuts where !shortcut.isEnabled { shortcut.isEnabled = true }
+        ruler.isMovable = true
+    }
+
+    /// Take back a finger gesture interrupted by a second finger or the Pencil.
     private func abandonGesture() {
         guard let session else { return }
         switch gesture {
@@ -1509,18 +1528,15 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             draggedText = nil
         }
         click = nil
-        gesture = nil
-        activeTouch = nil
-        ruler.isMovable = true
+        releaseInput()
         session.refreshInfo()
         pages = session.info.pages
         render()
     }
 
     /// Style of the ink a tool leaves at this zoom; nil for tools without ink.
-    /// Presets are sizes on screen: zoomed in, the stroke is finer on the page, so
-    /// details can be corrected precisely. Not with a finger on an iPhone: there one always
-    /// zooms in to write, each time by another amount, and lines would all be different.
+    /// iPad and finger input on iPhone use page widths. Mac and pen input on
+    /// iPhone keep a constant screen width for fine corrections.
     private func inkStyle(_ tool: ToolSelection, finger: Bool = false) -> InkStyle? {
         var style: InkStyle
         switch tool.kind {
@@ -1529,7 +1545,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         case .highlighter: style = tool.highlighterStyle
         case .eraser, .lasso, .text, .select: return nil
         }
-        if !(isPhone && finger) { style.width /= Float(scrollView.zoomScale / fitZoom) }
+        if isMac || (isPhone && !finger) { style.width /= Float(scrollView.zoomScale / fitZoom) }
         return style
     }
 
@@ -1632,10 +1648,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         case nil:
             break
         }
-        gesture = nil
-        activeTouch = nil
-        setScrolling(true)
-        ruler.isMovable = true
+        releaseInput()
         session.didEdit()
         pages = session.info.pages
         render()
