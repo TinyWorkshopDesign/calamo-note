@@ -177,6 +177,10 @@ pub fn uuid() -> String {
 }
 
 impl Config {
+    pub fn recovery_dir(&self) -> PathBuf {
+        self.dir.join("recovery")
+    }
+
     /// `dir`: another place than the usual one.
     pub fn open(dir: Option<PathBuf>) -> io::Result<Config> {
         Config::open_on(&this_machine(), dir)

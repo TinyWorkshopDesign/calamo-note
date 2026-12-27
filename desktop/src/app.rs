@@ -311,7 +311,7 @@ impl App {
             self.error = Some(tr_args("This folder can not be used: %@", &[&e.to_string()]));
             return;
         }
-        self.close();
+        if !self.close() { return; }
         self.copying = Some((0, self.movable()));
         let (device, tell, wake) = (self.config.settings.device.clone(), self.tasks.0.clone(), self.wake.clone());
         std::thread::spawn(move || {
@@ -374,7 +374,7 @@ impl App {
             return;
         }
         if self.canvas.as_ref().is_some_and(|c| c.is_secure()) {
-            self.close();
+            self.close_for_lock(true);
         }
         secure::lock();
         self.form = Default::default();
@@ -648,8 +648,12 @@ impl App {
         }
     }
 
-    fn show(&mut self, notebook: Notebook) {
-        self.close();
+    fn show(&mut self, mut notebook: Notebook) {
+        if !self.close() { return; }
+        if let Err(e) = notebook.secure_recovery(&self.config.recovery_dir(), false) {
+            self.error = Some(e.to_string());
+            return;
+        }
         self.note_opened(&notebook.dir().to_owned());
         let mut canvas = Canvas::new(notebook);
         canvas.documents = Some(self.documents.0.clone());
@@ -669,35 +673,46 @@ impl App {
     }
 
     /// Back to the list.
-    pub fn close(&mut self) {
+    pub fn close(&mut self) -> bool {
+        self.close_for_lock(false)
+    }
+
+    fn close_for_lock(&mut self, locking: bool) -> bool {
+        if let Some(c) = &mut self.canvas {
+            if !c.prepare_close(self.time) {
+                if !locking || !c.is_secure() { return false; }
+                if let Err(e) = c.notebook.secure_recovery(&self.config.recovery_dir(), true) {
+                    c.error = Some(e.to_string());
+                }
+            }
+        }
         self.menu = None;
         self.renaming = None;
         self.routes.clear();
         self.pages_shown = false;
         self.paper_sheet = None;
         if let Some(mut c) = self.canvas.take() {
-            c.finish_text(self.time);
-            c.clear_selection();
-            c.save();
             self.error = c.error.take().or(self.error.take());
             let _ = self.jobs.send(Job::Look);
             let _ = self.documents.0.send(crate::pdf::Job::Close);
             // Secure notes lock when one is closed, but not among the others in their list:
             // the password would be asked for each.
-            if c.is_secure() && self.place != Place::Secure {
+            if !locking && c.is_secure() && self.place != Place::Secure {
                 drop(c);
                 self.lock();
             }
         }
+        true
     }
 
     /// Writes everything before leaving.
-    pub fn quit(&mut self) {
-        self.close();
+    pub fn quit(&mut self) -> bool {
+        if !self.close() { return false; }
         self.save_settings();
         if let Some(giver) = self.icon_giver.take() {
             let _ = giver.join();
         }
+        true
     }
 
     // MARK: - Pointers
@@ -934,7 +949,7 @@ impl App {
     fn shortcut(&mut self, key: Key) -> bool {
         let (ctrl, shift, time) = (self.modifiers.ctrl, self.modifiers.shift, self.time);
         if ctrl && key == Key::Comma && self.config.settings.library.is_some() {
-            self.close();
+            if !self.close() { return true; }
             self.settings = Some(settings::View::default());
             return true;
         }
@@ -1044,7 +1059,7 @@ impl App {
             (true, Key::Plus | Key::Equals) => c.zoom_by(1.25, c.middle()),
             (true, Key::Minus) => c.zoom_by(0.8, c.middle()),
             (true, Key::Num0) => c.show_whole_width(),
-            (true, Key::W) => self.close(),
+            (true, Key::W) => { self.close(); }
             (false, Key::ArrowDown) => c.pan(0.0, -60.0 * self.pixels),
             (false, Key::ArrowUp) => c.pan(0.0, 60.0 * self.pixels),
             (false, Key::ArrowLeft) => c.pan(60.0 * self.pixels, 0.0),

@@ -250,7 +250,7 @@ impl ApplicationHandler for Shell {
         match event {
             WindowEvent::CloseRequested => {
                 if let Some(s) = &mut self.shown {
-                    s.app.quit();
+                    if !s.app.quit() { return s.window.request_redraw(); }
                 }
                 return events.exit();
             }

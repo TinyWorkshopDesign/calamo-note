@@ -337,6 +337,59 @@ impl Notebook {
         Ok(())
     }
 
+    /// Local encrypted fallback for an automatic lock while the library is unavailable.
+    /// No clear listing or key is stored with the operations.
+    pub fn secure_recovery(&mut self, root: &Path, saving: bool) -> io::Result<()> {
+        use std::fs;
+        use std::sync::{LazyLock, Mutex};
+        use zeroize::Zeroizing;
+        static MEMORY: LazyLock<Mutex<HashMap<PathBuf, Vec<u8>>>> = LazyLock::new(Default::default);
+        let Some(key) = &self.key else { return Ok(()) };
+        let about = format!("recovery:{}:{}:{}", self.manifest.id, self.manifest.created, self.device);
+        let name: String = about.bytes().map(|b| format!("{b:02x}")).collect();
+        let file = root.join(name);
+        let mut fallback = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+        if saving {
+            if self.pending.is_empty() { return Ok(()) }
+            let bytes = Zeroizing::new(serde_json::to_vec(&self.pending)?);
+            let sealed = key.seal(&bytes, &about)?;
+            if let Err(e) = store::replace(&file, &mut sealed.as_slice()) {
+                // Even a full local disk must not leave the screen unlocked.
+                fallback.insert(file, sealed);
+                return Err(e);
+            }
+            fallback.remove(&file);
+            return Ok(());
+        }
+        let sealed = match fallback.get(&file) {
+            Some(data) => data.clone(),
+            None => match fs::read(&file) {
+                Ok(data) => data,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e),
+            },
+        };
+        let bytes = key.open(&sealed, &about).ok_or_else(|| invalid("could not restore pending edits"))?;
+        let mut ops: Vec<Op> = serde_json::from_slice(&bytes)?;
+        // A failed sync to disk may have written some complete lines already.
+        let known: HashMap<_, _> = self.ops.iter().filter(|o| o.device == self.device).map(|o| (o.lamport, o)).collect();
+        if ops.iter().any(|o| o.device != self.device || known.get(&o.lamport).is_some_and(|old| *old != o)) {
+            return Err(invalid("pending edits conflict with this notebook"));
+        }
+        ops.retain(|o| !known.contains_key(&o.lamport));
+        if !ops.is_empty() {
+            if !self.dir.is_dir() { return Err(invalid("notebook is unavailable")) }
+            store::append_ops_with(&self.dir, &self.device, &ops, Some(key))?;
+            self.reload()?;
+            if !ops.iter().all(|op| self.ops.contains(op)) {
+                return Err(invalid("pending edits could not be verified"));
+            }
+        }
+        if file.try_exists()? { fs::remove_file(&file)?; }
+        fallback.remove(&file);
+        Ok(())
+    }
+
     pub fn has_pending(&self) -> bool {
         !self.pending.is_empty()
     }

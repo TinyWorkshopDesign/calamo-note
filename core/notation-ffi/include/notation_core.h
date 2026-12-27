@@ -151,6 +151,7 @@ NtBytes *nt_asset_read(const char *package, const char *path);
 void nt_bytes_free(NtBytes *bytes);
 bool nt_asset_add(const char *package, const char *path, const char *source);
 int32_t nt_notebook_reload(NtNotebook *nb);   // 1 changed, 0 unchanged, -1 error
+bool nt_notebook_secure_recovery(NtNotebook *nb, const char *root, bool saving);
 int32_t nt_notebook_flush(NtNotebook *nb);    // 0 ok, -1 error
 bool nt_notebook_has_pending(const NtNotebook *nb);
 uint64_t nt_notebook_revision(const NtNotebook *nb);

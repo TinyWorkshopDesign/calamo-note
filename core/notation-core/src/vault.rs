@@ -57,7 +57,7 @@ impl Key {
     }
 
     /// Random nonce, then the encrypted text. `about` is not in it but has to be the same to open it.
-    fn seal(&self, text: &[u8], about: &str) -> io::Result<Vec<u8>> {
+    pub(crate) fn seal(&self, text: &[u8], about: &str) -> io::Result<Vec<u8>> {
         let mut nonce = [0; NONCE];
         fill(&mut nonce)?;
         let mut out = nonce.to_vec();
@@ -65,7 +65,7 @@ impl Key {
         Ok(out)
     }
 
-    fn open(&self, sealed: &[u8], about: &str) -> Option<Zeroizing<Vec<u8>>> {
+    pub(crate) fn open(&self, sealed: &[u8], about: &str) -> Option<Zeroizing<Vec<u8>>> {
         let (nonce, text) = sealed.split_at_checked(NONCE)?;
         self.decrypt(nonce.try_into().ok()?, text, about)
     }

@@ -111,7 +111,7 @@ struct RootView: View {
         }
         .fullScreenCover(item: $session) { s in
             NotebookView(session: s) {
-                s.close()
+                guard s.close() else { return }
                 session = nil
                 // Locked again as soon as the note is closed, but not among the others in
                 // their list: the password would be asked for each.
@@ -122,7 +122,7 @@ struct RootView: View {
         .onReceive(store.asksToOpen) { url in
             Task {
                 if session?.url == url { return }
-                await clearScreen()
+                guard await clearScreen() else { return }
                 open(url)
             }
         }
@@ -318,7 +318,8 @@ struct RootView: View {
         }
         .onReceive(store.locking) {
             guard let open = session, open.isSecure else { return }
-            open.close()
+            guard open.close(locking: true) else { return }
+            if open.core.hasPending { store.lastError = open.lastError }
             // Nothing of it is seen going away.
             var still = Transaction()
             still.disablesAnimations = true
@@ -446,7 +447,7 @@ struct RootView: View {
     /// Notebooks of the library are opened, others can be added; PDFs become notebooks.
     private func openFiles(_ files: [OpenedFile]) async {
         if files.count == 1, let own = store.own(files[0].url), own == session?.url { return }
-        await clearScreen()
+        guard await clearScreen() else { return }
         guard store.missingFolder == nil else {
             openError = loc("The folder of your notebooks is not available now.")
             return
@@ -469,20 +470,30 @@ struct RootView: View {
     }
 
     /// Closes the open notebook and what is over the list, and waits until it is gone.
-    private func clearScreen() async {
+    private func clearScreen() async -> Bool {
         if let open = session {
-            open.close()
+            guard open.close() else { return false }
             session = nil
             if open.isSecure { store.lock() } else { store.refresh() }
         }
         AppActions.shared.library.send(.closeSheets)
         let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
-        repeat { try? await Task.sleep(for: .milliseconds(100)) } while windows.contains { $0.rootViewController?.presentedViewController != nil }
+        let deadline = ContinuousClock.now + .seconds(3)
+        repeat {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
+            // Another request may have opened a notebook during dismissal.
+            guard session == nil else { return false }
+            if !windows.contains(where: { $0.rootViewController?.presentedViewController != nil }) { return true }
+        } while ContinuousClock.now < deadline
+        openError = loc("The notebook could not be opened.")
+        return false
     }
 
     private func open(_ url: URL) { open(url, at: nil) }
 
     private func open(_ url: URL, at found: FoundText?) {
+        // An asynchronous import must never replace a newer editing session.
+        guard session == nil else { return }
         // Asked for over the folder it is in.
         if let closed = store.locked.first(where: { $0.url == url }), !store.isOpen(closed) {
             (foundLocked, toUnlock) = (found, closed)

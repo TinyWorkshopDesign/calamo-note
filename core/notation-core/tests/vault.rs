@@ -395,3 +395,51 @@ fn protecting_asks_for_no_password() {
     vault::lock_all();
     assert_eq!(vault::unlock_with(&old.to_string(), "pw").unwrap(), id);
 }
+
+#[test]
+fn pending_edits_survive_a_lock_and_are_recovered_only_once() {
+    let (_guard, dir) = start("recovery");
+    let (book, local) = (dir.join("book"), dir.join("local"));
+    let id = vault::create("password").unwrap();
+    let mut nb = secure(&id, &book, "book", "Title");
+    write(&mut nb, "pending text");
+    fs::rename(&book, dir.join("away")).unwrap();
+    assert!(nb.flush().is_err());
+    nb.secure_recovery(&local, true).unwrap();
+    assert!(!contains(&all_bytes(&local), "pending text"));
+    drop(nb);
+    vault::lock_all();
+    fs::rename(dir.join("away"), &book).unwrap();
+    assert!(Notebook::open(&book, "deviceA").is_err());
+    vault::unlock(&book, "password").unwrap();
+    let mut nb = Notebook::open(&book, "deviceA").unwrap();
+    let file = fs::read_dir(&local).unwrap().next().unwrap().unwrap().path();
+    let sealed = fs::read(&file).unwrap();
+    nb.secure_recovery(&local, false).unwrap();
+    assert_eq!(nb.info().pages[0].texts.len(), 1);
+    let before = all_bytes(&book);
+    fs::write(&file, sealed).unwrap();
+    nb.secure_recovery(&local, false).unwrap();
+    assert_eq!(all_bytes(&book), before);
+    assert!(!file.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unwritable_recovery_folder_keeps_the_sealed_edits_in_memory() {
+    let (_guard, dir) = start("recovery-memory");
+    let (book, local) = (dir.join("book"), dir.join("local"));
+    let id = vault::create("password").unwrap();
+    let mut nb = secure(&id, &book, "book", "Title");
+    write(&mut nb, "still pending");
+    fs::write(&local, "not a directory").unwrap();
+    assert!(nb.secure_recovery(&local, true).is_err());
+    drop(nb);
+    vault::lock_all();
+    fs::remove_file(&local).unwrap();
+    vault::unlock(&book, "password").unwrap();
+    let mut nb = Notebook::open(&book, "deviceA").unwrap();
+    nb.secure_recovery(&local, false).unwrap();
+    assert_eq!(nb.info().pages[0].texts.len(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}

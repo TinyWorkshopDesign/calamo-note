@@ -58,7 +58,16 @@ final class NotebookSession: NSObject, ObservableObject {
             result = Result { try CoreNotebook.open(at: url, device: DeviceIdentity.id) }
         }
         if let error { throw error }
-        return NotebookSession(url: url, core: try result.get())
+        let core = try result.get()
+        if Core.isSecure(url) {
+            var failure: Error?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forMerging, error: &error) { _ in
+                do { try core.secureRecovery(saving: false) } catch { failure = error }
+            }
+            if let error { throw error }
+            if let failure { throw failure }
+        }
+        return NotebookSession(url: url, core: core)
     }
 
     private init(url: URL, core: CoreNotebook) {
@@ -83,20 +92,27 @@ final class NotebookSession: NSObject, ObservableObject {
         }
     }
 
-    func close() {
-        guard isOpen else { return }
+    func close(locking: Bool = false) -> Bool {
+        guard isOpen else { return true }
         textEditing?.finishText()
         flush()
-        readWriting()
+        if core.hasPending {
+            guard locking && isSecure else { return false }
+            // The screen must still lock even when the library is offline.
+            do { try core.secureRecovery(saving: true) }
+            catch { lastError = error.localizedDescription }
+        }
+        if !isSecure { readWriting() }
         isOpen = false
         watch?.invalidate()
         NSFileCoordinator.removeFilePresenter(self)
+        return true
     }
 
     /// Reads what was written, so that searches find it at once.
     private func readWriting() {
         let written = info.pages.filter { $0.ink != 0 && $0.ink != inkBefore[$0.id] }.map { ($0, core.inkLines($0.id)) }
-        guard !written.isEmpty, !isSecure else { return }
+        guard !written.isEmpty else { return }
         let id = info.id
         Task.detached(priority: .utility) {
             for (page, lines) in written { _ = await HandwritingReader.shared.read(page, lines: lines, of: id) }
