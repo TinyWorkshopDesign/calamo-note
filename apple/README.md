@@ -359,6 +359,7 @@ for Calamo Note alone in the system settings.
 | `-showOptions YES` | open the options of the selected tool |
 | `-showRuler <degrees>` | lay the ruler on the page at that angle |
 | `-testRulerInk YES` | with `-showRuler`: draw shaky strokes along its edges, and one away from it |
+| `-testPencil YES` | draw a sheet of pencil lines: pressures, sizes, small writing, leans and crossings |
 | `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
 
 ## Bars
@@ -425,7 +426,11 @@ for Calamo Note alone in the system settings.
   (strong pressure and tilt response, tapered ends).
 - Pencil: graphite on a procedural paper tooth (`Canvas/PaperTexture.swift`,
   fixed to the page). Pressure sets coverage: light strokes only catch the
-  tooth's peaks, firm strokes fill the valleys; edges thin out. Below normal
+  tooth's peaks, firm strokes fill the valleys. The tooth shades the line without
+  breaking it, over an even film, and both fade out from the centre to the edges.
+  The centre line of a stroke is nearer than its edges (`SOFT_LAYERS` in the core), so
+  that where it meets itself the darker part stays. The shader is the same in
+  `desktop/src/ink.wgsl`: change both. Below normal
   writing angles the lead touches with an ellipse elongated in the lean
   direction (azimuth), so shading is wide across the lean, narrower along it,
   and lighter.

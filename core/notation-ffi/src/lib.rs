@@ -11,6 +11,7 @@
 
 use notation_core::cover::{self, Cover, CoverImage};
 use notation_core::geometry::Affine;
+use notation_core::ink::StrokeBuilder;
 use notation_core::library;
 use notation_core::vault;
 use zeroize::Zeroize;
@@ -1127,6 +1128,18 @@ pub unsafe extern "C" fn nt_selection_texts(nb: *const NtNotebook) -> *mut c_cha
 pub unsafe extern "C" fn nt_polyline_mesh(xy: *const f32, count: usize, width: f32, dash: f32, gap: f32, color: u32) -> *mut NtMesh {
     let mut m = Mesh::new();
     m.dashed_polyline(&points_arg(xy, count), width, dash, gap, Color(color).packed_le());
+    out_mesh(m)
+}
+
+/// A stroke that belongs to no notebook, as it would be drawn on a page (samples of a tool).
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_mesh(s: *const NtSample, count: usize, look: NtStyle) -> *mut NtMesh {
+    let mut b = StrokeBuilder::new();
+    for s in samples(s, count) {
+        b.add(&s);
+    }
+    let mut m = mesh::tessellate_stroke(&b.finish(), &style(look));
+    m.set_layer(mesh::LAYER_PEN);
     out_mesh(m)
 }
 

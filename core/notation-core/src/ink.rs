@@ -76,6 +76,10 @@ pub fn pencil_shade(altitude: f32) -> f32 {
 pub const PENCIL_MAJOR: f32 = 6.0;
 pub const PENCIL_MINOR: f32 = 1.0;
 
+/// Extra width of what is drawn of a pencil line, for its soft edges: the shader fades
+/// them out, so the line looks as wide as `radius`, which is still what is touched.
+pub const PENCIL_SOFT_EDGE: f32 = 1.15;
+
 /// Upper bound of the half width for any point of a stroke with this style.
 pub fn max_radius(style: &StrokeStyle) -> f32 {
     let w = style.width;
@@ -85,7 +89,7 @@ pub fn max_radius(style: &StrokeStyle) -> f32 {
         Tool::Ballpoint => w * 1.1 * 1.15,
         Tool::Fountain => w * 1.2 * 1.25,
         Tool::Brush => w * 2.12 * 2.0,
-        Tool::Pencil => w * 1.55 * (1.0 + PENCIL_MAJOR),
+        Tool::Pencil => w * 1.55 * PENCIL_SOFT_EDGE * (1.0 + PENCIL_MAJOR),
     }
 }
 
@@ -109,10 +113,11 @@ pub fn material(style: &StrokeStyle) -> u32 {
 pub const PENCIL_REFERENCE_WIDTH: f32 = 2.4;
 
 /// Texture detail scale for the shader: pencil grain is proportional to the
-/// stroke width (clamped), so a thin line drawn zoomed in stays continuous.
+/// stroke width (clamped), so a thin line drawn zoomed in stays continuous and
+/// the grain of a thick one stays fine.
 pub fn texture_scale(style: &StrokeStyle) -> f32 {
     match style.tool {
-        Tool::Pencil => (style.width / PENCIL_REFERENCE_WIDTH).clamp(0.1, 4.0),
+        Tool::Pencil => (style.width / PENCIL_REFERENCE_WIDTH).clamp(0.1, 1.5),
         _ => 1.0,
     }
 }
@@ -146,6 +151,7 @@ pub fn profile(points: &[InkPoint], style: &StrokeStyle) -> Vec<(f32, f32, f32, 
             // that ellipse measured across the direction of motion: shading
             // sideways to the lean is wide, along it narrower.
             for i in 0..n {
+                out[i].2 *= PENCIL_SOFT_EDGE;
                 let shade = pencil_shade(points[i].altitude);
                 if shade <= 0.0 {
                     continue;

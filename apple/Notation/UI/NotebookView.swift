@@ -1283,6 +1283,9 @@ struct CanvasRepresentable: UIViewRepresentable {
         if UserDefaults.standard.bool(forKey: "selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak canvas] in canvas?.drawSelfTest() }
         }
+        if UserDefaults.standard.bool(forKey: "testPencil") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak canvas] in canvas?.drawPencilTest() }
+        }
         return canvas
     }
 
@@ -1497,11 +1500,14 @@ struct SizePreview: View {
                         .frame(width: width * 2, height: width * 2)
                 } else {
                     let rgba = tools.colors.indices.contains(tools.colorIndex) ? tools.colors[tools.colorIndex] : 0x333333FF
-                    let opacity = tools.kind == .pencil ? 0.8 : 1.0
-                    Wave()
-                        .stroke(Color(rgba: rgba).opacity(opacity),
-                                style: StrokeStyle(lineWidth: width * scale, lineCap: tools.kind == .highlighter ? .butt : .round, lineJoin: .round))
-                        .frame(width: 180, height: 50)
+                    if tools.kind == .pencil {
+                        PencilSample(style: InkStyle(tool: .pencil, color: rgba, width: Float(width)), scale: scale)
+                    } else {
+                        Wave()
+                            .stroke(Color(rgba: rgba),
+                                    style: StrokeStyle(lineWidth: width * scale, lineCap: tools.kind == .highlighter ? .butt : .round, lineJoin: .round))
+                            .frame(width: 180, height: 50)
+                    }
                 }
             }
             .frame(width: 220, height: max(70, tools.kind == .eraser ? width * 2 + 16 : width * scale + 40))
@@ -1520,6 +1526,32 @@ struct Wave: Shape {
                    control1: CGPoint(x: r.minX + r.width * 0.35, y: r.minY),
                    control2: CGPoint(x: r.minX + r.width * 0.65, y: r.maxY))
         return p
+    }
+}
+
+/// Graphite as on the page, drawn by the same renderer: light, then firmer.
+private struct PencilSample: View {
+    var style: InkStyle
+    /// Screen points per page point.
+    var scale: CGFloat
+    @Environment(\.displayScale) private var displayScale
+
+    private static let size = CGSize(width: 220, height: 110)
+
+    var body: some View {
+        if let image {
+            Image(decorative: image, scale: displayScale).frame(width: Self.size.width, height: 50)
+        }
+    }
+
+    private var image: CGImage? {
+        let page = CGSize(width: Self.size.width / scale, height: Self.size.height / scale)
+        let samples = (0...120).map { i in
+            let u = Double(i) / 120
+            return InkSample(x: Float(page.width * (0.1 + 0.8 * u)), y: Float(page.height * (0.5 - 0.12 * sin(u * 2 * .pi))),
+                             pressure: Float(0.03 + 0.25 * u), altitude: 1.1, azimuth: 0, timestamp: u)
+        }
+        return Thumbnails.shared.sample(samples, style: style, size: page, scale: scale * displayScale)
     }
 }
 

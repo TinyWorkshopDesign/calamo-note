@@ -897,3 +897,34 @@ fn writing_is_split_in_lines_and_its_key_follows_it() {
     nb.flush().unwrap();
     assert_eq!(Notebook::open(&dir, "b").unwrap().info().pages[0].ink, ink);
 }
+
+/// Nothing changes on the page when the Pencil lifts: the line that was being drawn is the one kept.
+#[test]
+fn pencil_looks_the_same_live_and_saved() {
+    let dir = temp_dir("pencil-live");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb1", "Sketch", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    assert!(nb.begin_stroke(&page, StrokeStyle::new(Tool::Pencil, Color(0x38383cff), 2.4)));
+    let samples: Vec<RawSample> = (0..120)
+        .map(|i| {
+            let u = i as f32 / 119.0;
+            // From light to firm, and from upright to leaning.
+            RawSample { x: 50.0 + u * 200.0, y: 100.0 + 9.0 * (u * 20.0).sin(), pressure: 0.01 + 0.4 * u, altitude: 1.2 - 0.9 * u, azimuth: 0.6, timestamp: 1.0 + i as f64 / 240.0 }
+        })
+        .collect();
+    nb.add_samples(&samples);
+    let live = nb.active_mesh();
+    nb.end_stroke().unwrap();
+    let same = |a: &notation_core::mesh::Mesh, b: &notation_core::mesh::Mesh| {
+        assert_eq!(a.indices, b.indices);
+        for (v, w) in a.vertices.iter().zip(&b.vertices) {
+            assert!((v.x - w.x).abs() < 0.05 && (v.y - w.y).abs() < 0.05, "{v:?} {w:?}");
+            assert_eq!((v.edge, v.material, v.texture_scale), (w.edge, w.material, w.texture_scale));
+            assert!((v.color >> 24).abs_diff(w.color >> 24) <= 2, "{v:?} {w:?}");
+        }
+    };
+    let kept = nb.page_mesh(&page);
+    same(&live, &kept);
+    nb.flush().unwrap();
+    same(&kept, &Notebook::open(&dir, "deviceA").unwrap().page_mesh(&page));
+}

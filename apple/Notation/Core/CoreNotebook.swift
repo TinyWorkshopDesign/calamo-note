@@ -305,6 +305,11 @@ enum Core {
         }
     }
 
+    /// A stroke that belongs to no notebook, as it would be drawn on a page.
+    static func strokeMesh(_ samples: [InkSample], style: InkStyle) -> CoreMesh {
+        samples.withUnsafeBufferPointer { CoreMesh(nt_stroke_mesh($0.baseAddress, $0.count, style.ffi)) }
+    }
+
     static let selectionPadding = CGFloat(NT_SELECTION_PADDING)
     static let handleRadius = CGFloat(NT_HANDLE_RADIUS)
     static let rotateHandleOffset = CGFloat(NT_ROTATE_HANDLE_OFFSET)

@@ -2388,6 +2388,48 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Launch with `-selftest YES`: draws synthetic handwriting-like strokes
     /// (pressure in the range measured on a real Pencil), a highlighter and a
     /// partial erase through the same core calls the Pencil uses.
+    /// Only the pencil, for `-testPencil`: light to firm, small writing, sizes, leans and crossings.
+    func drawPencilTest() {
+        guard let session, !pages.isEmpty else { return }
+        let core = session.core, page = pages[0].id
+        var t = 0.0
+        func stroke(_ width: Float, color: UInt32 = 0x38383CFF, azimuth: Double = 0, _ n: Int = 240, _ f: (Double) -> (x: Double, y: Double, pressure: Double, altitude: Double)) {
+            guard core.beginStroke(page: page, style: InkStyle(tool: .pencil, color: color, width: width)) else { return }
+            core.addSamples((0...n).map { i in
+                let s = f(Double(i) / Double(n))
+                t += 1.0 / 240
+                return InkSample(x: Float(s.x), y: Float(s.y), pressure: Float(s.pressure), altitude: Float(s.altitude), azimuth: Float(azimuth), timestamp: t)
+            })
+            core.endStroke()
+        }
+        // The same line pressed little, as in writing, and hard; then from the least to the most.
+        for (i, pressure) in [0.02, 0.12, 0.45].enumerated() {
+            stroke(2.4) { u in (50 + u * 150, 60 + Double(i) * 22 + 3 * sin(u * 12), pressure, 1.1) }
+        }
+        stroke(2.4) { u in (230 + u * 310, 60, 0.01 + 0.5 * u, 1.1) }
+        for (i, width) in [Float(1.4), 2.4, 5, 9].enumerated() {
+            stroke(width) { u in (230 + Double(i) * 80 + u * 65, 92 + 8 * sin(u * 9), 0.15, 1.1) }
+        }
+        // Small and ordinary writing.
+        for (y, high, width) in [(140.0, 5.0, Float(1.4)), (158, 5, 1.4), (190, 11, 2.4)] {
+            stroke(width, 1400) { u in
+                let a = u * (high < 8 ? 260 : 130)
+                return (50 + u * 480 + high * 0.55 * sin(a), y - high * 0.5 * (1 + cos(a)) * (0.75 + 0.25 * sin(a * 0.21)), 0.06 + 0.1 * (0.5 - 0.5 * sin(a)), 1.05)
+            }
+        }
+        // Shading with the lead on its side, then hatching that crosses itself.
+        stroke(2.4, azimuth: .pi / 4, 500) { u in (50 + u * 150, 225 + 60 * abs(sin(u * 10 * .pi / 2)), 0.12, 0.3) }
+        for k in 0..<14 {
+            stroke(2.4, 60) { u in (230 + Double(k) * 7 + u * 30, 225 + u * 60, 0.15, 1.1) }
+            if k % 2 == 0 { stroke(2.4, 60) { u in (225 + u * 130, 228 + Double(k) * 4, 0.12, 1.1) } }
+        }
+        stroke(4, 500) { u in (460 + 55 * sin(u * 4 * .pi), 255 + 28 * sin(u * 8 * .pi + 0.4), 0.2, 1.1) }
+        stroke(2.4, color: 0xD2281EFF) { u in (50 + u * 220, 310 + 5 * sin(u * 14), 0.04 + 0.25 * u, 1.1) }
+        stroke(2.4, color: 0x1E4FD8FF) { u in (300 + u * 220, 310 + 5 * sin(u * 14), 0.04 + 0.25 * u, 1.1) }
+        session.didEdit()
+        documentChanged()
+    }
+
     func drawSelfTest() {
         guard let session, !pages.isEmpty else { return }
         let core = session.core
