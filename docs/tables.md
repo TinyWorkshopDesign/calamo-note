@@ -165,6 +165,10 @@ Where there is neither, as on Linux, cells are typed: there `desktop/src/tables.
 `Notebook::tables` gives, under the ink, with the same colors and sizes as `TableEditor.swift`. A device with them leaves plain numbers and
 text for the others.
 
+## In secure notebooks
+
+Tables are encrypted like the rest, and stay out of what assistants can see.
+
 ## For later phases
 
 - Row heights follow the text only if an app sets them. Units of measure, other currencies, colors
