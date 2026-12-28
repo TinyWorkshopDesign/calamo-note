@@ -700,15 +700,20 @@ impl Tables {
         self.key(table, row, column).map(|k| self.list[k.0 as usize].style_of(k.1, k.2))
     }
 
-    /// How many formulas in other tables read a table.
-    pub fn readers_of(&self, table: &str) -> usize {
-        let Some(&t) = self.index.get(table) else { return 0 };
-        let r = &self.readers[t as usize];
+    /// How many formulas in other tables read some tables.
+    pub fn readers_of<S: AsRef<str>>(&self, tables: &[S]) -> usize {
+        let ours: HashSet<u32> = tables.iter().filter_map(|t| self.index.get(t.as_ref()).copied()).collect();
         let is_shown = |k: &&Key| {
             let t = &self.list[k.0 as usize];
             t.is_shown() && t.columns.place[k.1 as usize].is_some() && t.rows.place[k.2 as usize].is_some()
         };
-        r.cells.values().flatten().chain(r.areas.iter().map(|a| &a.0)).filter(|k| k.0 != t).filter(is_shown).collect::<HashSet<_>>().len()
+        ours.iter()
+            .map(|t| &self.readers[*t as usize])
+            .flat_map(|r| r.cells.values().flatten().chain(r.areas.iter().map(|a| &a.0)))
+            .filter(|k| !ours.contains(&k.0))
+            .filter(is_shown)
+            .collect::<HashSet<_>>()
+            .len()
     }
 
     /// What a cell shows.
@@ -770,7 +775,7 @@ impl Tables {
 
     /// The content for what a person writes in a cell; with it the format it asks for, and
     /// whether the row or the column becomes one of totals.
-    pub(crate) fn read(&self, table: &str, row: &str, column: &str, text: &str, locale: &Locale) -> Option<(CellContent, Option<Format>, Option<AxisKind>)> {
+    pub(crate) fn read(&self, table: &str, row: &str, column: &str, text: &str, locale: &Locale) -> Option<(CellContent, Option<AskedFormat>, Option<AxisKind>)> {
         let key = self.shown_key(table, row, column)?;
         let (content, format, mut formula) = self.read_input(key, text, locale);
         let mut total = None;
@@ -781,7 +786,7 @@ impl Tables {
         Some((content, format, total))
     }
 
-    fn read_input(&self, key: Key, text: &str, locale: &Locale) -> (CellContent, Option<Format>, Option<Formula>) {
+    fn read_input(&self, key: Key, text: &str, locale: &Locale) -> (CellContent, Option<AskedFormat>, Option<Formula>) {
         let trimmed = text.trim();
         let format = self.list[key.0 as usize].style_of(key.1, key.2).format;
         if trimmed.is_empty() {
@@ -805,7 +810,9 @@ impl Tables {
             }
             let euros = trimmed.strip_prefix('€').or(trimmed.strip_suffix('€')).and_then(|n| locale.read_number(n));
             if let Some(n) = euros {
-                return (CellContent::Number(n), (format == Format::Auto).then_some(Format::Currency), None);
+                // A price typed as 0.012 is not 0.01.
+                let decimals = n.split_once('.').map(|(_, f)| f.len().min(15) as u8).filter(|d| *d > 2);
+                return (CellContent::Number(n), (format == Format::Auto).then_some((Format::Currency, decimals)), None);
             }
         }
         (CellContent::Text(text.into()), None, None)
@@ -1005,7 +1012,8 @@ impl Tables {
             for (c, column) in table.columns.order.iter().enumerate() {
                 let Some(cell) = table.cell(*column, *row).filter(|c| c.value != Value::Empty) else { continue };
                 let style = table.style_of(*column, *row);
-                let is_number = matches!(cell.value, Value::Number(_)) && style.format != Format::Text;
+                // An error stands where the number would.
+                let is_number = matches!(cell.value, Value::Number(_) | Value::Error(_)) && style.format != Format::Text;
                 cells.push(CellView {
                     row: r,
                     column: c,
@@ -1206,6 +1214,9 @@ impl Names for Seen<'_> {
         Some(format!("{prefix}{first}:{last}"))
     }
 }
+
+/// The format that what is typed asks for, with its decimals if they are not the usual ones.
+pub(crate) type AskedFormat = (Format, Option<u8>);
 
 /// A table as an app draws it, on its page as shown.
 #[derive(Clone, Debug, PartialEq, Serialize)]
