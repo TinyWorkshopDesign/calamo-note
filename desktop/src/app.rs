@@ -5,7 +5,7 @@ use crate::config::{Config, Edge, Fonts};
 use crate::fonts::FontBook;
 use crate::secure::{self, Done};
 use crate::covers::Covers;
-use crate::gfx::{Gfx, Overlay};
+use crate::gfx::{Gfx, Overlay, Under};
 use crate::lang::{tr, tr_args};
 use crate::library::{self, Job, Library, News};
 use crate::tools::Kind;
@@ -87,6 +87,9 @@ impl AfterUnlock {
 pub struct App {
     pub ctx: egui::Context,
     pub renderer: egui_wgpu::Renderer,
+    /// Of the tables, under the ink, and what it draws in this frame.
+    under_renderer: egui_wgpu::Renderer,
+    pub under: Vec<egui::epaint::ClippedShape>,
     pub gfx: Gfx,
     pub config: Config,
     pub jobs: Sender<Job>,
@@ -106,6 +109,10 @@ pub struct App {
     pub pointer_at: Option<(f32, f32)>,
     /// Strokes and text boxes copied, as the core gives them.
     pub clipboard: Option<String>,
+    /// Cells of a table copied, if they are what was copied last.
+    pub cells: Option<crate::canvas::tables::Clip>,
+    /// Letters copied while a cell was written.
+    pub letters: Option<String>,
     /// The pages of the open notebook, small.
     pub thumbs: crate::thumbs::Thumbs,
     /// Those at the side are open over the others, in a narrow window.
@@ -174,6 +181,8 @@ pub struct App {
     pub modifiers: Modifiers,
     routes: HashMap<u64, Route>,
     pen_is_near: bool,
+    /// The last press on a page, for double clicks (pixels, seconds).
+    clicked: Option<(f32, f32, f64)>,
     pixels: f32,
     pub time: f64,
     /// Of the bar in the last frame, points.
@@ -189,6 +198,11 @@ pub struct Finding {
     pub found: Vec<crate::library_search::Found>,
     /// Notebooks read, of how many; None once done.
     pub progress: Option<(usize, usize)>,
+}
+
+/// The second press of a double click.
+fn opens_table(before: &Option<(f32, f32, f64)>, t: &Touch) -> bool {
+    before.is_some_and(|(x, y, time)| t.time - time < 0.4 && (t.x - x).hypot(t.y - y) < 8.0)
 }
 
 /// Fingers and pens are told to the interface as touches, which scroll its lists.
@@ -207,6 +221,7 @@ impl App {
         let fonts = FontBook::new().ok_or("There are no fonts on this system.")?;
         ui::set_style(&ctx);
         let renderer = egui_wgpu::Renderer::new(&gfx.device, gfx.format, Default::default());
+        let under_renderer = gfx.under_renderer();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let (jobs, news) = library::start(config.settings.device.clone(), { let wake = wake.clone(); move || wake() });
         let documents = crate::pdf::start({ let wake = wake.clone(); move || wake() });
@@ -229,6 +244,8 @@ impl App {
             documents,
             ctx,
             renderer,
+            under_renderer,
+            under: Vec::new(),
             gfx,
             config,
             jobs,
@@ -243,6 +260,8 @@ impl App {
             menu: None,
             pointer_at: None,
             clipboard: None,
+            cells: None,
+            letters: None,
             thumbs: Default::default(),
             rail_over: false,
             dock_drag: None,
@@ -270,6 +289,7 @@ impl App {
             modifiers: Modifiers::default(),
             routes: HashMap::new(),
             pen_is_near: false,
+            clicked: None,
             pixels: 1.0,
             time: 0.0,
             bar_height: 0.0,
@@ -820,7 +840,7 @@ impl App {
             Phase::Down => {
                 let route = if self.is_over_interface(at) {
                     Route::Interface
-                } else if self.menu.take().is_some() || self.has_popup() {
+                } else if self.menu.take().is_some() || self.canvas.as_mut().is_some_and(|c| c.sheet.menu.take().is_some()) || self.has_popup() {
                     // Told to the interface too, which closes its own.
                     self.tell(Phase::Down, &t, at);
                     self.tell(Phase::Up, &t, at);
@@ -843,13 +863,19 @@ impl App {
                 let tools = &self.config.settings.tools;
                 let mut erased = false;
                 if let Some(c) = &mut self.canvas {
+                    c.sheet.shift = self.modifiers.shift;
                     match phase {
+                        Phase::Down if tools.kind == Kind::Lasso && t.source == Source::Mouse && opens_table(&self.clicked, &t) && c.open_table_at(t.x, t.y) => {}
                         Phase::Down => c.press(t, tools),
                         Phase::Move => c.moved(t),
                         Phase::Up => erased = c.release(t),
                         Phase::Gone => c.leave(t.source, t.time),
                     }
                 }
+                if phase == Phase::Down {
+                    self.clicked = Some((t.x, t.y, t.time));
+                }
+                self.take_table_tool();
                 // The other end of the pen is an eraser of its own, and leaves the tool as it was.
                 if erased && t.source != Source::Eraser && self.config.settings.drawing.auto_deselect_eraser {
                     self.config.settings.tools.back_to_ink();
@@ -864,6 +890,19 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A table was opened with another tool: now it is that for tables.
+    pub fn take_table_tool(&mut self) {
+        if self.canvas.as_mut().is_some_and(|c| std::mem::take(&mut c.sheet.wants_tool)) {
+            self.config.settings.tools.choose(Kind::Table);
+        }
+    }
+
+    /// How the mouse looks over the tables, with their tool.
+    pub fn table_cursor(&self) -> Option<egui::CursorIcon> {
+        let c = self.canvas.as_ref().filter(|_| self.config.settings.tools.kind == Kind::Table && self.is_over_page())?;
+        self.pointer_at.map(|(x, y)| c.table_cursor(x, y))
     }
 
     /// The mouse is over a page, where it writes.
@@ -969,8 +1008,18 @@ impl App {
         let time = self.time;
         let tools = &mut self.config.settings.tools;
         let Some(c) = self.canvas.as_mut().filter(|c| !c.is_busy()) else { return };
-        let Some(page) = c.page_at(x, y) else { return };
+        c.sheet.menu = None;
+        let Some(page) = c.page_at(x, y).or(c.sheet.open.is_some().then(|| c.shown_page())) else { return };
         c.finish_text(time);
+        c.sheet.time = time;
+        // A table has menus of its own; with the lasso it is one of the things there.
+        if tools.kind != Kind::Lasso && c.text_at(page, c.on_page(page, x, y)).is_none() && c.table_menu_at(x, y) {
+            if tools.kind != Kind::Table {
+                tools.choose(Kind::Table);
+            }
+            return;
+        }
+        c.close_table();
         // What is there: a text box, or with the lasso a stroke too.
         let p = c.on_page(page, x, y);
         let selects = tools.kind == Kind::Lasso || c.text_at(page, p).is_some();
@@ -1019,7 +1068,116 @@ impl App {
     }
 
     pub fn text(&mut self, text: String) {
+        // To the cell in use, unless something else is written over the pages.
+        if self.table_has_keys() && !self.ctx.egui_wants_keyboard_input() {
+            if let Some(c) = &mut self.canvas {
+                c.type_text(&text);
+            }
+            return;
+        }
         self.events.push(Event::Text(text));
+    }
+
+    /// A table is in use, with nothing asked over it.
+    fn table_has_keys(&self) -> bool {
+        let asks = self.dialog.is_some() || self.settings.is_some() || self.paper_sheet.is_some() || self.pages_shown || self.password_sheet.is_some() || self.unlock_sheet;
+        !asks && self.canvas.as_ref().is_some_and(|c| c.sheet.open.is_some() && c.sheet.ask.is_none() && c.sheet.rename.is_none())
+    }
+
+    /// Cells, or the letters selected in one: what was copied last is what is pasted.
+    pub fn copy_cells(&mut self, cut: bool) {
+        let Some(c) = &mut self.canvas else { return };
+        if c.sheet.open.as_ref().is_some_and(|o| o.whole) {
+            let id = c.sheet.open.as_ref().map(|o| o.table.clone()).unwrap_or_default();
+            if let Some(json) = c.copy_table(&id, cut) {
+                self.copied(Some(json));
+            }
+            return;
+        }
+        if c.sheet.open.as_ref().is_some_and(|o| !o.fresh) {
+            if let Some(text) = c.copy_letters(cut) {
+                self.letters = Some(text);
+            }
+            return;
+        }
+        if let Some(clip) = c.copy_cells(cut) {
+            (self.cells, self.letters) = (Some(clip), None);
+        }
+    }
+
+    /// Strokes, texts and tables were copied, if any.
+    pub fn copied(&mut self, json: Option<String>) {
+        if json.is_some() {
+            (self.clipboard, self.cells, self.letters) = (json, None, None);
+        }
+    }
+
+    /// In the cells in use.
+    pub fn paste_in_cells(&mut self, values: bool) {
+        let Some(c) = &mut self.canvas else { return };
+        if let Some(text) = &self.letters {
+            return c.paste_text(text);
+        }
+        let Some(clip) = &mut self.cells else { return };
+        if c.sheet.open.as_ref().is_some_and(|o| !o.fresh) {
+            return c.paste_text(&clip.text.clone());
+        }
+        if c.paste_cells(clip, values) {
+            clip.cut = false;
+        }
+    }
+
+    /// On a page, where the pointer is; cells become a table there.
+    pub fn paste(&mut self, at: Option<(f32, f32)>) {
+        let time = self.time;
+        let Some(c) = &mut self.canvas else { return };
+        if let Some(clip) = &mut self.cells {
+            if c.paste_as_table(clip, at) {
+                clip.cut = false;
+            }
+            return self.take_table_tool();
+        }
+        let Some(json) = &self.clipboard else { return };
+        c.paste(json, at, time);
+        // A table alone is ready to be used.
+        if let Some(id) = c.selected_table().map(|t| t.id.clone()).filter(|_| self.config.settings.tools.kind == Kind::Table) {
+            c.clear_selection();
+            c.open_cell(&id, Default::default());
+            c.select_whole_table();
+        } else if c.has_selection() {
+            self.config.settings.tools.choose(Kind::Lasso);
+        }
+    }
+
+    pub fn can_paste(&self) -> bool {
+        self.clipboard.is_some() || self.cells.is_some()
+    }
+
+    /// Keys of the table in use; false: they are for the notebook.
+    fn table_shortcut(&mut self, key: Key) -> bool {
+        let (ctrl, shift) = (self.modifiers.ctrl, self.modifiers.shift);
+        let Some(c) = &mut self.canvas else { return false };
+        c.sheet.time = self.time;
+        if c.is_busy() {
+            // Escape leaves everything as it was; the other keys wait.
+            if key == Key::Escape {
+                c.cancel_table_gesture();
+            }
+            return true;
+        }
+        let whole = c.sheet.open.as_ref().is_some_and(|o| o.whole);
+        match (ctrl, key) {
+            (true, Key::C) => self.copy_cells(false),
+            (true, Key::X) => self.copy_cells(true),
+            // A table on the page does not go in a cell.
+            (true, Key::V) if whole || self.cells.is_none() && self.letters.is_none() => {
+                c.close_table();
+                self.paste(self.pointer_at);
+            }
+            (true, Key::V) => self.paste_in_cells(shift),
+            _ => return c.table_key(key, ctrl, shift),
+        }
+        true
     }
 
     fn shortcut(&mut self, key: Key) -> bool {
@@ -1059,6 +1217,12 @@ impl App {
         if key == Key::Escape && self.menu.take().is_some() {
             return true;
         }
+        if key == Key::Escape && self.canvas.as_mut().is_some_and(|c| c.sheet.menu.take().is_some()) {
+            return true;
+        }
+        if self.canvas.as_ref().is_some_and(|c| c.sheet.ask.is_some() || c.sheet.rename.is_some()) {
+            return false;
+        }
         if key == Key::Escape && self.dock_drag.take().is_some() {
             return true;
         }
@@ -1072,6 +1236,9 @@ impl App {
         if self.pages_shown {
             self.pages_shown = key != Key::Escape;
             return key == Key::Escape;
+        }
+        if self.table_has_keys() && !(key == Key::Escape && self.has_popup()) && self.table_shortcut(key) {
+            return true;
         }
         if ctrl && shift && key == Key::F {
             self.search_everywhere();
@@ -1112,13 +1279,17 @@ impl App {
         }
         if c.has_selection() {
             match (ctrl, key) {
-                (true, Key::C) => self.clipboard = c.copy().or(self.clipboard.take()),
+                (true, Key::C) => {
+                    let json = c.copy();
+                    self.copied(json);
+                }
                 (true, Key::X) => {
-                    self.clipboard = c.copy().or(self.clipboard.take());
-                    c.delete_selection(time);
+                    let json = c.copy();
+                    c.delete_selection(time, true);
+                    self.copied(json);
                 }
                 (true, Key::D) => c.duplicate(time),
-                (false, Key::Delete | Key::Backspace) => c.delete_selection(time),
+                (false, Key::Delete | Key::Backspace) => c.delete_selection(time, false),
                 (false, Key::Escape) => c.clear_selection(),
                 _ => return self.tool_key(ctrl, shift, key),
             }
@@ -1138,6 +1309,7 @@ impl App {
             (false, Key::E) => Some(Kind::Eraser),
             (false, Key::L) => Some(Kind::Lasso),
             (false, Key::T) => Some(Kind::Text),
+            (false, Key::G) => Some(Kind::Table),
             _ => None,
         };
         if let Some(kind) = kind {
@@ -1147,12 +1319,10 @@ impl App {
         }
         match (ctrl, key) {
             (true, Key::V) => {
-                let Some(json) = self.clipboard.clone() else { return false };
-                let at = self.pointer_at;
-                c.paste(&json, at, time);
-                if c.has_selection() {
-                    tools.choose(Kind::Lasso);
+                if !self.can_paste() {
+                    return false;
                 }
+                self.paste(self.pointer_at);
             }
             (true, Key::A) => {
                 tools.choose(Kind::Lasso);
@@ -1313,19 +1483,27 @@ impl App {
         }
         let ctx = self.ctx.clone();
         let mut output = ctx.run_ui(input, |ui| ui::show(self, ui));
+        self.take_table_tool();
+        if let Some(c) = &mut self.canvas {
+            // From now on texts can be measured.
+            c.sheet.fonts.get_or_insert_with(|| ctx.clone());
+        }
         self.save_settings();
 
         let back = crate::theme::now().back;
         let clear = [back.r(), back.g(), back.b()].map(|c| c as f64 / 255.0);
-        let draws = self.canvas.as_mut().map(|c| c.draws(&self.gfx, &self.config.settings.tools)).unwrap_or_default();
+        let (draws, after) = self.canvas.as_mut().map(|c| c.draws(&self.gfx, &self.config.settings.tools)).unwrap_or_default();
+        let under_jobs = ctx.tessellate(std::mem::take(&mut self.under), output.pixels_per_point);
         let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
-        let overlay = Overlay { renderer: &mut self.renderer, jobs: &jobs, textures: &output.textures_delta, pixels_per_point: output.pixels_per_point };
+        let overlay = Overlay { under: Under { renderer: &mut self.under_renderer, jobs: &under_jobs, after }, renderer: &mut self.renderer, jobs: &jobs, textures: &output.textures_delta, pixels_per_point: output.pixels_per_point };
         self.gfx.render(target, size, clear, &draws, Some(overlay));
         output.textures_delta.clear();
         let again = output.viewport_output.values().map(|v| v.repaint_delay.as_secs_f64()).fold(f64::INFINITY, f64::min);
         if again < 1e6 {
             wait = Some(wait.map_or(again, |w| w.min(again)));
         }
-        Next { wait, cursor: output.platform_output.cursor_icon }
+        let cursor = output.platform_output.cursor_icon;
+        let cursor = if cursor == egui::CursorIcon::Default { self.table_cursor().unwrap_or(cursor) } else { cursor };
+        Next { wait, cursor }
     }
 }

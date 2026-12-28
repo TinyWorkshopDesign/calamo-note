@@ -9,8 +9,17 @@ struct Small {
     /// What it was drawn from.
     state: String,
     texture: TextureId,
+    /// With tables, what is over them.
+    ink: Option<TextureId>,
     /// The picture of its document was there.
     is_complete: bool,
+}
+
+impl Small {
+    fn free(&self, renderer: &mut egui_wgpu::Renderer) {
+        renderer.free_texture(&self.texture);
+        self.ink.iter().for_each(|ink| renderer.free_texture(ink));
+    }
 }
 
 #[derive(Default)]
@@ -34,7 +43,7 @@ impl Thumbs {
         self.pages.retain(|id, small| {
             let stays = c.pages.iter().any(|p| &p.id == id);
             if !stays {
-                renderer.free_texture(&small.texture);
+                small.free(renderer);
             }
             stays
         });
@@ -42,7 +51,7 @@ impl Thumbs {
 
     /// When the notebook is closed, for nothing of it to be left.
     pub fn clear(&mut self, renderer: &mut egui_wgpu::Renderer) {
-        self.pages.drain().for_each(|(_, small)| renderer.free_texture(&small.texture));
+        self.pages.drain().for_each(|(_, small)| small.free(renderer));
     }
 
     /// Page `i` in `rect`, which has its shape.
@@ -62,11 +71,10 @@ impl Thumbs {
                 if is_complete || before.is_none_or(|b| !b.0) {
                     self.drawn += 1;
                     let size = (width as u32, (page.paper.height * scale).round().clamp(1.0, 4096.0) as u32);
-                    let view = gfx.small_picture(size);
-                    gfx.render(&view, size, [1.0; 3], &draws, None);
-                    let texture = renderer.register_native_texture(&gfx.device, &view, wgpu::FilterMode::Linear);
-                    if let Some(old) = self.pages.insert(page.id.clone(), Small { state, texture, is_complete }) {
-                        renderer.free_texture(&old.texture);
+                    if let [Some(texture), ink] = crate::covers::page_pictures(gfx, renderer, size, draws, !page.tables.is_empty()) {
+                        if let Some(old) = self.pages.insert(page.id.clone(), Small { state, texture, ink, is_complete }) {
+                            old.free(renderer);
+                        }
                     }
                 }
             } else {
@@ -79,6 +87,13 @@ impl Thumbs {
             Some(small) => painter.image(small.texture, rect, whole, Color32::WHITE),
             None => painter.rect_filled(rect, 2.0, Color32::from_rgb((color.0 >> 24) as u8, (color.0 >> 16) as u8, (color.0 >> 8) as u8)),
         };
+        if !page.tables.is_empty() {
+            let tables = c.sheet.all.iter().filter(|t| t.page == page.id).map(|t| &**t);
+            crate::covers::small_tables(painter, tables, &page, rect.min, rect.width() / page.paper.width, rect);
+            if let Some(ink) = self.pages.get(&page.id).and_then(|s| s.ink) {
+                painter.image(ink, rect, whole, Color32::WHITE);
+            }
+        }
         let inside = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
         for t in &page.texts {
             crate::page_ui::draw_text(&inside, t, rect.min, rect.width() / page.paper.width, on_pages);

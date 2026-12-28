@@ -12,6 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
+pub mod tables;
+
 /// Page points around and between pages.
 const GAP: f32 = 24.0;
 /// Times the size where the pages fill the window.
@@ -75,6 +77,7 @@ enum Gesture {
     /// Page points.
     Lasso { page: usize, points: Vec<(f32, f32)> },
     Drag { drag: Drag, start: (f32, f32) },
+    Table(tables::Take),
 }
 
 /// What part of the selection is taken.
@@ -96,6 +99,8 @@ struct Tap {
     view: Place,
     /// How a text would look, with the tool for it.
     text: Option<TextStyle>,
+    /// With the tool for tables: chooses a cell.
+    table: bool,
 }
 
 /// A text box being written in.
@@ -169,6 +174,10 @@ pub struct Canvas {
     pub go_to: Option<usize>,
     /// The search bar is open.
     pub search: Option<crate::search::Search>,
+    /// The tables, and the one in use.
+    pub sheet: tables::Sheet,
+    /// The table selected alone, while its ink is moved with it.
+    inked: Option<String>,
 }
 
 /// The picture of an imported page, and the one asked for.
@@ -221,6 +230,8 @@ impl Canvas {
             waited: HashSet::new(),
             search: None,
             go_to: None,
+            sheet: tables::Sheet::new(crate::lang::locale()),
+            inked: None,
         };
         c.secure = notation_core::store::read_manifest(c.notebook.dir()).is_ok_and(|m| m.secure);
         // The list reads it in clear while it is locked.
@@ -259,6 +270,7 @@ impl Canvas {
             .collect();
         let pages = &self.pages;
         self.meshes.retain(|id, _| pages.iter().any(|p| p.id == *id));
+        self.refresh_tables();
     }
 
     pub fn edited(&mut self, time: f64) {
@@ -269,6 +281,7 @@ impl Canvas {
     /// Puts the pages of a document after the page in sight, and goes to the first.
     pub fn insert_pdf(&mut self, source: &std::path::Path, time: f64) -> Result<(), String> {
         self.finish_text(time);
+        self.close_table();
         self.clear_selection();
         let bytes = std::fs::read(source).map_err(|_| "The PDF could not be read.".to_string())?;
         let sizes = pdf::page_sizes(bytes)?;
@@ -287,6 +300,7 @@ impl Canvas {
     /// Keep the canvas alive if an ordinary close would discard unsaved edits.
     pub fn prepare_close(&mut self, time: f64) -> bool {
         self.finish_text(time);
+        self.close_table();
         self.clear_selection();
         self.save();
         !self.notebook.has_pending()
@@ -316,7 +330,8 @@ impl Canvas {
     }
 
     pub fn undo(&mut self, back: bool, time: f64) {
-        if self.gesture.is_some() {
+        // What is being typed in a cell goes first, and nothing else.
+        if self.gesture.is_some() || back && self.revert_cell() {
             return;
         }
         self.finish_text(time);
@@ -475,25 +490,28 @@ impl Canvas {
     }
 
     pub fn press(&mut self, t: Touch, tools: &Tools) {
+        self.sheet.time = t.time;
         self.speed = (0.0, 0.0);
         if let Source::Finger(id) = t.source {
             // Text is written where a finger taps: until it lifts it may be scrolling. Outside the
             // pages there is nothing to write on.
-            let writes = self.drawing.finger_draws && tools.kind != Kind::Text && self.page_at(t.x, t.y).is_some();
+            // Cells too are chosen by a tap; what is taken of the table in use moves.
+            let on = self.page_at(t.x, t.y);
+            let writes = if tools.kind == Kind::Table { self.table_takes_finger(on.unwrap_or(self.shown_page()), &t) } else { self.drawing.finger_draws && tools.kind != Kind::Text && on.is_some() };
             if !writes || self.gesture.is_some() || !self.fingers.is_empty() {
                 match self.gesture {
                     // Two fingers scroll: the first one was not writing.
                     Some((Source::Finger(first), _)) if t.time - self.started < SECOND_FINGER => {
                         self.cancel_gesture(t.time);
                         self.fingers = vec![(first, self.last_at), (id, (t.x, t.y))];
-                        self.tap = Some(Tap { since: self.started, fingers: self.fingers.clone(), view: self.view, text: None });
+                        self.tap = Some(Tap { since: self.started, fingers: self.fingers.clone(), view: self.view, text: None, table: false });
                         self.moved = t.time;
                     }
                     // A hand resting on the screen while the pen writes.
                     None => {
                         if self.fingers.is_empty() {
                             let text = (tools.kind == Kind::Text).then(|| tools.text.clone());
-                            self.tap = Some(Tap { since: t.time, fingers: Vec::new(), view: self.view, text });
+                            self.tap = Some(Tap { since: t.time, fingers: Vec::new(), view: self.view, text, table: tools.kind == Kind::Table });
                         }
                         self.fingers.push((id, (t.x, t.y)));
                         self.tap.iter_mut().for_each(|tap| tap.fingers.push((id, (t.x, t.y))));
@@ -507,6 +525,14 @@ impl Canvas {
         self.fingers.clear();
         self.tap = None;
         self.hover = None;
+        if self.gesture.is_none() && Self::is_table_tool(tools, t.source) {
+            self.finish_text(t.time);
+            if let Some(g) = self.press_table(self.page_at(t.x, t.y), &t) {
+                self.gesture = Some((t.source, g));
+                (self.started, self.last_at) = (t.time, (t.x, t.y));
+            }
+            return;
+        }
         let Some(page) = self.page_at(t.x, t.y).filter(|_| self.gesture.is_none()) else {
             if self.gesture.is_none() {
                 self.finish_text(t.time);
@@ -522,7 +548,11 @@ impl Canvas {
         let gesture = if t.source != Source::Eraser && tools.kind == Kind::Lasso {
             let p = self.on_page(page, t.x, t.y);
             match self.grab(page, p) {
-                Some(drag) => Gesture::Drag { drag, start: p },
+                Some(drag) => {
+                    // What is drawn on the only table selected goes with it.
+                    self.inked = self.take_ink();
+                    Gesture::Drag { drag, start: p }
+                }
                 None => Gesture::Lasso { page, points: vec![p] },
             }
         } else if let Some(style) = style {
@@ -541,6 +571,7 @@ impl Canvas {
     }
 
     pub fn moved(&mut self, t: Touch) {
+        self.sheet.time = t.time;
         if let Source::Finger(id) = t.source {
             if self.gesture.as_ref().is_none_or(|g| g.0 != t.source) {
                 return self.finger_moved(id, &t);
@@ -583,6 +614,7 @@ impl Canvas {
                         self.selection_dirty = true;
                     }
                 }
+                Gesture::Table(take) => self.drag_table(take, &t),
             }
         }
         self.gesture = Some((source, gesture));
@@ -590,6 +622,7 @@ impl Canvas {
 
     /// True if it was erasing.
     pub fn release(&mut self, t: Touch) -> bool {
+        self.sheet.time = t.time;
         let is_gesture = self.gesture.as_ref().is_some_and(|g| g.0 == t.source);
         if let (Source::Finger(id), false) = (t.source, is_gesture) {
             self.fingers.retain(|f| f.0 != id);
@@ -638,8 +671,10 @@ impl Canvas {
                 if self.notebook.commit_selection_transform() {
                     self.edited(t.time);
                 }
+                self.leave_ink();
                 self.selection_changed();
             }
+            Some((_, Gesture::Table(take))) => self.drop_table(take, &t),
             None => {}
         }
         false
@@ -647,6 +682,9 @@ impl Canvas {
 
     fn tapped(&mut self, tap: Tap, time: f64) {
         (self.view, self.speed) = (tap.view, (0.0, 0.0));
+        if let (true, &[(_, (x, y))]) = (tap.table, tap.fingers.as_slice()) {
+            return self.tap_table(x, y, time);
+        }
         match (tap.fingers.as_slice(), tap.text) {
             (&[(_, (x, y))], Some(style)) => match self.page_at(x, y) {
                 Some(page) => self.write_at(page, self.on_page(page, x, y), &style, time),
@@ -677,9 +715,18 @@ impl Canvas {
             Some((_, Gesture::Drag { .. })) => {
                 self.live = Affine::IDENTITY;
                 self.notebook.set_selection_transform(Affine::IDENTITY);
+                self.leave_ink();
                 self.selection_changed();
             }
+            Some((_, Gesture::Table(_))) => self.cancel_take(),
             None => {}
+        }
+    }
+
+    /// Only the table is selected again.
+    fn leave_ink(&mut self) {
+        if let Some(id) = self.inked.take() {
+            self.notebook.select_table(&id);
         }
     }
 
@@ -687,6 +734,7 @@ impl Canvas {
     pub fn leave(&mut self, source: Source, time: f64) {
         self.hover = None;
         match source {
+            _ if matches!(&self.gesture, Some((s, Gesture::Table(_))) if *s == source) => self.cancel_gesture(time),
             _ if self.gesture.as_ref().is_some_and(|g| g.0 == source) => {
                 self.release(Touch { source, x: 0.0, y: 0.0, pressure: None, altitude: 0.0, azimuth: 0.0, time });
             }
@@ -733,6 +781,7 @@ impl Canvas {
 
     /// What goes on by itself. Returns in how many seconds to be called again, if at all.
     pub fn tick(&mut self, time: f64) -> Option<f64> {
+        self.sheet.time = time;
         if self.reload_pending && self.gesture.is_none() { self.reload(); }
         let mut next: Option<f64> = None;
         let mut wait = |s: f64| next = Some(next.map_or(s, |n: f64| n.min(s)));
@@ -853,14 +902,28 @@ impl Canvas {
     }
 
     pub fn copy(&mut self) -> Option<String> {
-        self.notebook.selection_json()
+        self.inked = self.take_ink();
+        let json = self.notebook.selection_json();
+        self.leave_ink();
+        self.selection_changed();
+        json
     }
 
-    pub fn delete_selection(&mut self, time: f64) {
-        if self.notebook.delete_selection() {
-            self.selection_changed();
-            self.edited(time);
+    /// Asks before, if formulas elsewhere read a table selected; `cut`: they wait for it.
+    pub fn delete_selection(&mut self, time: f64, cut: bool) {
+        self.sheet.time = time;
+        let tables = if cut { Vec::new() } else { self.notebook.selection_table_ids().to_vec() };
+        if self.has_selection() {
+            self.ask_to_lose(tables, tables::Losing::Selection);
         }
+    }
+
+    /// What is drawn on the only table selected goes with it.
+    fn take_ink(&mut self) -> Option<String> {
+        let id = self.selected_table()?.id.clone();
+        self.notebook.select_table_with_ink(&id);
+        self.selection_changed();
+        Some(id)
     }
 
     pub fn recolor(&mut self, color: u32, time: f64) {
@@ -881,6 +944,7 @@ impl Canvas {
             }
         };
         self.finish_text(time);
+        self.close_table();
         self.notebook.clear_selection();
         let id = self.pages[page].id.clone();
         if self.notebook.paste_json(&id, json, p) > 0 {
@@ -890,6 +954,7 @@ impl Canvas {
     }
 
     pub fn duplicate(&mut self, time: f64) {
+        self.take_ink();
         let (Some(page), Some(json), Some(b)) = (self.selection_index(), self.notebook.selection_json(), self.notebook.selection_bounds()) else { return };
         let id = self.pages[page].id.clone();
         self.notebook.paste_json(&id, &json, ((b.min_x + b.max_x) / 2.0 + 20.0, (b.min_y + b.max_y) / 2.0 + 20.0));
@@ -1015,6 +1080,7 @@ impl Canvas {
         if kind != Kind::Lasso {
             self.clear_selection();
         }
+        self.tables_changed_tool(kind);
     }
 
     // MARK: - Drawing
@@ -1042,7 +1108,8 @@ impl Canvas {
 
     /// Page `i` alone, `scale` pixels per point, and whether all of it is there. The picture
     /// of a document the window has is used at any size: it is asked for only if there is none.
-    pub fn small(&mut self, i: usize, gfx: &Gfx, scale: f32) -> (Vec<Draw>, bool) {
+    /// The ink is apart: tables go between.
+    pub fn small(&mut self, i: usize, gfx: &Gfx, scale: f32) -> ([Vec<Draw>; 2], bool) {
         let place = Place { scale, x: 0.0, y: 0.0 };
         let key = self.page_key(i);
         let has = |e: Option<&Picture>| e.and_then(|e| e.shown.as_ref()).filter(|s| Some(&s.0) == key.as_ref()).map(|s| s.3.clone());
@@ -1058,12 +1125,14 @@ impl Canvas {
             self.waited.remove(&id);
         }
         let is_complete = key.is_none() || document.is_some();
-        let layers = [(self.paper(i, gfx), false), (document, false), (self.ink(i, gfx), true)];
-        (layers.into_iter().filter_map(|(mesh, ink)| Some(Draw { mesh: mesh?, place, ink, clip: None })).collect(), is_complete)
+        let draw = |mesh, ink| Draw { mesh, place, ink, clip: None };
+        let below = [self.paper(i, gfx), document].into_iter().flatten().map(|m| draw(m, false)).collect();
+        ([below, self.ink(i, gfx).map(|m| draw(m, true)).into_iter().collect()], is_complete)
     }
 
-    pub fn draws(&mut self, gfx: &Gfx, tools: &Tools) -> Vec<Draw> {
-        let mut out = Vec::new();
+    /// The meshes of a frame, and how many of them are under the tables.
+    pub fn draws(&mut self, gfx: &Gfx, tools: &Tools) -> (Vec<Draw>, usize) {
+        let (mut under, mut out) = (Vec::new(), Vec::new());
         let (scale, window) = (self.view.scale, self.size);
         let shown: Vec<(usize, Place, [f32; 4])> = if self.thumbnails.is_empty() {
             (0..self.pages.len()).map(|i| (i, self.place(i), [self.place(i).x, self.place(i).y, self.frames[i].width * scale, self.frames[i].height * scale])).collect()
@@ -1075,10 +1144,10 @@ impl Canvas {
             if clip[1] > window.1 || clip[1] + clip[3] < 0.0 || clip[0] > window.0 || clip[0] + clip[2] < 0.0 {
                 continue;
             }
-            out.extend(self.paper(i, gfx).map(|mesh| Draw { mesh, place, ink: false, clip: small.then_some(clip) }));
+            under.extend(self.paper(i, gfx).map(|mesh| Draw { mesh, place, ink: false, clip: small.then_some(clip) }));
             let picture = self.picture(i, place.scale);
             if let Some(mesh) = picture {
-                out.push(Draw { mesh, place, ink: false, clip: Some(clip) });
+                under.push(Draw { mesh, place, ink: false, clip: Some(clip) });
             }
             out.extend(self.ink(i, gfx).map(|mesh| Draw { mesh, place, ink: true, clip: Some(clip) }));
             if small {
@@ -1090,8 +1159,11 @@ impl Canvas {
                     self.selection_mesh = gfx.upload(&self.notebook.selection_mesh());
                 }
                 out.extend(self.selection_mesh.clone().map(|mesh| Draw { mesh, place, ink: true, clip: Some(clip) }));
-                let outline = self.notebook.selection_outline_mesh(self.points());
-                out.extend(gfx.upload(&outline).map(|mesh| Draw { mesh, place, ink: false, clip: None }));
+                // That of a table being moved is not a selection for who looks.
+                if self.sheet.open.is_none() {
+                    let outline = self.notebook.selection_outline_mesh(self.points());
+                    out.extend(gfx.upload(&outline).map(|mesh| Draw { mesh, place, ink: false, clip: None }));
+                }
             }
             if let Some((_, Gesture::Lasso { page, points })) = &self.gesture {
                 if *page == i && points.len() > 1 {
@@ -1114,7 +1186,9 @@ impl Canvas {
         if let Some((page, mesh)) = self.tip(tools).filter(|_| !small) {
             out.extend(gfx.upload(&mesh).map(|mesh| Draw { mesh, place: self.place(page), ink: false, clip: None }));
         }
-        out
+        let count = under.len();
+        under.extend(out);
+        (under, count)
     }
 
     /// What a page of an imported document looks like on page `i`, as a key.
@@ -1157,7 +1231,7 @@ impl Canvas {
     /// Something there is to search: text boxes, imported pages or handwriting, which in
     /// secure notebooks nobody reads.
     pub fn has_text(&self) -> bool {
-        self.pages.iter().any(|p| p.background.is_some() || !p.texts.is_empty() || (p.ink != 0 && !self.secure))
+        self.pages.iter().any(|p| p.background.is_some() || !p.texts.is_empty() || !p.tables.is_empty() || (p.ink != 0 && !self.secure))
     }
 
     /// Finds the results again if needed, and brings the current one in sight.
@@ -1165,7 +1239,7 @@ impl Canvas {
         let shown = self.shown_page();
         let Some(s) = &mut self.search else { return };
         if s.dirty {
-            s.update(&self.pages, &self.notebook, self.documents.as_ref(), shown);
+            s.update(&self.pages, &self.sheet.all, &self.notebook, self.documents.as_ref(), shown);
         }
         if !std::mem::take(&mut s.moved) {
             return;
@@ -1174,6 +1248,10 @@ impl Canvas {
         let Some(i) = self.pages.iter().position(|p| p.id == hit.page) else { return };
         let rect = match &hit.place {
             crate::search::Place::Page { rects } => rects.first().copied(),
+            crate::search::Place::Cell { table, row, column } => self.sheet.all.iter().find(|t| &t.id == table).map(|t| {
+                let r = t.on_page(t.cell_rect(crate::tables::At { row: *row, column: *column }));
+                [r.left(), r.top(), r.width(), r.height()]
+            }),
             crate::search::Place::Text { id, .. } => self.pages[i].texts.iter().find(|t| &t.id == id).map(|t| {
                 let f = t.frame;
                 [f.x as f32 / 100.0, f.y as f32 / 100.0, f.width as f32 / 100.0, f.height as f32 / 100.0]
@@ -1226,7 +1304,7 @@ impl Canvas {
 
     /// Where the pen or the mouse would write: a dot like its ink, or the outline of the eraser.
     fn tip(&self, tools: &Tools) -> Option<(usize, Mesh)> {
-        if matches!(tools.kind, Kind::Lasso | Kind::Text) && self.hover.is_some_and(|t| t.source != Source::Eraser) {
+        if matches!(tools.kind, Kind::Lasso | Kind::Text | Kind::Table) && self.hover.is_some_and(|t| t.source != Source::Eraser) {
             return None;
         }
         let t = self.hover.filter(|_| self.drawing.hover || self.gesture.is_some())?;
@@ -1263,6 +1341,9 @@ fn transform(drag: Drag, start: (f32, f32), p: (f32, f32)) -> Affine {
         }
     }
 }
+
+#[cfg(test)]
+mod table_tests;
 
 #[cfg(test)]
 mod tests {

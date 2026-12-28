@@ -31,6 +31,8 @@ mod search_ui;
 mod secure;
 mod settings;
 mod texts;
+mod table_ui;
+mod tables;
 mod theme;
 mod thumbs;
 mod tools;

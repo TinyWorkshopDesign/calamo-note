@@ -28,13 +28,13 @@ final class AppActions: ObservableObject {
     func opened(_ tools: ToolState) { self.tools = tools }
     func closed(_ tools: ToolState) { if self.tools === tools { (self.tools, notebookTitle) = (nil, nil) } }
 
-    /// In a text field being edited, else in the notebook.
+    /// In a text field being edited, else in the notebook, which also has what is typed in a cell.
     func undo() {
-        if let field = UIResponder.edited { field.undoManager?.undo() } else { notebook.send(.undo) }
+        if let field = UIResponder.edited, !(field is CellField) { field.undoManager?.undo() } else { notebook.send(.undo) }
     }
 
     func redo() {
-        if let field = UIResponder.edited { field.undoManager?.redo() } else { notebook.send(.redo) }
+        if let field = UIResponder.edited, !(field is CellField) { field.undoManager?.redo() } else { notebook.send(.redo) }
     }
 }
 

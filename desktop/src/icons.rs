@@ -42,6 +42,10 @@ pub enum Icon {
     /// Six dots, to drag the tools by.
     Grip,
     Close,
+    Table,
+    AddRow,
+    AddColumn,
+    Calendar,
 }
 
 /// Its name among the drawings shared with the Apple app.
@@ -82,6 +86,8 @@ fn name_of(icon: Icon) -> &'static str {
         Icon::Sidebar => "sidebar",
         Icon::Grip => "grip",
         Icon::Close => "close",
+        // Drawn below.
+        Icon::Table | Icon::AddRow | Icon::AddColumn | Icon::Calendar => "",
     }
 }
 
@@ -95,6 +101,33 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     let k = rect.width() / 24.0;
     let p = |q: &(f32, f32)| pos2(rect.left() + q.0 * k, rect.top() + q.1 * k);
     let stroke = Stroke::new(1.8 * k, color);
+    let round = |x: f32, y: f32, w: f32, h: f32| {
+        painter.rect_stroke(Rect::from_min_max(p(&(x, y)), p(&(x + w, y + h))), 2.2 * k, stroke, egui::StrokeKind::Middle);
+    };
+    let lines = |all: &[[(f32, f32); 2]]| {
+        for l in all {
+            painter.line_segment([p(&l[0]), p(&l[1])], stroke);
+        }
+    };
+    match icon {
+        Icon::Table => {
+            round(3.5, 5.0, 17.0, 14.0);
+            lines(&[[(3.5, 10.0), (20.5, 10.0)], [(9.5, 5.0), (9.5, 19.0)], [(15.0, 10.0), (15.0, 19.0)]]);
+        }
+        Icon::AddRow => {
+            round(3.0, 3.5, 18.0, 7.0);
+            lines(&[[(12.0, 14.5), (12.0, 21.5)], [(8.5, 18.0), (15.5, 18.0)]]);
+        }
+        Icon::AddColumn => {
+            round(3.5, 3.0, 7.0, 18.0);
+            lines(&[[(14.5, 12.0), (21.5, 12.0)], [(18.0, 8.5), (18.0, 15.5)]]);
+        }
+        Icon::Calendar => {
+            round(4.0, 5.5, 16.0, 14.5);
+            lines(&[[(4.0, 10.0), (20.0, 10.0)], [(8.5, 3.0), (8.5, 7.0)], [(15.5, 3.0), (15.5, 7.0)]]);
+        }
+        _ => {}
+    }
     for line in paths(name_of(icon)) {
         let (points, closed) = without_end(line);
         let on_screen: Vec<Pos2> = points.iter().map(p).collect();

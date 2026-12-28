@@ -32,6 +32,7 @@ targetTemplates:
       - path: Notation/Canvas/Exporter.swift
       - path: Notation/Canvas/PaperTexture.swift
       - path: Notation/Canvas/Renderer.swift
+      - path: Notation/Canvas/Tables.swift
       - path: Notation/Canvas/TextBoxes.swift
       - path: Notation/Canvas/TextFormatting.swift
       - path: Notation/Canvas/Thumbnails.swift
@@ -90,7 +91,7 @@ targets:
       - path: Notation/Storage
         excludes: [LeavingWatch.swift, ScanDocument.swift]
       - path: Notation/Canvas
-        includes: [AppFont.swift, Covers.swift, PaperTexture.swift, Renderer.swift, TextBoxes.swift, TextFormatting.swift, Thumbnails.swift]
+        includes: [AppFont.swift, Covers.swift, PaperTexture.swift, Renderer.swift, Tables.swift, TextBoxes.swift, TextFormatting.swift, Thumbnails.swift]
       - path: Notation/Assist
         excludes: [SiriIntents.swift]
     settings:
@@ -268,3 +269,26 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The other icons people can choose (UI/AppIconSheet.swift).
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+  # Tables used as a person does, in the simulator: scripts/test-tables.sh.
+  NotationUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/Tables
+    dependencies:
+      - target: Notation
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        TEST_TARGET_NAME: Notation
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  Notation:
+    build:
+      targets:
+        Notation: all
+    test:
+      targets: [NotationUITests]

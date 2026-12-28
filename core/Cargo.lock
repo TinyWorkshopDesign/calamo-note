@@ -240,6 +240,7 @@ name = "notation-ffi"
 version = "1.0.0"
 dependencies = [
  "notation-core",
+ "serde",
  "serde_json",
  "zeroize",
 ]

@@ -16,7 +16,9 @@ use notation_core::library;
 use notation_core::vault;
 use zeroize::Zeroize;
 use notation_core::mesh::{self, Mesh, Vertex};
-use notation_core::{bridge, recognized, TextBox, Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
+use notation_core::table::{AxisKind, CellStyle};
+use notation_core::formula::FUNCTIONS;
+use notation_core::{bridge, recognized, Locale, TextBox, Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
@@ -1022,6 +1024,18 @@ pub unsafe extern "C" fn nt_select_at(nb: *mut NtNotebook, page: *const c_char, 
     str_arg(page).is_some_and(|page| (*nb).nb.select_at(page, (x, y), radius, extend))
 }
 
+/// Selects a table, also one covered by something else.
+#[no_mangle]
+pub unsafe extern "C" fn nt_select_table(nb: *mut NtNotebook, table: *const c_char, itself: bool, ink: bool) -> bool {
+    let nb = &mut (*nb).nb;
+    str_arg(table).is_some_and(|t| match (itself, ink) {
+        (true, false) => nb.select_table(t),
+        (true, true) => nb.select_table_with_ink(t),
+        (false, true) => nb.select_ink_of_table(t),
+        (false, false) => false,
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_clear(nb: *mut NtNotebook) {
     (*nb).nb.clear_selection();
@@ -1136,6 +1150,180 @@ pub unsafe extern "C" fn nt_selection_texts(nb: *const NtNotebook) -> *mut c_cha
     out_string(serde_json::to_string((*nb).nb.selection_text_ids()).unwrap_or_default())
 }
 
+// MARK: - Tables
+
+/// Reads JSON; None also for NULL.
+unsafe fn json_arg<T: serde::de::DeserializeOwned>(p: *const c_char) -> Option<T> {
+    str_arg(p).and_then(|s| serde_json::from_str(s).ok())
+}
+
+fn out_id(id: Option<String>) -> *mut c_char {
+    id.map_or(ptr::null_mut(), out_string)
+}
+
+fn axis_of(columns: bool) -> AxisKind {
+    if columns { AxisKind::Column } else { AxisKind::Row }
+}
+
+/// `[row, column]` in JSON.
+type CellArg = (String, String);
+
+fn cell_id(c: &CellArg) -> (&str, &str) {
+    (&c.0, &c.1)
+}
+
+/// The tables of a page (NULL: all of them) as they are drawn, in a language.
+#[no_mangle]
+pub unsafe extern "C" fn nt_tables_json(nb: *const NtNotebook, page: *const c_char, locale: *const c_char) -> *mut c_char {
+    let tables = (*nb).nb.tables(str_arg(page), &json_arg(locale).unwrap_or_default());
+    out_string(serde_json::to_string(&tables).unwrap_or_default())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_add(nb: *mut NtNotebook, page: *const c_char, x: f32, y: f32, width: f32, rows: usize, columns: usize, name: *const c_char) -> *mut c_char {
+    let (Some(page), Some(name)) = (str_arg(page), str_arg(name)) else { return ptr::null_mut() };
+    out_id((*nb).nb.add_table(page, (x, y), width, rows, columns, name))
+}
+
+/// Returns the name it got.
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_rename(nb: *mut NtNotebook, table: *const c_char, name: *const c_char) -> *mut c_char {
+    let (Some(table), Some(name)) = (str_arg(table), str_arg(name)) else { return ptr::null_mut() };
+    out_id((*nb).nb.rename_table(table, name))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_set_size(nb: *mut NtNotebook, table: *const c_char, size: i32) -> bool {
+    str_arg(table).is_some_and(|t| (*nb).nb.set_table_size(t, size))
+}
+
+/// How many formulas of other tables read some, given as a JSON list of ids.
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_readers(nb: *const NtNotebook, tables: *const c_char) -> usize {
+    let tables: Vec<String> = str_arg(tables).and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+    (*nb).nb.document().tables.readers_of(&tables)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_delete(nb: *mut NtNotebook, table: *const c_char) -> bool {
+    str_arg(table).is_some_and(|t| (*nb).nb.delete_table(t))
+}
+
+/// Returns the ids of the new lines as a JSON list.
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_insert(nb: *mut NtNotebook, table: *const c_char, columns: bool, beside: *const c_char, after: bool, count: usize) -> *mut c_char {
+    let ids = str_arg(table).map(|t| (*nb).nb.insert_lines(t, axis_of(columns), str_arg(beside).map(|l| (l, after)), count));
+    out_string(serde_json::to_string(&ids.unwrap_or_default()).unwrap_or_default())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_remove(nb: *mut NtNotebook, table: *const c_char, columns: bool, lines: *const c_char) -> bool {
+    let (Some(table), Some(lines)) = (str_arg(table), json_arg::<Vec<String>>(lines)) else { return false };
+    (*nb).nb.delete_lines(table, axis_of(columns), &lines.iter().map(|l| &**l).collect::<Vec<_>>())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_move(nb: *mut NtNotebook, table: *const c_char, columns: bool, line: *const c_char, to: usize) -> bool {
+    let (Some(table), Some(line)) = (str_arg(table), str_arg(line)) else { return false };
+    (*nb).nb.move_line(table, axis_of(columns), line, to)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_set_line_size(nb: *mut NtNotebook, table: *const c_char, columns: bool, line: *const c_char, size: i32) -> bool {
+    let (Some(table), Some(line)) = (str_arg(table), str_arg(line)) else { return false };
+    (*nb).nb.set_line_size(table, axis_of(columns), line, size)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_set_line_sizes(nb: *mut NtNotebook, table: *const c_char, columns: bool, sizes: *const c_char) -> bool {
+    let (Some(table), Some(sizes)) = (str_arg(table), json_arg::<Vec<(String, i32)>>(sizes)) else { return false };
+    (*nb).nb.set_line_sizes(table, axis_of(columns), &sizes.iter().map(|(l, s)| (&**l, *s)).collect::<Vec<_>>())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_room(nb: *const NtNotebook, table: *const c_char) -> f32 {
+    str_arg(table).map_or(0.0, |t| (*nb).nb.table_room(t))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_set_sections(nb: *mut NtNotebook, table: *const c_char, columns: bool, headers: usize, footers: usize) -> bool {
+    str_arg(table).is_some_and(|t| (*nb).nb.set_sections(t, axis_of(columns), headers, footers))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_write(nb: *mut NtNotebook, table: *const c_char, cells: *const c_char, locale: *const c_char) -> bool {
+    let (Some(table), Some(cells)) = (str_arg(table), json_arg::<Vec<(String, String, String)>>(cells)) else { return false };
+    let cells: Vec<_> = cells.iter().map(|(r, c, text)| ((&**r, &**c), &**text)).collect();
+    (*nb).nb.set_cells(table, &cells, &json_arg(locale).unwrap_or_default())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_input(nb: *const NtNotebook, table: *const c_char, row: *const c_char, column: *const c_char, locale: *const c_char) -> *mut c_char {
+    let (Some(table), Some(row), Some(column)) = (str_arg(table), str_arg(row), str_arg(column)) else { return ptr::null_mut() };
+    out_id((*nb).nb.cell_input(table, (row, column), &json_arg::<Locale>(locale).unwrap_or_default()))
+}
+
+/// How a cell would look with a text in it, as JSON; NULL if it is not there.
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_look(nb: *const NtNotebook, table: *const c_char, row: *const c_char, column: *const c_char, text: *const c_char, locale: *const c_char) -> *mut c_char {
+    let (Some(table), Some(row), Some(column), Some(text)) = (str_arg(table), str_arg(row), str_arg(column), str_arg(text)) else { return ptr::null_mut() };
+    let look = (*nb).nb.cell_look(table, (row, column), text, &json_arg::<Locale>(locale).unwrap_or_default());
+    out_id(look.and_then(|l| serde_json::to_string(&l).ok()))
+}
+
+/// The functions of formulas as a JSON list of [name in English, name in a language].
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_functions(locale: *const c_char) -> *mut c_char {
+    let is_italian = json_arg::<Locale>(locale).unwrap_or_default().is_italian();
+    let names: Vec<[&str; 2]> = FUNCTIONS.iter().map(|&(_, en, it, ..)| [en, if is_italian { it } else { en }]).collect();
+    out_string(serde_json::to_string(&names).unwrap_or_default())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_reference(nb: *const NtNotebook, from: *const c_char, table: *const c_char, corners: *const c_char) -> *mut c_char {
+    let (Some(from), Some(table), Some(corners)) = (str_arg(from), str_arg(table), json_arg::<Vec<CellArg>>(corners)) else { return ptr::null_mut() };
+    out_id(corners.first().and_then(|c| (*nb).nb.cell_reference(from, table, cell_id(c), corners.get(1).map(cell_id))))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_fill(nb: *mut NtNotebook, table: *const c_char, from: *const c_char, to: *const c_char) -> bool {
+    let (Some(table), Some(from), Some(to)) = (str_arg(table), json_arg::<CellArg>(from), json_arg::<Vec<CellArg>>(to)) else { return false };
+    (*nb).nb.fill_cells(table, cell_id(&from), &to.iter().map(cell_id).collect::<Vec<_>>())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_copy(nb: *const NtNotebook, table: *const c_char, rows: *const c_char, columns: *const c_char) -> *mut c_char {
+    let (Some(table), Some(rows), Some(columns)) = (str_arg(table), json_arg::<Vec<String>>(rows), json_arg::<Vec<String>>(columns)) else { return ptr::null_mut() };
+    let rows: Vec<&str> = rows.iter().map(|s| &**s).collect();
+    let columns: Vec<&str> = columns.iter().map(|s| &**s).collect();
+    (*nb).nb.copy_cells(table, &rows, &columns).map_or(ptr::null_mut(), out_string)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_paste(nb: *mut NtNotebook, table: *const c_char, at: *const c_char, json: *const c_char, is_cut: bool) -> bool {
+    let (Some(table), Some(at), Some(json)) = (str_arg(table), json_arg::<CellArg>(at), str_arg(json)) else { return false };
+    (*nb).nb.paste_cells(table, cell_id(&at), json, is_cut)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_set_style(nb: *mut NtNotebook, table: *const c_char, cells: *const c_char, style: *const c_char) -> bool {
+    let (Some(table), Some(cells)) = (str_arg(table), json_arg::<Vec<CellArg>>(cells)) else { return false };
+    let style = json_arg::<CellStyle>(style);
+    (*nb).nb.set_cell_style(table, &cells.iter().map(cell_id).collect::<Vec<_>>(), style)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_set_column_style(nb: *mut NtNotebook, table: *const c_char, column: *const c_char, style: *const c_char) -> bool {
+    let (Some(table), Some(column), Some(style)) = (str_arg(table), str_arg(column), json_arg::<CellStyle>(style)) else { return false };
+    (*nb).nb.set_column_style(table, column, style)
+}
+
+/// Ids of the selected tables, as a JSON list.
+#[no_mangle]
+pub unsafe extern "C" fn nt_selection_tables(nb: *const NtNotebook) -> *mut c_char {
+    out_string(serde_json::to_string((*nb).nb.selection_table_ids()).unwrap_or_default())
+}
+
 /// Constant-width polyline (dash 0 = solid), e.g. the lasso path.
 #[no_mangle]
 pub unsafe extern "C" fn nt_polyline_mesh(xy: *const f32, count: usize, width: f32, dash: f32, gap: f32, color: u32) -> *mut NtMesh {
@@ -1190,6 +1378,61 @@ mod tests {
             let doc = book.document();
             let ends: Vec<_> = doc.page_strokes(doc.visible_pages().next().unwrap()).map(|s| s.points.last().unwrap().y).collect();
             assert_eq!(ends, [10.0, 110.0, 60.0]);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tables() {
+        let dir = std::env::temp_dir().join(format!("notation-ffi-tables-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = CString::new(dir.to_str().unwrap()).unwrap();
+        let c = |s: String| CString::new(s).unwrap();
+        unsafe {
+            let take = |p: *mut c_char| {
+                assert!(!p.is_null());
+                let s = CStr::from_ptr(p).to_str().unwrap().to_owned();
+                nt_string_free(p);
+                s
+            };
+            let nb = nt_notebook_create(path.as_ptr(), c"dev".as_ptr(), c"id".as_ptr(), c"Test".as_ptr(), 0);
+            let page = c((*nb).nb.page_ids()[0].clone());
+            let it = c"{\"language\":\"it\",\"decimal\":\",\",\"group\":\".\",\"date\":\"d/m/y\"}".as_ptr();
+            let costs = c(take(nt_table_add(nb, page.as_ptr(), 40.0, 40.0, 300.0, 3, 2, c"Costi".as_ptr())));
+            let sum = c(take(nt_table_add(nb, page.as_ptr(), 40.0, 200.0, 300.0, 1, 1, c"Costi".as_ptr())));
+            assert!(nt_table_add(nb, page.as_ptr(), 0.0, 0.0, 1.0, 0, 1, c"x".as_ptr()).is_null());
+            assert!(nt_table_write(nb, costs.as_ptr(), c"[[\"1\",\"0\",\"1,5\"],[\"2\",\"0\",\"2,5 €\"]]".as_ptr(), it));
+            assert!(!nt_table_write(nb, costs.as_ptr(), c"[[1]]".as_ptr(), it));
+            assert!(nt_table_write(nb, sum.as_ptr(), c"[[\"0\",\"0\",\"=SOMMA(Costi!A2:A3)\"]]".as_ptr(), it));
+            assert_eq!(take(nt_table_rename(nb, costs.as_ptr(), c"Spese varie".as_ptr())), "Spese varie");
+            assert_eq!(take(nt_table_input(nb, sum.as_ptr(), c"0".as_ptr(), c"0".as_ptr(), ptr::null())), "=SUM('Spese varie'!A2:A3)");
+            assert_eq!(take(nt_table_reference(nb, sum.as_ptr(), costs.as_ptr(), c"[[\"2\",\"1\"],[\"1\",\"0\"]]".as_ptr())), "'Spese varie'!A2:B3");
+            let look = take(nt_table_look(nb, sum.as_ptr(), c"0".as_ptr(), c"0".as_ptr(), c"='Spese varie'!A2*2".as_ptr(), it));
+            assert!(look.contains("\"result\":\"3\"") && look.contains("\"start\":1,\"length\":16"), "{look}");
+            assert!(take(nt_table_functions(it)).starts_with("[[\"SUM\",\"SOMMA\"]"));
+            assert!(nt_select_table(nb, costs.as_ptr(), true, true) && !nt_select_table(nb, c"x".as_ptr(), true, false));
+            assert!(nt_table_room(nb, costs.as_ptr()) > 0.0);
+            assert!(nt_table_fill(nb, costs.as_ptr(), c"[\"1\",\"0\"]".as_ptr(), c"[[\"1\",\"1\"]]".as_ptr()));
+            let cells = take(nt_table_copy(nb, costs.as_ptr(), c"[\"1\"]".as_ptr(), c"[\"1\"]".as_ptr()));
+            assert!(!nt_table_paste(nb, costs.as_ptr(), c"[\"1\",\"1\"]".as_ptr(), c(cells).as_ptr(), false));
+            assert!(nt_table_set_style(nb, costs.as_ptr(), c"[[\"1\",\"1\"]]".as_ptr(), c"{\"format\":\"percent\",\"bold\":true}".as_ptr()));
+            assert!(nt_table_set_column_style(nb, costs.as_ptr(), c"0".as_ptr(), c"{\"format\":\"currency\"}".as_ptr()));
+            let new: Vec<String> = serde_json::from_str(&take(nt_table_insert(nb, costs.as_ptr(), false, ptr::null(), false, 1))).unwrap();
+            assert!(nt_table_move(nb, costs.as_ptr(), false, c(new[0].clone()).as_ptr(), 1));
+            assert!(nt_table_set_sections(nb, costs.as_ptr(), false, 1, 1) && nt_table_set_size(nb, costs.as_ptr(), 1000));
+            assert!(nt_table_set_line_size(nb, costs.as_ptr(), true, c"0".as_ptr(), 5000));
+            assert!(nt_table_set_line_sizes(nb, costs.as_ptr(), true, c"[[\"0\",6000],[\"1\",6000]]".as_ptr()));
+            assert!(nt_table_remove(nb, costs.as_ptr(), false, c(format!("[\"{}\"]", new[0])).as_ptr()));
+            assert_eq!(nt_table_readers(nb, c(format!("[{:?}]", costs.to_str().unwrap())).as_ptr()), 1);
+            let json: serde_json::Value = serde_json::from_str(&take(nt_tables_json(nb, page.as_ptr(), it))).unwrap();
+            assert_eq!((&json[0]["name"], &json[0]["columns"][0]["size"], &json[0]["rows"][2]["role"]), (&"Spese varie".into(), &6000.into(), &"footer".into()));
+            assert_eq!(json[0]["cells"][1], serde_json::json!({ "row": 1, "column": 1, "text": "150%", "align": "right", "bold": true }));
+            // The last row is a total now, not one of what is added up.
+            assert_eq!(json[1]["cells"][0]["text"], "1,50\u{a0}€");
+            assert!(nt_select_at(nb, page.as_ptr(), 45.0, 45.0, 1.0, false));
+            assert_eq!(take(nt_selection_tables(nb)), format!("[\"{}\"]", costs.to_str().unwrap()));
+            assert!(nt_table_delete(nb, costs.as_ptr()) && !nt_table_delete(nb, costs.as_ptr()));
+            nt_notebook_free(nb);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
