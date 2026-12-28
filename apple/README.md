@@ -360,7 +360,7 @@ for Calamo Note alone in the system settings.
 | `-showRuler <degrees>` | lay the ruler on the page at that angle |
 | `-testRulerInk YES` | with `-showRuler`: draw shaky strokes along its edges, and one away from it |
 | `-testPencil YES` | draw a sheet of pencil lines: pressures, sizes, small writing, leans and crossings |
-| `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
+| `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze); `-paletteAt <x>,<y>` for a Pencil there on the canvas |
 
 ## Bars
 
@@ -398,7 +398,8 @@ for Calamo Note alone in the system settings.
 - `isPhone` (`Core/Platform.swift`) is only for what depends on the device.
 - The iPhone Duo keeps its own bars in a strip at one side. Commands go there as items of
   the system's toolbar, so the page has the whole height. Closed and upright, the strip has
-  the tools too: tap the one in use for its options (these are the system's: they can not be held).
+  the tools too: tap the one in use for its options, hold one to choose its type. They are views
+  (`SideTool`) and not buttons of the system, which would keep the touch for themselves; tools beyond the sixth are in the menu.
 - Half open like a laptop, the iPhone Duo has the page above the fold and a closer view of
   it below, to write on. A frame above shows which part that is: tap or drag to move it.
   While a text is written the canvas goes above and the keyboard below. Half open like a

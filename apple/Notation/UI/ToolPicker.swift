@@ -209,6 +209,42 @@ struct ToolPickerOverlay: View {
     }
 }
 
+/// A tool in the bar the system has at the side of a closed iPhone Duo. A view and not a control of
+/// the system, which would keep the touch: held, it opens the picker as in the bar of the app.
+struct SideTool: View {
+    @ObservedObject var tools: ToolState
+    var slot: ToolSlot
+    var customize: () -> Void
+    @Environment(\.palette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let selected = slot.id == tools.selectedID
+        // As high as the buttons of the system: higher, Undo would have no room.
+        BarIcon(symbol: slot.symbol, glyph: slot.glyph, width: 38, height: 38)
+            .foregroundStyle(selected ? AnyShapeStyle(Color(rgb: palette.card)) : AnyShapeStyle(.theme(\.accent)))
+            .background { if selected { Circle().fill(.theme(\.accent)) } }
+            .opacity(isEnabled ? 1 : 0.3)
+            .overlay { ToolTouches(picker: tools.picker, tap: { _ in tap() }, open: { open(from: $0, held: $1) }) }
+            .allowsHitTesting(isEnabled)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAction { tap() }
+            .modifier(PickerAction(slot: slot, picker: tools.picker) { open(from: $0, held: false) })
+            .accessibilityLabel(slot.title)
+            .accessibilityHint(selected ? "Opens or closes the options" : "")
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// The bar of the system is over the picker: a tap there closes it, as anywhere else outside.
+    private func tap() {
+        if tools.picker.panel != nil { tools.picker.close() } else { tools.tapped(slot) }
+    }
+
+    private func open(from button: CGRect, held: Bool) {
+        tools.picker.open(slot.title, ToolPicker.items(slot, tools: tools, customize: customize), from: button, beside: true, held: held)
+    }
+}
+
 /// The touches of a tool, of the Pencil, of fingers and of a mouse: a tap, or a hold that goes on
 /// into the picker. One recognizer follows the touch from the hold to when it is lifted.
 struct ToolTouches: UIViewRepresentable {
