@@ -819,4 +819,21 @@ Copy it with the command above and this `--source`, quoted for the space.
   out (`Canvas/ContactSamples.swift`, checked by `scripts/test-contact-samples.sh`).
   Records without it are from builds that drew them.
 
+##### Gestures at the edges of the screen, an experiment
+
+A system gesture cancels some Pencil contacts, and which one is unknown. To compare,
+in this build every other notebook visit asks the system to defer its gestures on
+all edges (`defersSystemGestures`, on the notebook only, `App.swift`). It alternates by
+itself, starting with a deferred visit. A visit without Pencil ink does not take a turn.
+Close and reopen the notebook to change. The other builds never defer.
+
+While it is deferred, the first swipe from an edge goes to the notebook and shows the
+indicator of the system. A second one goes Home, or opens the Dock, the notifications
+or Control Center. Gestures that do not start at an edge are not affected.
+
+`visitLog` has the last 300 visits: `defers` is what was asked, `received` the
+edges (`UIRectEdge`, 15 for all) of the view controller UIKit asks, read at the
+contacts, and the counts are of its strokes. Visits before this build are not
+in it, and did not defer.
+
 Check the record on the Mac with `scripts/test-pencil-trace.sh`.

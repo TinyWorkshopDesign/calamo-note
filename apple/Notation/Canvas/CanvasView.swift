@@ -243,6 +243,16 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             probe.direct.lastWasCancelled = lastDirect.cancelled
         }
         pencilProbe = probe
+        PencilTraceRecorder.shared.deferring(deferredEdges(), visit: session.traceVisit)
+    }
+
+    /// Of the view controller UIKit asks: from the root of the window to what covers it,
+    /// then down its children.
+    private func deferredEdges() -> Int {
+        guard var c = window?.rootViewController else { return -1 }
+        while let next = c.presentedViewController, !next.isBeingDismissed { c = next }
+        while let next = c.childForScreenEdgesDeferringSystemGestures { c = next }
+        return Int(c.preferredScreenEdgesDeferringSystemGestures.rawValue)
     }
 
     private func endProbe(_ stroke: NotebookSession.PencilStroke, _ t: UITouch, _ event: UIEvent?, session: NotebookSession) {

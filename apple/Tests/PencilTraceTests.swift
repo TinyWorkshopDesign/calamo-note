@@ -118,6 +118,36 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
     check(small.cancelled.last?.visit == 499 && small.cancelled.count + small.short.count + small.dropped == 1000, "newest kept, rest counted")
     check(try full.encoded(limit: 1).count < 60_000, "ends with nothing left to remove")
 
+    // Every other visit defers the gestures of the edges, across relaunches; one without strokes takes no turn.
+    let turns = folder.appendingPathComponent("turns.json")
+    var modes: [Bool] = []
+    for day in 0..<4 {
+        let r = PencilTraceRecorder(url: turns)
+        r.launched()
+        let mode = r.nextDefers()
+        check(mode == r.nextDefers(), "asking does not take a turn")
+        let visit = r.opened(defers: mode)
+        r.deferring(mode ? 15 : 0, visit: visit)
+        r.deferring(mode ? 15 : 0, visit: visit)
+        if day != 1 { add(r, stroke(cancelled: day == 0), visit: visit, at: 1) }
+        modes.append(mode)
+        r.save(waiting: true)
+    }
+    check(modes == [true, false, false, true], "turns \(modes)")
+    let log = try JSONDecoder().decode(PencilTrace.self, from: Data(contentsOf: turns)).visitLog ?? []
+    check(log.map(\.number) == [1, 2, 3, 4] && log.map(\.received) == [[15], [0], [0], [15]], "what each visit asked and got")
+    check(log[0].cancelled == 1 && log[2].normal == 1 && log[1].strokes == 0, "strokes of each visit")
+
+    // Records of earlier builds are continued with all they had.
+    var old = try JSONSerialization.jsonObject(with: Data(contentsOf: turns)) as! [String: Any]
+    old["visitLog"] = nil
+    try JSONSerialization.data(withJSONObject: old).write(to: turns)
+    let updated = PencilTraceRecorder(url: turns)
+    check(updated.nextDefers(), "the first visit after the update defers")
+    check(updated.opened(defers: true) == 5 && updated.trace.cancelled.count == 1 && updated.trace.totals["pen"]?.normal == 2, "older record kept")
+    for _ in 0..<400 { _ = updated.opened() }
+    check(updated.trace.visitLog?.count == PencilTrace.maxVisits && updated.trace.visitLog?.last?.number == 405, "visits limited")
+
     // A damaged file is kept aside, and recording goes on.
     try Data("damaged".utf8).write(to: url)
     let after = PencilTraceRecorder(url: url)

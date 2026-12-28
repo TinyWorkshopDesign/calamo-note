@@ -91,6 +91,30 @@ struct PencilTrace: Codable {
         var stillStart = 0
     }
 
+    /// One opening of a notebook with Pencil contacts.
+    struct Visit: Codable, Equatable {
+        var number: Int, launch: Int
+        /// Whether the notebook asked the system to defer its gestures at the edges of the screen.
+        var defers: Bool
+        /// The edges (`UIRectEdge`) of the view controller UIKit asks, at the first contact and
+        /// whenever they changed: proof that the request got there.
+        var received: [Int] = []
+        var normal = 0, cancelled = 0, short = 0, lost = 0
+
+        mutating func count(_ reason: String?) {
+            switch reason {
+            case "cancelled": cancelled += 1
+            case "lost": lost += 1
+            case "short": short += 1
+            default: normal += 1
+            }
+        }
+
+        var strokes: Int { normal + cancelled + short + lost }
+    }
+
+    static let maxVisits = 300
+
     var version = 1
     var launches = 0, visits = 0
     var totals: [String: Totals] = [:]
@@ -99,6 +123,16 @@ struct PencilTrace: Codable {
     var cancelled: [Incident] = [], short: [Incident] = []
     /// Older incidents removed to stay within the limits.
     var dropped = 0
+    /// The last visits. nil in records of earlier builds, which never deferred.
+    var visitLog: [Visit]?
+
+    /// Every other visit defers. One without strokes does not take a turn.
+    var nextDefers: Bool { !(visitLog?.last { $0.strokes > 0 }?.defers ?? false) }
+
+    mutating func inVisit(_ number: Int, _ change: (inout Visit) -> Void) {
+        guard let i = visitLog?.lastIndex(where: { $0.number == number }) else { return }
+        change(&visitLog![i])
+    }
 
     mutating func label(_ text: String) -> Int {
         let text = String(text.prefix(160))
@@ -217,13 +251,25 @@ final class PencilTraceRecorder {
         save()
     }
 
+    /// For a notebook being opened. False when the record cannot be read: nothing would tell.
+    func nextDefers() -> Bool {
+        load()
+        return isLoaded && trace.nextDefers
+    }
+
     /// The number of the new visit.
-    func opened() -> Int {
+    func opened(defers: Bool = false) -> Int {
         load()
         guard isLoaded else { return 0 }
         trace.visits += 1
+        trace.visitLog = (trace.visitLog ?? []).suffix(PencilTrace.maxVisits - 1) + [.init(number: trace.visits, launch: trace.launches, defers: defers)]
         isDirty = true
         return trace.visits
+    }
+
+    /// The edges UIKit defers at a contact.
+    func deferring(_ edges: Int, visit: Int) {
+        trace.inVisit(visit) { if $0.received.last != edges, $0.received.count < 8 { $0.received.append(edges) } }
     }
 
     func finished(_ stroke: PencilTrace.Stroke, probe: PencilProbe, visit: Int, began: TimeInterval, ended: TimeInterval,
@@ -231,6 +277,7 @@ final class PencilTraceRecorder {
         load()
         guard isLoaded else { return }
         trace.count(stroke)
+        trace.inVisit(visit) { $0.count(stroke.reason) }
         isDirty = true
         if let reason = stroke.reason {
             let previous = recent.map {
