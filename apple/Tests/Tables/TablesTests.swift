@@ -358,6 +358,198 @@ final class TablesTests: XCTestCase {
         expect("Materiali.B3", "48")
     }
 
+    /// One of the names of the lines: the number of a row, or the letter over a column.
+    private func grip(row: Int, of table: String) -> XCUICoordinate { grip(thing("\(table).A\(row)"), row: true) }
+    private func grip(column: String, of table: String) -> XCUICoordinate { grip(thing("\(table).\(column)1"), row: false) }
+
+    private func grip(_ cell: XCUIElement, row: Bool) -> XCUICoordinate {
+        // Rows are 24 points high.
+        let f = cell.frame, zoom = f.height / 24
+        return app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(row ? CGVector(dx: f.minX - 11 * zoom, dy: f.midY) : CGVector(dx: f.midX, dy: f.minY - 8 * zoom))
+    }
+
+    private func drag(_ from: XCUICoordinate, by x: CGFloat, _ y: CGFloat) {
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: x, dy: y)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    private func openMaterials() {
+        launch(["-testTables", "all", "-testCell", "Materiali!B2", "-testKeyboard", "NO"])
+        XCTAssert(thing("table.formula").waitForExistence(timeout: 12))
+        wait("no cells") { thing("Materiali.D7").exists }
+    }
+
+    private var chosen: String { app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Cell ' AND label ENDSWITH ' of Materiali'")).firstMatch.label }
+
+    func testReorderingRowsAndColumns() {
+        openMaterials()
+        let height = thing("Materiali.A2").frame.height
+        drag(grip(row: 2, of: "Materiali"), by: 0, height * 1.45)
+        expect("Materiali.A3", "Profilato 20x20")
+        expect("Materiali.A2", "Vite M5x12")
+        expect("Materiali.D7", "€40.33")
+        picture("row moved")
+        button("Undo").tap()
+        expect("Materiali.A2", "Profilato 20x20")
+        let from = thing("Materiali.B1").frame, to = thing("Materiali.C1").frame
+        drag(grip(column: "B", of: "Materiali"), by: to.maxX - from.midX - 6, 0)
+        expect("Materiali.C1", "Quantità")
+        expect("Materiali.B1", "Prezzo")
+        expect("Materiali.D7", "€40.33")
+        picture("column moved")
+        button("Undo").tap()
+        expect("Materiali.B1", "Quantità")
+    }
+
+    func testColumnBorder() {
+        openMaterials()
+        let cell = thing("Materiali.A1"), from = cell.frame, next = thing("Materiali.B1").frame
+        drag(grip(cell, row: false).withOffset(CGVector(dx: from.width / 2, dy: 0)), by: 44, 0)
+        wait("the column is as wide as before") { cell.frame.width > from.width + 20 }
+        XCTAssertEqual(thing("Materiali.B1").frame.width, next.width, accuracy: 1, "the next one changed too")
+        XCTAssertEqual(cell.frame.minX, from.minX, accuracy: 1)
+        picture("wider column")
+        button("Undo").tap()
+        wait("undo does not bring its width back") { abs(cell.frame.width - from.width) < 1 }
+    }
+
+    /// The first tap on a number or a letter selects, the second opens the menu.
+    func testMenusOfRowsAndColumns() {
+        openMaterials()
+        grip(row: 3, of: "Materiali").tap()
+        wait("the row is not selected: \(chosen)") { chosen.contains("A3:D3") }
+        XCTAssertFalse(button("Add Row Below").exists && button("Add Row Above").exists, "the first tap opens the menu")
+        sleep(1)
+        grip(row: 3, of: "Materiali").tap()
+        XCTAssert(button("Add Row Above").waitForExistence(timeout: 5), "no menu of the row")
+        picture("menu of a row")
+        choose("Add Row Above")
+        expect("Materiali.A4", "Vite M5x12")
+        expect("Materiali.D8", "€40.33")
+        button("Undo").tap()
+        expect("Materiali.A3", "Vite M5x12")
+        sleep(1)
+        grip(column: "C", of: "Materiali").tap()
+        wait("the column is not selected: \(chosen)") { chosen.contains("C1:C7") }
+        sleep(1)
+        grip(column: "C", of: "Materiali").tap()
+        choose("Move Left")
+        expect("Materiali.B1", "Prezzo")
+        expect("Materiali.D7", "€40.33")
+    }
+
+    /// The corners of the cells selected take more of them.
+    func testDraggedSelection() {
+        openMaterials()
+        let cell = thing("Materiali.B2"), to = thing("Materiali.C4").frame
+        let corner = cell.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)), from = cell.frame
+        drag(corner, by: to.midX - from.maxX, to.midY - from.maxY)
+        wait("not selected: \(chosen)") { chosen.contains("B2:C4") }
+        picture("dragged selection")
+        XCTAssertFalse(button("Undo").isEnabled && thing("Materiali.B3").value as? String != "48", "dragging changed a cell")
+    }
+
+    /// How many dark points there are in the left half of a cell, where nothing is written.
+    private func ink(in frame: CGRect) -> Int {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return 0 }
+        let screen = app.windows.firstMatch.frame, k = CGFloat(image.width) / screen.width
+        let r = CGRect(x: frame.minX + 3, y: frame.minY + 2, width: frame.width * 0.5, height: frame.height - 4)
+        guard let part = image.cropping(to: CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k).integral) else { return 0 }
+        let w = part.width, h = part.height
+        var gray = [UInt8](repeating: 255, count: w * h)
+        guard let ctx = CGContext(data: &gray, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return 0 }
+        ctx.draw(part, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return gray.count { $0 < 90 }
+    }
+
+    /// Where it is exactly is checked by the steps in the app.
+    func testInkGoesWithTheTable() {
+        launch(["-testTables", "all", "-testTool", "pen", "-fingerDraws", "YES"])
+        let cell = thing("Materiali.D7")
+        XCTAssert(cell.waitForExistence(timeout: 12))
+        thing("Materiali.A2").coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).press(forDuration: 0.02, thenDragTo: thing("Materiali.C5").coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.6)))
+        if !button("Table").exists { button("More").tap() }
+        XCTAssert(button("Table").waitForExistence(timeout: 5))
+        button("Table").tap()
+        sleep(1)
+        thing("Materiali.A6").tap()
+        XCTAssert(thing("table.move").waitForExistence(timeout: 5), "no handle")
+        sleep(1)
+        picture("ink before")
+        let from = cell.frame
+        pull("table.move", 30, 40)
+        wait("the table did not move") { abs(cell.frame.minX - from.minX - 25) < 18 && abs(cell.frame.minY - from.minY - 35) < 18 }
+        picture("ink moved")
+        XCTAssertGreaterThan(ink(in: thing("Materiali.B3").frame), 30, "the ink is not on it")
+        tapStill("table.done")
+        button("Undo").tap()
+        wait("undo does not bring it back") { abs(cell.frame.minX - from.minX) < 1 && abs(cell.frame.minY - from.minY) < 1 }
+        picture("ink undone")
+    }
+
+    /// Selected with the arrow, by its handle and by itself.
+    func testInkGoesWithASelectedTable() {
+        launch(["-testTables", "all", "-testTool", "pen", "-fingerDraws", "YES"])
+        let cell = thing("Materiali.D7")
+        XCTAssert(cell.waitForExistence(timeout: 12))
+        thing("Materiali.A2").coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).press(forDuration: 0.02, thenDragTo: thing("Materiali.C5").coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.6)))
+        if !button("Table").exists { button("More").tap() }
+        XCTAssert(button("Table").waitForExistence(timeout: 5))
+        button("Table").tap()
+        sleep(1)
+        thing("Materiali.A6").tap()
+        XCTAssert(thing("table.name").waitForExistence(timeout: 5))
+        sleep(1)
+        thing("table.name").tap()
+        choose("Move or Resize")
+        XCTAssert(thing("table.move").waitForExistence(timeout: 5), "no handle")
+        sleep(1)
+        let from = cell.frame
+        pull("table.move", 30, 40)
+        wait("the handle does not move it") { cell.frame.minY - from.minY > 15 }
+        picture("selected and moved by the handle")
+        XCTAssertGreaterThan(ink(in: thing("Materiali.B3").frame), 30, "the ink is not on it")
+        XCTAssert(thing("table.move").exists, "the table is no longer the only thing selected")
+        let then = cell.frame
+        pull("Materiali.B4", 20, 30)
+        wait("dragging does not move it") { cell.frame.minY - then.minY > 10 }
+        XCTAssert(thing("table.move").waitForExistence(timeout: 3), "the table is no longer the only thing selected")
+        picture("selected and dragged")
+        XCTAssertGreaterThan(ink(in: thing("Materiali.B3").frame), 30, "the ink is not on it")
+        button("Undo").tap()
+        wait("not one step") { abs(cell.frame.minY - then.minY) < 1 }
+        picture("selected and undone")
+    }
+
+    func testTablesUnderMakeRoom() {
+        openMaterials()
+        let under = thing("Spese.A1")
+        wait("no table under it") { under.exists }
+        let from = under.frame, height = thing("Materiali.A3").frame.height
+        picture("before the rows")
+        pull("table.addRow", 0, height * 5)
+        wait("the table under it did not go down") { under.frame.minY > from.minY + height }
+        XCTAssertEqual(under.frame.minX, from.minX, accuracy: 1)
+        picture("after the rows")
+        // An iPhone Duo puts it away while a table is in use.
+        if !button("Undo").isHittable { tapStill("table.done") }
+        button("Undo").tap()
+        wait("undo does not bring both back") { abs(under.frame.minY - from.minY) < 1 }
+        expect("Materiali.D7", "€40.33")
+    }
+
+    /// Nothing is free beside the table: the handle is in the bar, and not over a cell.
+    func testHandleInTheBar() {
+        launch(["-testTables", "large", "-testCell", "Large!B40", "-testKeyboard", "NO", "-testZoom", "3"])
+        let handle = thing("table.move"), cell = thing("Large.B40")
+        XCTAssert(handle.waitForExistence(timeout: 12), "no handle")
+        wait("no cell") { cell.exists }
+        wait("it is not in the bar: \(handle.frame), \(thing("table.done").frame)") { handle.isHittable && abs(handle.frame.midY - thing("table.done").frame.midY) < 8 }
+        picture("handle in the bar")
+        let from = cell.frame
+        pull("table.move", 40, 0)
+        wait("the table did not move") { abs(cell.frame.minX - from.minX) > 15 }
+    }
+
     func testHandleWhenZoomedIn() {
         launch(["-testTables", "all", "-testCell", "Materiali!B2", "-testKeyboard", "NO", "-testZoom", "3"])
         let handle = thing("table.move")
