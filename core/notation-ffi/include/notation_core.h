@@ -368,6 +368,10 @@ char *nt_table_functions(const char *locale);
 char *nt_table_reference(const NtNotebook *nb, const char *from, const char *table, const char *corners_json);
 // Copies a cell to others of its table; references move along, but for those with $.
 bool nt_table_fill(NtNotebook *nb, const char *table, const char *from_json, const char *to_json);
+// Cells for the clipboard, where rows and columns (JSON lists of ids) cross; and back in a table of the
+// same notebook, from a cell on. `is_cut`: references stay, and what read those cells reads the new ones.
+char *nt_table_copy(const NtNotebook *nb, const char *table, const char *rows_json, const char *columns_json);
+bool nt_table_paste(NtNotebook *nb, const char *table, const char *at_json, const char *cells_json, bool is_cut);
 // {"format":"auto|number|currency|percent|date|text","decimals":2,"align":"center","bold":true};
 // NULL: as the column.
 bool nt_table_set_style(NtNotebook *nb, const char *table, const char *cells_json, const char *style_json);

@@ -10,7 +10,7 @@ use crate::number::{self, Locale};
 use crate::ops::OpId;
 use crate::table::*;
 use crate::text::{TextAlign, TextFrame};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use calculation::Calculation;
 use std::ops::Range;
@@ -319,6 +319,52 @@ impl Table {
         };
         self.cells.iter().enumerate().flat_map(rows)
     }
+}
+
+/// Cells on the clipboard, by their places among those copied.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct CopiedCells {
+    pub table: String,
+    pub rows: Vec<String>,
+    pub columns: Vec<String>,
+    pub cells: Vec<CopiedCell>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct CopiedCell {
+    pub row: usize,
+    pub column: usize,
+    pub content: CellContent,
+    pub style: CellStyle,
+}
+
+impl CopiedCells {
+    /// A reference to nothing but these cells, once they are at `by` in a table. `is_own`: of one of them.
+    fn new_reference(&self, r: &Reference, is_own: bool, table: &str, to: &Table, by: (isize, isize)) -> Option<Reference> {
+        if is_own && r.table.as_ref().is_some_and(|t| *t != self.table) {
+            return None;
+        }
+        let one = |ids: &[String], axis: &Axis, c: &Coordinate, by: isize| {
+            let place = ids.iter().position(|id| *id == c.line)?.checked_add_signed(by)?;
+            Some(Coordinate { line: axis.line_at(place)?.id.clone(), fixed: c.fixed })
+        };
+        if r.columns == Span::Body || r.rows == Span::Body {
+            return None;
+        }
+        Some(Reference {
+            table: (!is_own).then(|| table.to_owned()),
+            columns: map_span(&to.columns, &r.columns, |a, c| one(&self.columns, a, c, by.1))?,
+            rows: map_span(&to.rows, &r.rows, |a, c| one(&self.rows, a, c, by.0))?,
+        })
+    }
+}
+
+fn map_span(axis: &Axis, s: &Span, one: impl Fn(&Axis, &Coordinate) -> Option<Coordinate>) -> Option<Span> {
+    Some(match s {
+        Span::Body => Span::Body,
+        Span::One(a) => Span::One(one(axis, a)?),
+        Span::Two(a, b) => Span::Two(one(axis, a)?, one(axis, b)?),
+    })
 }
 
 /// The value of what is not a formula, how it looks, and the formula.
@@ -908,6 +954,98 @@ impl Tables {
             Some(Reference { table: r.table.clone(), columns: span(&t.columns, &r.columns, right)?, rows: span(&t.rows, &r.rows, down)? })
         });
         Some(CellContent::Formula(moved.to_file()))
+    }
+
+    /// Formulas with another text in some cells: `change` gives the new one of a reference, or
+    /// None where it stays as it is.
+    fn rewritten(&self, mut change: impl FnMut(&Table, &Reference) -> Option<Reference>) -> Vec<TableChange> {
+        let mut out = Vec::new();
+        for t in self.shown() {
+            for row in t.rows.visible() {
+                for column in t.columns.visible() {
+                    let Some(formula) = self.key(&t.id, &row.id, &column.id).and_then(|k| self.cell(k)).and_then(|c| c.formula.as_ref()) else { continue };
+                    let new = formula.with_refs(|r| Some(change(t, r).unwrap_or_else(|| r.clone())));
+                    if new != *formula {
+                        let content = CellContent::Formula(new.to_file());
+                        out.push(TableChange::SetCell { table: t.id.clone(), row: row.id.clone(), column: column.id.clone(), content });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// After tables that were cut are pasted, what makes the formulas that read them read the new
+    /// ones. `ids`: of the old and of the new one; the lines of a copy have their places as ids.
+    pub(crate) fn relinked(&self, ids: &HashMap<String, String>) -> Vec<TableChange> {
+        let cut: HashMap<&str, (&Table, &str)> =
+            ids.iter().filter_map(|(old, new)| self.known(old).filter(|t| !t.is_shown()).map(|t| (&*t.id, (t, &**new)))).collect();
+        if cut.is_empty() {
+            return Vec::new();
+        }
+        self.rewritten(|_, r| {
+            let (t, new) = cut.get(r.table.as_deref()?)?;
+            let one = |axis: &Axis, c: &Coordinate| Some(Coordinate { line: axis.place_of(&c.line)?.to_string(), fixed: c.fixed });
+            Some(Reference { table: Some(new.to_string()), columns: map_span(&t.columns, &r.columns, one)?, rows: map_span(&t.rows, &r.rows, one)? })
+        })
+    }
+
+    /// Cells to paste elsewhere, in this notebook. The formulas are those of the file.
+    pub(crate) fn copied_cells(&self, table: &str, rows: &[&str], columns: &[&str]) -> Option<CopiedCells> {
+        let t = self.get(table)?;
+        let mut cells = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            for (j, column) in columns.iter().enumerate() {
+                let key = self.shown_key(table, row, column)?;
+                let content = self.cell(key).map_or(CellContent::Empty, |c| c.content.value.clone());
+                cells.push(CopiedCell { row: i, column: j, content, style: t.style_of(key.1, key.2) });
+            }
+        }
+        let owned = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect();
+        Some(CopiedCells { table: table.into(), rows: owned(rows), columns: owned(columns), cells })
+    }
+
+    /// What a copied cell gives in another one, `to`. As when a cell is filled its references move
+    /// along; of a cell that `is_cut` they stay, but for those to what was cut with it.
+    pub(crate) fn pasted_content(&self, copied: &CopiedCells, cell: &CopiedCell, table: &str, to: (usize, usize), is_cut: bool) -> CellContent {
+        let CellContent::Formula(text) = &cell.content else { return cell.content.clone() };
+        let (Ok(formula), Some(to_table)) = (Formula::from_file(text), self.known(table)) else { return cell.content.clone() };
+        let from_table = self.known(&copied.table);
+        let own = |id: &str| (id != table).then(|| id.to_owned());
+        let start = |axis: &Axis, ids: &[String], i: usize| axis.place_of(ids.get(i)?);
+        let from = from_table.and_then(|t| Some((start(&t.rows, &copied.rows, cell.row)?, start(&t.columns, &copied.columns, cell.column)?)));
+        let moved = formula.with_refs(|r| {
+            if is_cut {
+                let here = copied.new_reference(r, true, table, to_table, (to.0 as isize - cell.row as isize, to.1 as isize - cell.column as isize));
+                return here.or_else(|| Some(Reference { table: own(r.table.as_ref().unwrap_or(&copied.table)), ..r.clone() }));
+            }
+            let from = from?;
+            let read = r.table.as_ref().map_or(from_table, |id| self.known(id))?;
+            // A cell of its own table is one of the new table, at the same distance.
+            let target = if r.table.is_none() { to_table } else { read };
+            let one = |old: &Axis, new: &Axis, c: &Coordinate, by: isize| {
+                let place = old.place_of(&c.line)?.checked_add_signed(if c.fixed { 0 } else { by })?;
+                Some(Coordinate { line: new.line_at(place)?.id.clone(), fixed: c.fixed })
+            };
+            let (down, right) = (to.0 as isize - from.0 as isize, to.1 as isize - from.1 as isize);
+            Some(Reference {
+                table: r.table.as_ref().and_then(|id| own(id)),
+                columns: map_span(&read.columns, &r.columns, |a, c| one(a, &target.columns, c, right))?,
+                rows: map_span(&read.rows, &r.rows, |a, c| one(a, &target.rows, c, down))?,
+            })
+        });
+        CellContent::Formula(moved.to_file())
+    }
+
+    /// After cells that were cut are pasted at a place, what makes the formulas that read them
+    /// read the new ones.
+    pub(crate) fn relinked_cells(&self, copied: &CopiedCells, table: &str, at: (usize, usize)) -> Vec<TableChange> {
+        let Some(to) = self.known(table) else { return Vec::new() };
+        self.rewritten(|t, r| {
+            let is_theirs = r.table.as_deref().unwrap_or(&t.id) == copied.table;
+            let new = is_theirs.then(|| copied.new_reference(r, false, table, to, (at.0 as isize, at.1 as isize)))??;
+            Some(Reference { table: (t.id != table).then(|| table.to_owned()), ..new })
+        })
     }
 
     /// Formulas whose area starts or ends with a line that moves away, with the area they

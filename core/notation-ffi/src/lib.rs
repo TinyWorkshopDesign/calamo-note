@@ -1275,6 +1275,20 @@ pub unsafe extern "C" fn nt_table_fill(nb: *mut NtNotebook, table: *const c_char
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nt_table_copy(nb: *const NtNotebook, table: *const c_char, rows: *const c_char, columns: *const c_char) -> *mut c_char {
+    let (Some(table), Some(rows), Some(columns)) = (str_arg(table), json_arg::<Vec<String>>(rows), json_arg::<Vec<String>>(columns)) else { return ptr::null_mut() };
+    let rows: Vec<&str> = rows.iter().map(|s| &**s).collect();
+    let columns: Vec<&str> = columns.iter().map(|s| &**s).collect();
+    (*nb).nb.copy_cells(table, &rows, &columns).map_or(ptr::null_mut(), out_string)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_paste(nb: *mut NtNotebook, table: *const c_char, at: *const c_char, json: *const c_char, is_cut: bool) -> bool {
+    let (Some(table), Some(at), Some(json)) = (str_arg(table), json_arg::<CellArg>(at), str_arg(json)) else { return false };
+    (*nb).nb.paste_cells(table, cell_id(&at), json, is_cut)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nt_table_set_style(nb: *mut NtNotebook, table: *const c_char, cells: *const c_char, style: *const c_char) -> bool {
     let (Some(table), Some(cells)) = (str_arg(table), json_arg::<Vec<CellArg>>(cells)) else { return false };
     let style = json_arg::<CellStyle>(style);
@@ -1381,6 +1395,8 @@ mod tests {
             assert!(take(nt_table_functions(it)).starts_with("[[\"SUM\",\"SOMMA\"]"));
             assert!(nt_select_table(nb, costs.as_ptr()) && !nt_select_table(nb, c"x".as_ptr()));
             assert!(nt_table_fill(nb, costs.as_ptr(), c"[\"1\",\"0\"]".as_ptr(), c"[[\"1\",\"1\"]]".as_ptr()));
+            let cells = take(nt_table_copy(nb, costs.as_ptr(), c"[\"1\"]".as_ptr(), c"[\"1\"]".as_ptr()));
+            assert!(!nt_table_paste(nb, costs.as_ptr(), c"[\"1\",\"1\"]".as_ptr(), c(cells).as_ptr(), false));
             assert!(nt_table_set_style(nb, costs.as_ptr(), c"[[\"1\",\"1\"]]".as_ptr(), c"{\"format\":\"percent\",\"bold\":true}".as_ptr()));
             assert!(nt_table_set_column_style(nb, costs.as_ptr(), c"0".as_ptr(), c"{\"format\":\"currency\"}".as_ptr()));
             let new: Vec<String> = serde_json::from_str(&take(nt_table_insert(nb, costs.as_ptr(), false, ptr::null(), false, 1))).unwrap();

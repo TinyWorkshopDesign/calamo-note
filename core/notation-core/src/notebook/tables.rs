@@ -8,7 +8,7 @@ use crate::number::Locale;
 use crate::ops::{Change, OpId};
 use crate::placement::Placement;
 use crate::sheet::look::CellLook;
-use crate::sheet::TableView;
+use crate::sheet::{CopiedCells, TableView};
 use crate::table::*;
 use crate::text::{TextFrame, FULL_TURN};
 use std::collections::{HashMap, HashSet};
@@ -371,6 +371,50 @@ impl Notebook {
         self.perform_tables(changes)
     }
 
+    /// Some cells of a table for `paste_cells`: those where these rows and columns cross.
+    pub fn copy_cells(&self, table: &str, rows: &[&str], columns: &[&str]) -> Option<String> {
+        serde_json::to_string(&self.doc.tables.copied_cells(table, rows, columns)?).ok()
+    }
+
+    /// Puts copied cells in a table, the first of them in `at`, with more rows and columns if
+    /// they are needed. References move along as in `fill_cells`; `is_cut`: they stay, and what
+    /// reads the cells that were cut reads the new ones. One undo step.
+    pub fn paste_cells(&mut self, table: &str, at: CellId, json: &str, is_cut: bool) -> bool {
+        let Ok(copied) = serde_json::from_str::<CopiedCells>(json) else { return false };
+        let place = |nb: &Notebook| {
+            let t = nb.doc.tables.get(table)?;
+            Some((t.rows.place_of(at.0)?, t.columns.place_of(at.1)?, t.rows.len(), t.columns.len()))
+        };
+        let Some((row, column, height, width)) = place(self) else { return false };
+        let (rows, columns) = (row + copied.rows.len(), column + copied.columns.len());
+        if rows > MAX_ROWS || columns > MAX_COLUMNS || copied.cells.iter().any(|c| c.row >= copied.rows.len() || c.column >= copied.columns.len()) {
+            return false;
+        }
+        self.as_one(|nb| {
+            for (axis, more) in [(AxisKind::Row, rows.saturating_sub(height)), (AxisKind::Column, columns.saturating_sub(width))] {
+                let last = nb.doc.tables.get(table).and_then(|t| t.axis(axis).visible().last().map(|l| l.id.clone()));
+                nb.insert_lines(table, axis, last.as_deref().map(|l| (l, true)), more);
+            }
+            let tables = &nb.doc.tables;
+            let Some(t) = tables.get(table) else { return false };
+            let mut changes = Vec::new();
+            for c in &copied.cells {
+                let to = (row + c.row, column + c.column);
+                let (Some(r), Some(l)) = (t.rows.line_at(to.0), t.columns.line_at(to.1)) else { continue };
+                let (r, l) = (r.id.clone(), l.id.clone());
+                let content = tables.pasted_content(&copied, c, table, to, is_cut);
+                if tables.style(table, &r, &l) != Some(c.style) {
+                    changes.push(TableChange::SetCellStyle { table: table.into(), row: r.clone(), column: l.clone(), style: Some(c.style) });
+                }
+                if tables.content(table, &r, &l) != content {
+                    changes.push(TableChange::SetCell { table: table.into(), row: r, column: l, content });
+                }
+            }
+            let is_change = nb.perform_tables(changes);
+            is_cut && nb.perform_tables(nb.doc.tables.relinked_cells(&copied, table, (row, column))) || is_change
+        })
+    }
+
     /// How cells look; None: as their column.
     pub fn set_cell_style(&mut self, table: &str, cells: &[CellId], style: Option<CellStyle>) -> bool {
         let tables = &self.doc.tables;
@@ -453,6 +497,8 @@ impl Notebook {
             added.push(t.id.clone());
             changes.push(Change::Table(TableChange::AddTable { table: t }));
         }
+        // Those that were cut keep what reads them.
+        changes.extend(self.doc.tables.relinked(&ids).into_iter().map(Change::Table));
         (changes, added)
     }
 }

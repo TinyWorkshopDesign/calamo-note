@@ -744,6 +744,100 @@ fn copies_have_their_own_formulas() {
 }
 
 #[test]
+fn a_table_cut_and_pasted_on_another_page_is_still_read() {
+    let temp = Temp::new("cut");
+    let mut nb = temp.notebook("n", "aaaa");
+    let list = materials(&mut nb);
+    // Its lines are not in the order they were made.
+    let gone = nb.insert_lines(&list, AxisKind::Row, Some((&row(&nb, &list, 2), false)), 1);
+    nb.delete_lines(&list, AxisKind::Row, &[&gone[0]]);
+    let (first, second) = (nb.page_ids()[0].clone(), nb.add_page(PageTemplate::Blank));
+    let sum = add(&mut nb, &first, 4, 1, "Conti");
+    for (at, text) in [("A1", "=Materiali!D5"), ("A2", "=SOMMA(Materiali!D2:D4)"), ("A3", "=SOMMA(Materiali!D:D)"), ("A4", "=Materiali!$D$5*2")] {
+        put(&mut nb, &sum, at, text);
+    }
+    let see = |nb: &Notebook| ["A1", "A2", "A3", "A4"].map(|a| shown(nb, &sum, a));
+    let before = see(&nb);
+    assert!(nb.select_table(&list));
+    let json = nb.selection_json().unwrap();
+    // A copy is another table, and nothing reads it.
+    nb.paste_json(&second, &json, (0.0, 0.0));
+    let copy = nb.selection_table_ids()[0].clone();
+    assert_eq!((nb.document().tables.readers_of(&[&copy]), nb.document().tables.readers_of(&[&list])), (0, 4));
+    assert!(nb.delete_table(&copy));
+    // Cut.
+    assert!(nb.delete_table(&list));
+    assert_eq!(see(&nb), ["#RIF!", "#RIF!", "#RIF!", "#RIF!"]);
+    assert_eq!(nb.paste_json(&second, &json, (0.0, 0.0)), 1);
+    let new = nb.selection_table_ids()[0].clone();
+    assert_eq!((see(&nb), input(&nb, &sum, "A2")), (before.clone(), "=SOMMA(Materiali!D2:D4)".into()));
+    assert_eq!(nb.tables(Some(&second), &Locale::default())[0].name, "Materiali");
+    put(&mut nb, &new, "B2", "10");
+    assert_ne!(see(&nb), before);
+    assert!(nb.undo());
+    // Pasting is one step, and cutting another.
+    assert!(nb.undo());
+    assert_eq!(see(&nb)[0], "#RIF!");
+    assert!(nb.undo());
+    assert_eq!(see(&nb), before);
+    nb.flush().unwrap();
+    assert_eq!(all(&Notebook::open(&temp.0.join("n"), "bbbb").unwrap()), all(&nb));
+}
+
+#[test]
+fn cells_are_copied_and_cut() {
+    let temp = Temp::new("cells");
+    let mut nb = temp.notebook("n", "aaaa");
+    let page = nb.page_ids()[0].clone();
+    let (a, b) = (add(&mut nb, &page, 4, 3, "Uno"), add(&mut nb, &page, 2, 2, "Due"));
+    fill(&mut nb, &a, &[&["Pezzi", "Prezzo", "Totale"], &["2", "3 €", "=A2*B2"], &["4", "5 €", "=A3*B3"], &["", "", "=A$2+Due!A2"]]);
+    put(&mut nb, &b, "A2", "7");
+    put(&mut nb, &b, "B1", "=Uno!C2");
+    let copy = |nb: &Notebook, t: &str, from: &str, to: &str| {
+        let ((r1, c1), (r2, c2)) = (cell(nb, t, from), cell(nb, t, to));
+        let table = nb.document().tables.get(t).unwrap();
+        let ids = |axis: &notation_core::sheet::Axis, a: &str, b: &str| {
+            let all: Vec<String> = axis.visible().map(|l| l.id.clone()).collect();
+            all[axis.place_of(a).unwrap()..=axis.place_of(b).unwrap()].to_vec()
+        };
+        let (rows, columns) = (ids(&table.rows, &r1, &r2), ids(&table.columns, &c1, &c2));
+        nb.copy_cells(t, &rows.iter().map(|s| &**s).collect::<Vec<_>>(), &columns.iter().map(|s| &**s).collect::<Vec<_>>()).unwrap()
+    };
+    let paste = |nb: &mut Notebook, t: &str, at: &str, json: &str, is_cut: bool| {
+        let (r, c) = cell(nb, t, at);
+        nb.paste_cells(t, (&r, &c), json, is_cut)
+    };
+    // A row in the next: its formula follows. In another table too, which grows.
+    let json = copy(&nb, &a, "A2", "C2");
+    assert!(paste(&mut nb, &a, "A3", &json, false));
+    assert_eq!((input(&nb, &a, "C3"), shown(&nb, &a, "C3")), ("=A3*B3".into(), "6,00 €".into()));
+    assert!(nb.undo());
+    assert_eq!(shown(&nb, &a, "C3"), "20,00 €");
+    assert!(paste(&mut nb, &b, "A2", &json, false));
+    assert_eq!((input(&nb, &b, "C2"), shown(&nb, &b, "C2")), ("=A2*B2".into(), "6,00 €".into()));
+    assert!(nb.undo());
+    assert_eq!(nb.document().tables.get(&b).unwrap().columns.len(), 2);
+    // What reads another table moves there as in this one; `$` stays.
+    let json = copy(&nb, &a, "C4", "C4");
+    assert!(paste(&mut nb, &a, "B4", &json, false));
+    assert_eq!(input(&nb, &a, "B4"), "=#RIF!+#RIF!");
+    assert!(nb.undo());
+    // Cut: what it reads and what reads it are the same as before.
+    let json = copy(&nb, &a, "A2", "C2");
+    let ids: Vec<(String, String)> = ["A2", "B2", "C2"].map(|p| cell(&nb, &a, p)).to_vec();
+    nb.begin_group();
+    let empty: Vec<((&str, &str), &str)> = ids.iter().map(|(r, c)| ((&**r, &**c), "")).collect();
+    nb.set_cells(&a, &empty, &Locale::default());
+    nb.end_group();
+    assert_eq!(shown(&nb, &b, "B1"), "0");
+    let far = add(&mut nb, &page, 3, 3, "Tre");
+    assert!(paste(&mut nb, &far, "A2", &json, true));
+    assert_eq!((input(&nb, &far, "C2"), shown(&nb, &far, "C2")), ("=A2*B2".into(), "6,00 €".into()));
+    assert_eq!((input(&nb, &b, "B1"), shown(&nb, &b, "B1")), ("=Tre!C2".into(), "6,00 €".into()));
+    assert_eq!(input(&nb, &a, "C4"), "=Tre!A$2+Due!A2");
+}
+
+#[test]
 fn tables_move_with_the_lasso_and_turn_with_the_page() {
     let temp = Temp::new("place");
     let mut nb = temp.notebook("n", "aaaa");
