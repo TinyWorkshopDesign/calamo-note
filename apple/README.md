@@ -811,7 +811,9 @@ Copy it with the command above and this `--source`, quoted for the space.
   Neither tells a direction or a shape. No page, notebook, text or date is recorded.
 - `contacts` has a row for each of the last 4000 Pencil contacts at most, also the normal ones:
   visit, contact, outcome, x and y in the window to the nearest 5 points, index in
-  `places`, most fingers or palms reported. The size of the window in `places` gives
+  `places`, most fingers or palms reported, ms since the previous Pencil contact ended,
+  distance from where it ended in screen points, ms since a finger or palm was last seen on
+  the canvas (-1 for none; rows of older builds end before these three). The size of the window in `places` gives
   the distance from the other two edges.
   Outcomes: 0 normal, 1 cancelled, 2 short, 3 lost. Without ink: 10 while another
   Pencil contact was going on, 11 while another touch was, 12 refused, 13 in a text box,
@@ -836,5 +838,21 @@ contacts without ink (`noInk`). `defers` is whether the notebook asked the syste
 defer its gestures at the edges of the screen, and `received` the edges (`UIRectEdge`,
 15 for all) of the view controller UIKit asks, read at the contacts. One earlier build
 asked on every other visit: strokes were cancelled as well, so later ones never ask.
+
+##### Contacts that go on after a cancellation
+
+Two passive recognizers (`Canvas/PencilWitness.swift`) watch the Pencil: one on the view that
+draws, one on the window, where the system recognizer is. They never recognize, cancel, delay
+or prevent anything. When the canvas loses a contact they tell whether it goes on for
+a recognizer.
+
+- `witness` of a cancelled stroke has what each saw: samples `before` and `after` the
+  cancellation, `afterMS` and `afterLength` up to the last one, and how it was over (`end`:
+  `ended` with the Pencil lifted, `cancelled`, `reset` by UIKit, `replaced` by another
+  contact) and when (`endMS`, from the cancellation). Without `end` it was not over when the file was written.
+- `witness` of a visit counts how the contacts ended for each. `missed` or `late` ones among
+  the normal strokes would mean that the recognizer cannot be trusted. Visits without it are from
+  builds without recognizers, which might themselves change what the system does: compare how
+  often strokes are cancelled.
 
 Check the record on the Mac with `scripts/test-pencil-trace.sh`.

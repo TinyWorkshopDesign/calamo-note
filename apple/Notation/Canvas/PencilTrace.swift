@@ -66,6 +66,29 @@ struct PencilTrace: Codable {
         /// Relative to the page fitting the window.
         var zoom = 1.0
         var zooming = false, dragging = false
+        /// nil in older records.
+        var gap: Gap?
+    }
+
+    /// Since the hand was last doing something, for contacts that begin as it is put down.
+    struct Gap: Codable, Equatable {
+        /// From where and when the previous contact of the Pencil in this visit ended for the
+        /// canvas, in screen points.
+        var previousMS: Int?, distance: Int?
+        /// Since a finger or palm was last seen on the canvas.
+        var directMS: Int?
+    }
+
+    /// What a passive recognizer saw of a contact that was cancelled for the canvas.
+    struct Witness: Codable, Equatable {
+        /// Samples up to the cancellation, and later ones.
+        var before = 0, after = 0
+        /// From the cancellation to the last sample, and the path since, in page points.
+        var afterMS = 0, afterLength = 0.0
+        /// ended, cancelled, reset by UIKit, or replaced by another contact. nil while it goes on.
+        var end: String?
+        /// From the cancellation; negative when it came first.
+        var endMS: Int?
     }
 
     struct Incident: Codable, Equatable {
@@ -81,6 +104,8 @@ struct PencilTrace: Codable {
         var firstSamples: [[Int]]
         /// The nearest is the last.
         var previous: [Previous]
+        /// By where the recognizer is: "content" or "window". nil in older records.
+        var witness: [String: Witness]?
     }
 
     struct Totals: Codable, Equatable {
@@ -104,6 +129,9 @@ struct PencilTrace: Codable {
         var normal = 0, cancelled = 0, short = 0, lost = 0
         /// Contacts that began no ink, by `NoInk`.
         var noInk: [String: Int]?
+        /// How contacts ended for the passive recognizers, as "window ended", or
+        /// "window ended after cancel" when the canvas had lost them. nil without recognizers.
+        var witness: [String: Int]?
 
         mutating func count(_ reason: String?) {
             switch reason {
@@ -160,7 +188,8 @@ struct PencilTrace: Codable {
     var visitLog: [Visit]?
     var places: [Place]?
     /// The last contacts, without names to stay small: visit, contact in the visit, outcome,
-    /// x and y in the window, index in `places` (-1 when full), fingers or palms at most.
+    /// x and y in the window, index in `places` (-1 when full), fingers or palms at most, and
+    /// the three of `Gap` (-1 for none). Older rows end before these.
     var contacts: [[Int]]?
 
     mutating func place(_ place: Place) -> Int {
@@ -170,11 +199,12 @@ struct PencilTrace: Codable {
         return places!.count - 1
     }
 
-    mutating func contact(visit: Int, number: Int, outcome: Int, edges: [Int], place: Place, direct: Int) {
-        let near = { (i: Int) in edges.indices.contains(i) ? Int((Double(edges[i]) / 5).rounded()) * 5 : -1 }
+    mutating func contact(visit: Int, number: Int, outcome: Int, edges: [Int], place: Place, direct: Int, gap: Gap = .init()) {
+        let near = { (n: Int?) in n.map { Int((Double($0) / 5).rounded()) * 5 } ?? -1 }
         // In place: this is for each stroke.
         if contacts == nil { contacts = [] }
-        contacts!.append([visit, number, outcome, near(0), near(1), self.place(place), direct])
+        contacts!.append([visit, number, outcome, near(edges.first), near(edges.dropFirst().first), self.place(place), direct,
+                          gap.previousMS ?? -1, near(gap.distance), gap.directMS ?? -1])
         if contacts!.count > Self.maxContacts { contacts!.removeFirst(Self.maxContacts / 10) }
     }
 
@@ -276,6 +306,41 @@ struct PencilProbe {
     }
 }
 
+/// Measures a contact for a passive recognizer, before and after the canvas lost it.
+struct PencilWatch {
+    private(set) var result = PencilTrace.Witness()
+    private var last: (x: Double, y: Double, time: TimeInterval)?
+    private var lostAt: TimeInterval?
+
+    mutating func add(x: Double, y: Double, time: TimeInterval) {
+        // Repeated, or left over from earlier contacts.
+        if let last, time <= last.time { return }
+        if let lostAt, time > lostAt {
+            result.after += 1
+            result.afterMS = PencilTrace.ms(time - lostAt)
+            if let last { result.afterLength += hypot(x - last.x, y - last.y) }
+        } else {
+            result.before += 1
+        }
+        last = (x, y, time)
+    }
+
+    mutating func lost(at time: TimeInterval) {
+        lostAt = time
+        if result.end != nil, let endedAt { result.endMS = PencilTrace.int((endedAt - time) * 1000) }
+    }
+
+    private var endedAt: TimeInterval?
+
+    mutating func end(_ how: String, at time: TimeInterval) {
+        guard result.end == nil else { return }
+        result.end = how
+        endedAt = time
+        result.afterLength = (result.afterLength * 100).rounded() / 100
+        if let lostAt { result.endMS = PencilTrace.int((time - lostAt) * 1000) }
+    }
+}
+
 extension PencilTrace {
     static func int(_ value: Double) -> Int { value.isFinite ? Int(max(-1e9, min(1e9, value.rounded()))) : -1 }
     static func ms(_ seconds: TimeInterval) -> Int { int(max(0, seconds) * 1000) }
@@ -314,14 +379,29 @@ final class PencilTraceRecorder {
     }
 
     /// A contact that began no ink.
-    func noInk(_ reason: PencilTrace.NoInk, visit: Int, number: Int, edges: [Int], place: PencilTrace.Place, direct: Int) {
+    func noInk(_ reason: PencilTrace.NoInk, visit: Int, number: Int, edges: [Int], place: PencilTrace.Place, direct: Int, gap: PencilTrace.Gap = .init()) {
         load()
         guard isLoaded else { return }
         trace.contact(visit: visit, number: number, outcome: 10 + PencilTrace.NoInk.allCases.firstIndex(of: reason)!,
-                      edges: edges, place: place, direct: direct)
+                      edges: edges, place: place, direct: direct, gap: gap)
         trace.inVisit(visit) { $0.noInk = ($0.noInk ?? [:]).merging([reason.rawValue: 1], uniquingKeysWith: +) }
         deferring(place.deferred, visit: visit)
         isDirty = true
+    }
+
+    /// What the recognizer at `place` saw of a contact; nil if nothing. `lost` when it was cancelled
+    /// for the canvas: then this comes after `finished`, again when the contact is over there too.
+    func witnessed(_ seen: PencilTrace.Witness?, at place: String, visit: Int, contact: Int, lost: Bool) {
+        guard isLoaded else { return }
+        isDirty = true
+        if lost, let seen, let i = trace.cancelled.lastIndex(where: { $0.visit == visit && $0.start.contact == contact }) {
+            trace.cancelled[i].witness = (trace.cancelled[i].witness ?? [:]).merging([place: seen]) { $1 }
+        }
+        // One that goes on is counted when it is over.
+        if lost, seen != nil, seen?.end == nil { return }
+        let key = "\(place) \(seen.map { $0.end ?? "late" } ?? "missed")" + (lost ? " after cancel" : "")
+        trace.inVisit(visit) { $0.witness = ($0.witness ?? [:]).merging([key: 1], uniquingKeysWith: +) }
+        if lost { save() }
     }
 
     /// The edges UIKit defers at a contact.
@@ -337,7 +417,7 @@ final class PencilTraceRecorder {
         trace.inVisit(visit) { $0.count(stroke.reason) }
         deferring(probe.place.deferred, visit: visit)
         trace.contact(visit: visit, number: probe.start.contact, outcome: PencilTrace.outcomes.firstIndex(of: stroke.reason ?? "normal") ?? 0,
-                      edges: probe.start.edges, place: probe.place, direct: max(probe.direct.most, probe.direct.atStart))
+                      edges: probe.start.edges, place: probe.place, direct: max(probe.direct.most, probe.direct.atStart), gap: probe.start.gap ?? .init())
         isDirty = true
         if let reason = stroke.reason {
             let previous = recent.map {

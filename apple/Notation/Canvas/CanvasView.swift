@@ -221,6 +221,37 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// The last finger or palm on the canvas. A scroll cancels its touches too.
     private var lastDirect: (time: TimeInterval, cancelled: Bool)?
 
+    /// Where the last contact of the Pencil ended, in the window.
+    private var previousPencil: (time: TimeInterval, point: CGPoint)?
+    /// On the view that draws, where a remedy would be, and on the window, where the system
+    /// recognizer that cancels is.
+    private lazy var witnesses = ["content": PencilWitness(space: contentView), "window": PencilWitness(space: contentView)]
+
+    private func attachWitnesses() {
+        guard let content = witnesses["content"], let above = witnesses["window"] else { return }
+        if content.view == nil { contentView.addGestureRecognizer(content) }
+        guard above.view !== window else { return }
+        above.view?.removeGestureRecognizer(above)
+        window?.addGestureRecognizer(above)
+    }
+
+    /// After the record of the stroke.
+    private func askWitnesses(_ t: UITouch, cancelled: Bool, contact: Int, visit: Int) {
+        for (place, witness) in witnesses {
+            let note = { (seen: PencilTrace.Witness?) in
+                PencilTraceRecorder.shared.witnessed(seen, at: place, visit: visit, contact: contact, lost: cancelled)
+            }
+            if cancelled, witness.seen(t) != nil { witness.follow(t, change: note) } else { note(witness.seen(t)) }
+        }
+    }
+
+    private func gap(_ t: UITouch) -> PencilTrace.Gap {
+        let p = t.preciseLocation(in: nil)
+        return .init(previousMS: previousPencil.map { PencilTrace.ms(t.timestamp - $0.time) },
+                     distance: previousPencil.map { PencilTrace.int(hypot(p.x - $0.point.x, p.y - $0.point.y)) },
+                     directMS: lastDirect.map { PencilTrace.ms(t.timestamp - $0.time) })
+    }
+
     private func noteDirect(_ touches: Set<UITouch>, cancelled: Bool = false) {
         for t in touches where t.type == .direct { lastDirect = (t.timestamp, cancelled) }
     }
@@ -236,7 +267,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             contact: session.pencilCounts.began, backgrounds: session.pencilCounts.backgrounds ?? 0,
             edges: edges(t),
             zoom: (Double(scrollView.zoomScale / max(fitZoom, 0.0001)) * 100).rounded() / 100,
-            zooming: scrollView.isZooming, dragging: scrollView.isDragging)
+            zooming: scrollView.isZooming, dragging: scrollView.isDragging, gap: gap(t))
         var probe = PencilProbe(start: start, recognizers: (pencilStroke?.recognizersAtStart ?? []).map(\.label))
         probe.direct.atStart = directTouches(event).count
         if let lastDirect {
@@ -266,7 +297,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     private func noteWithoutInk(_ t: UITouch, _ event: UIEvent?) {
         guard let session, !session.isSecure, pencilProbe?.start.contact != session.pencilCounts.began else { return }
         PencilTraceRecorder.shared.noInk(noInk, visit: session.traceVisit, number: session.pencilCounts.began,
-                                         edges: edges(t), place: place(), direct: directTouches(event).count)
+                                         edges: edges(t), place: place(), direct: directTouches(event).count, gap: gap(t))
     }
 
     /// Of the view controller UIKit asks: from the root of the window to what covers it,
@@ -289,6 +320,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                                snapped: stroke.snapped, direct: stroke.directContact, stale: probe.stale),
             probe: probe, visit: session.traceVisit, began: touchBeganAt, ended: t.timestamp,
             recognizersAtEnd: (stroke.recognizersAtEnd ?? []).map(\.label), inactive: stroke.inactiveAtEnd, detached: stroke.detachedAtEnd)
+        askWitnesses(t, cancelled: stroke.cancelled, contact: probe.start.contact, visit: session.traceVisit)
     }
 
     // Inspect only the recognizers UIKit associates with this contact. Class names
@@ -1150,6 +1182,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         super.didMoveToWindow()
         displayLink?.invalidate()
         displayLink = nil
+        #if PENCIL_DIAGNOSTICS
+        attachWitnesses()
+        #endif
         guard window != nil else { return }
         let link = CADisplayLink(target: WeakDisplayLinkTarget(self), selector: #selector(WeakDisplayLinkTarget.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
@@ -1812,6 +1847,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     fileprivate func inputEnded(_ touches: Set<UITouch>, _ event: UIEvent?, cancelled: Bool) {
         #if PENCIL_DIAGNOSTICS
         noteDirect(touches, cancelled: cancelled)
+        if let pencil = touches.first(where: { $0.type == .pencil }) {
+            previousPencil = (pencil.timestamp, pencil.preciseLocation(in: nil))
+        }
         #endif
         guard let t = activeTouch, touches.contains(t), let session else {
             #if PENCIL_DIAGNOSTICS
