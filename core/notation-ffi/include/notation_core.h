@@ -331,7 +331,8 @@ char *nt_selection_texts(const NtNotebook *nb);
 // "scale":1000,"size":1200,"rows":[{"id","size","role":"header|body|footer"}],"columns":[…],
 // "cells":[{"row":0,"column":1,"text":"…","error":"division","formula":true,"align":"right",
 // "bold":true}]}]. x, y and angle as for text boxes; line and letter sizes are to be multiplied
-// by scale / 1000. A cell can change without its table: look at the revision of the page.
+// by scale / 1000. A cell can change without its table: look at "tablesRevision" of the page in
+// the info, which stays the same while only the rest of the page changes.
 char *nt_tables_json(const NtNotebook *nb, const char *page, const char *locale);
 // The first row is a header. Returns the id, or NULL: too many rows, columns or tables.
 char *nt_table_add(NtNotebook *nb, const char *page, float x, float y, float width, size_t rows, size_t columns, const char *name);
