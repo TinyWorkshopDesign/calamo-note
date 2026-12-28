@@ -346,6 +346,7 @@ impl ApplicationHandler for Shell {
                 app.focused(focused);
                 // Changes are safe before something else is done.
                 if let Some(c) = app.canvas.as_mut().filter(|c| !focused && !c.is_busy()) {
+                    c.save_cell();
                     c.save();
                 }
             }
@@ -366,6 +367,12 @@ fn cursor_icon(c: egui::CursorIcon) -> CursorIcon {
         egui::CursorIcon::Text => CursorIcon::Text,
         egui::CursorIcon::Grabbing => CursorIcon::Grabbing,
         egui::CursorIcon::Grab => CursorIcon::Grab,
+        egui::CursorIcon::Crosshair => CursorIcon::Crosshair,
+        egui::CursorIcon::ResizeColumn => CursorIcon::ColResize,
+        egui::CursorIcon::ResizeRow => CursorIcon::RowResize,
+        egui::CursorIcon::ResizeHorizontal => CursorIcon::EwResize,
+        egui::CursorIcon::ResizeVertical => CursorIcon::NsResize,
+        egui::CursorIcon::ResizeNwSe => CursorIcon::NwseResize,
         _ => CursorIcon::Default,
     }
 }

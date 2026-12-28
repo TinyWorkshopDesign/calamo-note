@@ -150,6 +150,7 @@ fn read(dir: &Path, device: &str) -> Option<Vec<Contents>> {
     if notebook.is_secure() { return None; }
     let info = notebook.info();
     let read = written::load(dir);
+    let tables = if info.pages.iter().any(|p| !p.tables.is_empty()) { notebook.tables(None, &crate::lang::locale()) } else { Vec::new() };
     let mut documents = HashMap::new();
     Some(
         info.pages
@@ -164,6 +165,7 @@ fn read(dir: &Path, device: &str) -> Option<Vec<Contents>> {
                     }
                 }
                 texts.extend(p.texts.iter().map(|t| t.content.text.clone()));
+                texts.extend(tables.iter().filter(|t| t.page == p.id).flat_map(|t| &t.cells).filter(|c| c.error.is_none()).map(|c| c.text.clone()));
                 let lines = if read.is_empty() { Vec::new() } else { written::keys(&notebook, p) };
                 let written = lines.into_iter().filter_map(|key| read.line(key)).map(|l| l.into_iter().cloned().collect()).collect();
                 Contents { texts, written }

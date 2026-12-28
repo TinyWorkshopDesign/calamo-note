@@ -423,12 +423,16 @@ pub fn selection_bar(app: &mut App, ui: &mut Ui) {
     }
     match action {
         Some("cut") => {
-            app.clipboard = c.copy().or(app.clipboard.take());
-            c.delete_selection(time);
+            let json = c.copy();
+            c.delete_selection(time, true);
+            app.copied(json);
         }
-        Some("copy") => app.clipboard = c.copy().or(app.clipboard.take()),
+        Some("copy") => {
+            let json = c.copy();
+            app.copied(json);
+        }
         Some("duplicate") => c.duplicate(time),
-        Some("delete") => c.delete_selection(time),
+        Some("delete") => c.delete_selection(time, false),
         _ => {}
     }
 }
@@ -452,7 +456,8 @@ pub fn page_menu(app: &mut App, ui: &mut Ui) {
     let ppp = ui.ctx().pixels_per_point();
     let mut done = false;
     let mut close = false;
-    let clipboard = app.clipboard.clone();
+    let can_paste = app.clipboard.is_some() || app.cells.is_some();
+    let mut pastes = false;
     let mut copied = None;
     let background = c.pages[menu.page].background.is_some();
     let count = c.pages.len();
@@ -465,7 +470,7 @@ pub fn page_menu(app: &mut App, ui: &mut Ui) {
                 if selection {
                     if item(ui, "Cut", true) {
                         copied = c.copy();
-                        c.delete_selection(time);
+                        c.delete_selection(time, true);
                         close = true;
                     }
                     if item(ui, "Copy", true) {
@@ -477,8 +482,19 @@ pub fn page_menu(app: &mut App, ui: &mut Ui) {
                         close = true;
                     }
                     if ui.add(egui::Button::new(RichText::new(tr("Delete")).color(red())).frame_when_inactive(false)).clicked() {
-                        c.delete_selection(time);
+                        c.delete_selection(time, false);
                         close = true;
+                    }
+                    if let Some(t) = c.selected_table().cloned() {
+                        ui.separator();
+                        if item(ui, "Edit Table", true) {
+                            c.open_table_at(at.x * ppp, at.y * ppp);
+                            close = true;
+                        }
+                        if item(ui, "Rename…", true) {
+                            c.sheet.rename = Some((t.id.clone(), t.name.clone()));
+                            close = true;
+                        }
                     }
                     if one_text {
                         ui.separator();
@@ -491,9 +507,9 @@ pub fn page_menu(app: &mut App, ui: &mut Ui) {
                     }
                     return;
                 }
-                if let Some(json) = &clipboard {
+                if can_paste {
                     if item(ui, "Paste", true) {
-                        c.paste(json, Some((at.x * ppp, at.y * ppp)), time);
+                        pastes = true;
                         close = true;
                     }
                     ui.separator();
@@ -514,21 +530,26 @@ pub fn page_menu(app: &mut App, ui: &mut Ui) {
                     done = c.notebook.duplicate_page(&page).is_some();
                 }
                 if item(ui, "Delete Page", count > 1) {
-                    done = c.notebook.delete_page(&page);
+                    c.delete_page(&page);
+                    close = true;
                 }
             });
         });
     });
     if selection && copied.is_some() {
-        app.clipboard = copied;
+        app.copied(copied.take());
     }
     // Taken there and then, it does not count as a click outside.
     let outside = ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
+    let Some(c) = &mut app.canvas else { return };
     if done {
         c.edited(time);
     }
     if done || close || outside {
         app.menu = None;
+    }
+    if pastes {
+        app.paste(Some((at.x * ppp, at.y * ppp)));
     }
 }
 
@@ -542,6 +563,7 @@ pub fn pages(app: &mut App, ui: &mut Ui) {
     let Some(c) = &mut app.canvas else { return };
     let current = c.shown_page();
     c.thumbnails.clear();
+    app.under.clear();
     let mut go = None;
     let mut close = false;
     let mut add = false;
@@ -593,6 +615,7 @@ pub fn pages(app: &mut App, ui: &mut Ui) {
                                     seen.height() * ppp,
                                 ]));
                                 let k = thumb.width() / page.paper.width;
+                                crate::table_ui::small(c, i, thumb.min, k, seen, ui.ctx(), &mut app.under);
                                 let painter = ui.painter().with_clip_rect(seen);
                                 for t in &page.texts {
                                     draw_text(&painter, t, thumb.min, k, &app.fonts.on_pages);
@@ -659,7 +682,8 @@ pub fn page_actions(ui: &mut Ui, c: &mut Canvas, i: usize, time: f64) {
         changed = c.notebook.move_page(&id, i + 1);
     }
     if count > 1 && ui.button(RichText::new(tr("Delete")).color(red())).clicked() {
-        changed = c.notebook.delete_page(&id);
+        c.delete_page(&id);
+        ui.close();
     }
     if changed {
         c.edited(time);

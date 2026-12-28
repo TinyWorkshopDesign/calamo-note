@@ -200,7 +200,7 @@ fn luminance(c: Color32) -> f32 {
 }
 
 /// From 1, the same, to 21, black on white.
-fn contrast(a: Color32, b: Color32) -> f32 {
+pub fn contrast(a: Color32, b: Color32) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

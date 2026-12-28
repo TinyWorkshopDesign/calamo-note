@@ -155,6 +155,10 @@ pub fn marks(app: &App, ui: &Ui) {
         let page = (vec2(f.x, f.y) * k + origin).to_pos2();
         let rects: Vec<Rect> = match &hit.place {
             Place::Page { rects } => rects.iter().map(|r| Rect::from_min_size(page + vec2(r[0], r[1]) * k, vec2(r[2], r[3]) * k)).collect(),
+            Place::Cell { table, row, column } => {
+                let Some(t) = c.table(table) else { continue };
+                vec![c.table_view(n).rect(t, t.cell_rect(crate::tables::At { row: *row, column: *column })).shrink(2.0)]
+            }
             Place::Text { id, range } => {
                 let Some(t) = c.pages[n].texts.iter().find(|t| &t.id == id) else { continue };
                 if c.editing.as_ref().is_some_and(|e| e.text.id == t.id) {
@@ -180,7 +184,7 @@ pub fn marks(app: &App, ui: &Ui) {
 }
 
 /// Rectangles covering letters `range` of a text laid out, one per line.
-fn letters(galley: &egui::Galley, range: (usize, usize)) -> Vec<Rect> {
+pub(crate) fn letters(galley: &egui::Galley, range: (usize, usize)) -> Vec<Rect> {
     let mut out: Vec<Rect> = Vec::new();
     for i in range.0..range.1 {
         let a = galley.pos_from_cursor(egui::text::CCursor::new(i));
