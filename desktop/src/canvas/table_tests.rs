@@ -729,6 +729,25 @@ fn what_is_being_written_stays_when_another_device_changes_the_table() {
 }
 
 #[test]
+fn secure_notes_keep_tables_to_themselves() {
+    let d = Desk::apple("secure");
+    let into = folder("secure-into");
+    let vault = notation_core::vault::create("a password").unwrap();
+    notation_core::vault::protect(&d.dir, &into, "s", &vault).unwrap();
+    let mut s = Desk::on(Notebook::open(&into, "linux").unwrap(), into);
+    assert!(s.c.is_secure());
+    assert_eq!(s.shown("Materiali", "D7"), "40,33 €");
+    s.open("Spese", "A2");
+    s.c.type_text("Titanio");
+    assert!(s.c.prepare_close(1.0));
+    let written: Vec<u8> = files(&s.dir).into_iter().flat_map(|f| f.1).collect();
+    let written = String::from_utf8_lossy(&written);
+    assert!(["Titanio", "Profilato", "addTable", "Spese"].iter().all(|w| !written.contains(w)));
+    let again = Desk::on(Notebook::open(&s.dir, "linux").unwrap(), folder("secure-again"));
+    assert_eq!(again.shown("Spese", "A2"), "Titanio");
+}
+
+#[test]
 fn notebooks_without_tables_stay_as_they_were() {
     let dir = folder("old");
     let mut notebook = Notebook::create(&dir, "test", "", "", notation_core::PageTemplate::Lined).unwrap();
