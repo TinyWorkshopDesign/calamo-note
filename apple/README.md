@@ -714,3 +714,52 @@ Handwriting (`core/notation-core/src/writing.rs`, `Storage/Handwriting.swift`):
 - Width: `width × (0.3 + 0.95·(1 − e^(−p/0.12))) × (1 + 0.6·tilt)` with `p` the
   normalized force, so the measured writing range 0.01-0.23 maps to about 0.38-1.1×
   the nominal width.
+
+### Local Pencil diagnostics on iPad
+
+For a signed development build only, use the iPad command above with
+`-configuration Debug` and add the following argument to xcodebuild.
+
+```sh
+'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PENCIL_DIAGNOSTICS'
+```
+
+Launch normally without a debugger. Use a disposable, non-secure notebook.
+Draw ten equal, quick vertical lines in each pass at the same zoom. Return to
+the library after **each** pass and reopen the notebook for the next one.
+Keep a tally of short and missing marks, without erasing or undoing.
+
+1. Pencil tool, palm raised.
+2. Pencil tool, palm resting on the screen.
+3. Pen tool, palm resting on the screen.
+
+The build creates an empty array in the app cache on first launch. On close
+or background it writes only aggregate counts for the last three non-secure
+notebook visits with Pencil contact, oldest first. Repeated backgrounding
+within a visit updates its entry. There are no coordinates, times, identifiers
+or network requests for diagnostics. Retrieve before further drawing or cache
+eviction. With the iPad connected and unlocked, copy just this file to a new
+temporary directory on the Mac.
+
+```sh
+out=$(mktemp -d)
+xcrun devicectl device copy from --device "<physical iPad ID>" \
+  --domain-type appDataContainer --domain-identifier design.tinyworkshop.notation \
+  --source Library/Caches/PencilCounts.json --destination "$out/PencilCounts.json"
+cat "$out/PencilCounts.json"
+```
+
+- Compare intended contacts with `began` at the canvas and `ink` accepted by
+  the core. `moves` counts move callbacks. `samples` counts actual ink samples
+  including the initial and final batches, excluding predictions.
+- `noMoveEnds` and `atMostTwoSamples` help identify dots. `unmatchedMoveSamples`
+  and `unmatchedEndSamples` count samples ignored without a matching touch.
+  `afterSnap` counts samples ignored by the core after successful shape recognition.
+  A zero-force batch is still ingested. `delayedBatches` exceed the hold interval.
+- Compare `ended + cancelled` with `committed` and `flushed`. Cancellation keeps
+  received ink. A successful flush records the cumulative number committed,
+  including any subsequently undone. `undoTaps` counts two-finger shortcuts.
+- `missingLiveMesh` checks the final live mesh. `missingPageMesh` counts failed
+  uploads of nonempty page meshes. Neither verifies pixels on the display.
+  Reopen to check persistence. Only after collecting the file, check pinch,
+  finger scrolling, tool changes and deliberate hold-to-snap separately.
