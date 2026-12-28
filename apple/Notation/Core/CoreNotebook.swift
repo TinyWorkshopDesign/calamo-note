@@ -485,6 +485,13 @@ final class CoreNotebook {
     @discardableResult
     func endStroke() -> Bool { nt_stroke_end(raw) }
 
+    #if PENCIL_DIAGNOSTICS
+    func endStrokeMeasured() -> Double? {
+        let length = nt_stroke_end_measured(raw)
+        return length >= 0 ? length : nil
+    }
+    #endif
+
     func cancelStroke() { nt_stroke_cancel(raw) }
 
     /// Snaps the live stroke to a clean shape; false if it is not one.
