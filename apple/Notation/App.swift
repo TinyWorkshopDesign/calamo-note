@@ -28,6 +28,9 @@ struct NotationApp: App {
                         LastPages.forget(id)
                         Task { await PagePictures.shared.forget() }
                     }
+                    #if PENCIL_DIAGNOSTICS
+                    NotebookSession.preparePencilCounts()
+                    #endif
                     store.start()
                     // What would hold up the first notebook, or a screen that asks for it.
                     Task.detached(priority: .utility) {

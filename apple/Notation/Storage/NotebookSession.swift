@@ -20,6 +20,38 @@ protocol TextEditing: AnyObject {
 /// (sync) are merged when the file system reports them.
 @MainActor
 final class NotebookSession: NSObject, ObservableObject {
+    #if PENCIL_DIAGNOSTICS
+    // Session totals only. Never retain touch data or log during input.
+    struct PencilCounts: Codable {
+        var began = 0, ink = 0, moves = 0, samples = 0, atMostTwoSamples = 0
+        var unmatchedMoveSamples = 0, delayedBatches = 0, snaps = 0, afterSnap = 0
+        var ended = 0, cancelled = 0, committed = 0, flushed = 0
+        var zeroForceBatches = 0, noMoveEnds = 0, unmatchedEndSamples = 0
+        var missingLiveMesh = 0, missingPageMesh = 0, hoverDuringContact = 0, undoTaps = 0
+    }
+    var pencilCounts = PencilCounts()
+    private static let countsURL = URL.cachesDirectory.appendingPathComponent("PencilCounts.json")
+
+    static func preparePencilCounts() {
+        if !FileManager.default.fileExists(atPath: countsURL.path) {
+            try? Data("[]".utf8).write(to: countsURL, options: [.atomic, .completeFileProtection])
+        }
+    }
+
+    // One entry per notebook visit, including when backgrounded before closing.
+    private var previousCounts: [PencilCounts]?
+    private func savePencilCounts() {
+        guard !isSecure, pencilCounts.began > 0 else { return }
+        if previousCounts == nil {
+            let data = try? Data(contentsOf: Self.countsURL)
+            previousCounts = data.flatMap { try? JSONDecoder().decode([PencilCounts].self, from: $0) } ?? []
+        }
+        let recent = Array((previousCounts ?? []).suffix(2)) + [pencilCounts]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? encoder.encode(recent).write(to: Self.countsURL, options: [.atomic, .completeFileProtection])
+    }
+    #endif
     let url: URL
     let core: CoreNotebook
     @Published private(set) var info: NotebookInfo
@@ -96,6 +128,9 @@ final class NotebookSession: NSObject, ObservableObject {
         guard isOpen else { return true }
         textEditing?.finishText()
         flush()
+        #if PENCIL_DIAGNOSTICS
+        savePencilCounts()
+        #endif
         if core.hasPending {
             guard locking && isSecure else { return false }
             // The screen must still lock even when the library is offline.
@@ -263,6 +298,9 @@ final class NotebookSession: NSObject, ObservableObject {
     @objc private func leaving() {
         textEditing?.saveText()
         flush()
+        #if PENCIL_DIAGNOSTICS
+        savePencilCounts()
+        #endif
     }
 
     /// Appends pending operations to this device's log (coordinated write).
@@ -270,7 +308,12 @@ final class NotebookSession: NSObject, ObservableObject {
         guard isOpen, core.hasPending else { return }
         var error: NSError?
         NSFileCoordinator(filePresenter: self).coordinate(writingItemAt: logURL, options: .forMerging, error: &error) { _ in
-            do { try core.flush() } catch { lastError = error.localizedDescription }
+            do {
+                try core.flush()
+                #if PENCIL_DIAGNOSTICS
+                pencilCounts.flushed = pencilCounts.committed
+                #endif
+            } catch { lastError = error.localizedDescription }
         }
         if let error { lastError = error.localizedDescription }
     }
