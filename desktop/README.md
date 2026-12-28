@@ -41,6 +41,19 @@ Secure notebooks are searched by title only in the library.
 - Text boxes (T): written where the page is touched, in a font, size, color, bold,
   italic, underlined, struck, aligned and spaced as chosen, for all of a box or the
   letters selected. Touched again, a box is edited.
+- Tables (G): drawn on the page, or made with *New Table* by their size; the right button on
+  one opens it with any tool. Typing takes the place of what is in a cell, Enter goes down,
+  Tab to the right, Esc leaves it as it was. The bar over the pages has what is written:
+  after `=` a formula, with 15 functions and cells taken with a click or a drag from any
+  table of any page, each in its color. An error says where it comes from. Formats, bold,
+  alignment, headers and totals are in the options with the tools; the rest is in the menus
+  of the right button, of the letters and numbers around the table, and of its name.
+  The round handle moves a table with what is drawn on it; clicked, it selects all of it, with
+  dots to resize. *Add Row* and the plus add lines, more of them if dragged; letters and
+  numbers are dragged to move lines, their borders to size them; the yellow dot goes on with
+  what is selected. Tables under one that grows make room. Cells and tables are cut, copied and
+  pasted also on another page, inside the app. Numbers and dates are written as the
+  country of the system does (`LC_NUMERIC`, `LC_TIME`).
 - The lasso (L): chooses ink and text boxes by drawing around them, or one by touching
   it; what is chosen is moved, scaled from a corner, turned, recolored, cut, copied,
   duplicated, pasted or deleted, from the bar over it or the right button.
@@ -58,8 +71,8 @@ Secure notebooks are searched by title only in the library.
   in sight (⋯ › Insert PDF…); their pages are drawn under the ink, as sharp as the zoom,
   and can be turned.
 - Export (⋯): the notebook as a PDF, where imported pages stay as they were and text
-  boxes stay text, or the page in sight as a PNG.
-- Search (Ctrl+F, the magnifier): in a notebook, its text boxes, documents and
+  boxes and tables stay text, or the page in sight as a PNG.
+- Search (Ctrl+F, the magnifier): in a notebook, its text boxes, tables, documents and
   handwriting, with the results marked on the pages and listed; in the list, titles and
   contents of all notebooks, with a picture of each page found, which opens it. Of secure
   ones only titles are searched, and only the cover is shown.
@@ -107,11 +120,14 @@ Secure notebooks are searched by title only in the library.
 | Held still at the end of a stroke | makes it a clean shape |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
 | Ctrl +, Ctrl −, Ctrl 0 | zoom, whole width |
-| P, B, H, E, L, T | pen, pencil, highlighter, eraser, lasso, text |
+| P, B, H, E, L, T, G | pen, pencil, highlighter, eraser, lasso, text, tables |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D | copy, cut, paste (where the pointer is), duplicate what the lasso chose |
 | Ctrl+A | choose all of the page |
 | Delete, Backspace | delete what the lasso chose |
 | Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined, while writing text |
+| In a table: Enter, Tab, arrows | the cell below, to the right, beside; with Shift backwards, or more cells selected |
+| In a table: F2, `=`, Esc | writes in what is there, writes a formula, leaves the cell as it was |
+| In a table: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Shift+V, Ctrl+A | copy, cut, paste cells, paste only values, the whole table |
 | Ctrl+F, Ctrl+Shift+F | search, in the notebook or in the list; in all notebooks |
 | Ctrl+Shift+arrows | the tools on that edge |
 | F9 | shows or hides the cover and the pages |
@@ -134,6 +150,7 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 | `window.rs` | the window, and pens, fingers and keys as the system tells them |
 | `app.rs` | what is open and where pointers go: the page or the interface; each frame |
 | `canvas.rs` | an open notebook: view, writing, erasing, the lasso, saving, what to draw |
+| `tables.rs`, `canvas/tables.rs`, `table_ui.rs` | tables: where their parts are and how they are drawn; the one in use, with keys and pointers; its bar, options and menus |
 | `theme.rs` | the colors: of the theme chosen, or of that of the desktop |
 | `app_icon.rs` | the icon among those of the other apps |
 | `fonts.rs`, `fonts/` | the fonts to choose from, and those that come with the app |
