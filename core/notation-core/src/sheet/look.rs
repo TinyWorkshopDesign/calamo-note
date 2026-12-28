@@ -77,7 +77,9 @@ impl Tables {
         let (content, format, _) = self.read_input(key, text, locale);
         let own = &self.list[key.0 as usize];
         let mut style = own.style_of(key.1, key.2);
-        style.format = format.unwrap_or(style.format);
+        if let Some((format, decimals)) = format {
+            (style.format, style.decimals) = (format, style.decimals.or(decimals));
+        }
         let (value, format, formula) = understood(&content);
         let bound = formula.iter().flat_map(|f| &f.refs).map(|r| self.find(key.0, r)).collect();
         let kind = match content {

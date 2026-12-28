@@ -322,8 +322,9 @@ impl Notebook {
                         let line = if axis == AxisKind::Row { row } else { column };
                         changes.push(TableChange::SetLineRole { table: table.into(), axis, line: line.to_string(), role: Role::Footer });
                     }
-                    if let Some(format) = format {
-                        let style = CellStyle { format, ..nb.doc.tables.style(table, row, column).unwrap_or_default() };
+                    if let Some((format, decimals)) = format {
+                        let own = nb.doc.tables.style(table, row, column).unwrap_or_default();
+                        let style = CellStyle { format, decimals: own.decimals.or(decimals), ..own };
                         changes.push(TableChange::SetCellStyle { table: table.into(), row: row.to_string(), column: column.to_string(), style: Some(style) });
                     }
                     if is_new {

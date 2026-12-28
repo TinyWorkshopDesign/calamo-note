@@ -1191,10 +1191,11 @@ pub unsafe extern "C" fn nt_table_set_size(nb: *mut NtNotebook, table: *const c_
     str_arg(table).is_some_and(|t| (*nb).nb.set_table_size(t, size))
 }
 
-/// How many formulas of other tables read it.
+/// How many formulas of other tables read some, given as a JSON list of ids.
 #[no_mangle]
-pub unsafe extern "C" fn nt_table_readers(nb: *const NtNotebook, table: *const c_char) -> usize {
-    str_arg(table).map_or(0, |t| (*nb).nb.document().tables.readers_of(t))
+pub unsafe extern "C" fn nt_table_readers(nb: *const NtNotebook, tables: *const c_char) -> usize {
+    let tables: Vec<String> = str_arg(tables).and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+    (*nb).nb.document().tables.readers_of(&tables)
 }
 
 #[no_mangle]
@@ -1387,7 +1388,7 @@ mod tests {
             assert!(nt_table_set_sections(nb, costs.as_ptr(), false, 1, 1) && nt_table_set_size(nb, costs.as_ptr(), 1000));
             assert!(nt_table_set_line_size(nb, costs.as_ptr(), true, c"0".as_ptr(), 5000));
             assert!(nt_table_remove(nb, costs.as_ptr(), false, c(format!("[\"{}\"]", new[0])).as_ptr()));
-            assert_eq!(nt_table_readers(nb, costs.as_ptr()), 1);
+            assert_eq!(nt_table_readers(nb, c(format!("[{:?}]", costs.to_str().unwrap())).as_ptr()), 1);
             let json: serde_json::Value = serde_json::from_str(&take(nt_tables_json(nb, page.as_ptr(), it))).unwrap();
             assert_eq!((&json[0]["name"], &json[0]["columns"][0]["size"], &json[0]["rows"][2]["role"]), (&"Spese varie".into(), &5000.into(), &"footer".into()));
             assert_eq!(json[0]["cells"][1], serde_json::json!({ "row": 1, "column": 1, "text": "150%", "align": "right", "bold": true }));

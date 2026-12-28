@@ -105,6 +105,7 @@ fn a_list_of_materials_and_calculations_on_another_page() {
     let mut nb = temp.notebook("n", "aaaa");
     let list = materials(&mut nb);
     assert_eq!(["D2", "D3", "D4", "D5", "D6", "D7"].map(|c| shown(&nb, &list, c)), ["29,40 €", "3,36 €", "0,30 €", "33,06 €", "7,27 €", "40,33 €"]);
+    assert_eq!(["C2", "C4"].map(|c| shown(&nb, &list, c)), ["7,35 €", "0,012 €"]);
     // Codes stay as written, and the format is not the value.
     put(&mut nb, &list, "A4", "0603");
     assert_eq!(shown(&nb, &list, "A4"), "0603");
@@ -376,7 +377,7 @@ fn a_deleted_table_leaves_errors_until_it_is_back() {
     let other = add(&mut nb, &page, 2, 1, "Altro");
     put(&mut nb, &other, "A1", "=Materiali!D7*2");
     put(&mut nb, &other, "A2", "=SE(VERO;1;A1)");
-    assert_eq!(nb.document().tables.readers_of(&list), 1);
+    assert_eq!(nb.document().tables.readers_of(&[&list]), 1);
     let before = all(&nb);
     assert!(nb.delete_table(&list));
     assert_eq!((shown(&nb, &other, "A1"), shown(&nb, &other, "A2"), input(&nb, &other, "A1")), ("#RIF!".into(), "1".into(), "=#RIF!*2".into()));

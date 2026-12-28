@@ -340,8 +340,8 @@ char *nt_table_add(NtNotebook *nb, const char *page, float x, float y, float wid
 char *nt_table_rename(NtNotebook *nb, const char *table, const char *name);
 // Size of the letters.
 bool nt_table_set_size(NtNotebook *nb, const char *table, int32_t size);
-// How many formulas of other tables read it: to say so before deleting it.
-size_t nt_table_readers(const NtNotebook *nb, const char *table);
+// How many formulas of other tables read some (a JSON list of ids): to say so before deleting them.
+size_t nt_table_readers(const NtNotebook *nb, const char *tables);
 bool nt_table_delete(NtNotebook *nb, const char *table);
 // Adds rows or columns before or after `beside`, or (NULL) after the last one that is not a
 // total. Returns their ids as a JSON list, empty if it could not.
