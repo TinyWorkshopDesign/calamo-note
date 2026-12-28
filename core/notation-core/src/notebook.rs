@@ -1039,11 +1039,25 @@ impl Notebook {
 
     /// Selects a table, also one covered by something else.
     pub fn select_table(&mut self, table: &str) -> bool {
+        self.select_parts(table, true, false)
+    }
+
+    /// Selects a table and what is drawn on it, that goes where it goes.
+    pub fn select_table_with_ink(&mut self, table: &str) -> bool {
+        self.select_parts(table, true, true)
+    }
+
+    /// Only what is drawn on a table; false if there is nothing.
+    pub fn select_ink_of_table(&mut self, table: &str) -> bool {
+        self.select_parts(table, false, true)
+    }
+
+    fn select_parts(&mut self, table: &str, itself: bool, ink: bool) -> bool {
         let Some(t) = self.doc.tables.get(table).filter(|t| t.is_shown()) else { return false };
         let (page, id) = (t.page.clone(), t.id.clone());
         self.selection = None;
-        self.select(&page, Vec::new(), Vec::new(), vec![id]);
-        true
+        let strokes = if ink { self.ink_on_table(&id) } else { Vec::new() };
+        self.select(&page, strokes, Vec::new(), if itself { vec![id] } else { Vec::new() }) > 0
     }
 
     pub fn clear_selection(&mut self) {
@@ -1160,25 +1174,7 @@ impl Notebook {
         let page = sel.page.clone();
         let placement = self.placement(&page);
         let scale = live.scale();
-        let next = self.next_id();
-        let mut changes = Vec::new();
-        let mut new_ids = Vec::new();
-        for (n, s) in self.selected_strokes().into_iter().enumerate() {
-            changes.push(Change::SetStrokeVisible { stroke: s.id.clone(), visible: false });
-            let points = s
-                .points
-                .iter()
-                .map(|p| {
-                    let (x, y) = live.apply((p.x, p.y));
-                    InkPoint { x, y, azimuth: p.azimuth + live.rotation(), ..*p }.quantized()
-                })
-                .collect();
-            let mut style = s.style;
-            style.width = (style.width * scale).clamp(0.1, 200.0);
-            let id = next.entity(n);
-            new_ids.push(id.clone());
-            changes.push(add_stroke(placement, Stroke { id, page: page.clone(), style, points }));
-        }
+        let (mut changes, new_ids) = self.transformed_strokes(&sel.ids, live, placement, &self.next_id(), 0);
         let (texts, tables) = (sel.texts.clone(), sel.tables.clone());
         changes.extend(self.transformed_tables(live));
         for t in self.selected_texts() {
@@ -1192,6 +1188,28 @@ impl Notebook {
         self.perform(changes);
         self.selection = Some(Selection { page, ids: new_ids, texts, tables, transform: Affine::IDENTITY });
         true
+    }
+
+    /// New strokes instead of these, moved, turned and scaled by `by`; with their ids, numbered from `n`.
+    fn transformed_strokes(&self, ids: &[String], by: Affine, placement: Placement, next: &OpId, n: usize) -> (Vec<Change>, Vec<String>) {
+        let (mut changes, mut new_ids) = (Vec::new(), Vec::new());
+        for s in ids.iter().filter_map(|id| self.doc.strokes.get(id)).map(|e| &e.stroke) {
+            changes.push(Change::SetStrokeVisible { stroke: s.id.clone(), visible: false });
+            let points = s
+                .points
+                .iter()
+                .map(|p| {
+                    let (x, y) = by.apply((p.x, p.y));
+                    InkPoint { x, y, azimuth: p.azimuth + by.rotation(), ..*p }.quantized()
+                })
+                .collect();
+            let mut style = s.style;
+            style.width = (style.width * by.scale()).clamp(0.1, 200.0);
+            let id = next.entity(n + new_ids.len());
+            new_ids.push(id.clone());
+            changes.push(add_stroke(placement, Stroke { id, page: s.page.clone(), style, points }));
+        }
+        (changes, new_ids)
     }
 
     pub fn delete_selection(&mut self) -> bool {

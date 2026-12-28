@@ -41,6 +41,27 @@ copied tables go to the copies; the others still read the table they read before
 errors in another notebook. Filling cells from another moves references by as much, except
 those with `$`.
 
+### What is around a table
+
+Ink is not in the table: it is of the page, over it. A stroke that has at least half of its length
+inside a table, with its name, goes with it when it is moved, cut or copied (`select_table_with_ink`),
+in the same step to undo. One that only touches it stays. Rows moved or added inside a table leave
+its ink where it is, and deleting a table leaves it on the page.
+
+A table that gets longer (rows added or pasted, higher rows) pushes down those under it, with their
+ink, one after the other, in the same step. Only those that start under its end and that it would
+meet going down move, as much as it takes to keep the distance they had, or 30 points if they were
+farther: until then they stay. One that gets shorter moves nothing, and neither does moving or pasting a whole
+table over others. Turned tables neither push nor are pushed.
+
+Nothing leaves the page: without room for all, the rows or the height are refused as a whole and
+nothing changes (`table_room` tells how much there is). A table that was already longer than its page can
+still grow.
+
+What moved is written as any other move, not calculated again by each device, so two devices end up
+with the same page. If both move the same ink at the same time, each has moved it in its own copy
+and both copies stay, as with any ink.
+
 ### Two devices at once
 
 | At the same time | Result |
