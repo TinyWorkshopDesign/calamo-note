@@ -41,6 +41,9 @@ final class TableEditor: ObservableObject {
     @Published var shownPage = 0
     /// Keyboard of the iPhone for numbers and formulas, or the one of the system.
     @Published var usesKeypad = true
+    /// The table fills the screen: what moves it is in the bar.
+    @Published private(set) var hasHandleInBar = false
+    private var wantsHandleInBar = false
 
     /// The last reference a tap wrote: another tap takes its place.
     private var picked: NSRange?
@@ -382,6 +385,16 @@ final class TableEditor: ObservableObject {
     }
 
     /// The app may not come back: keeps what is typed, which can still be cancelled.
+    /// Known while the canvas is laid out, which can be while the bar is too.
+    func setHandleInBar(_ on: Bool) {
+        guard on != wantsHandleInBar else { return }
+        wantsHandleInBar = on
+        DispatchQueue.main.async { [weak self] in
+            guard let self, hasHandleInBar != wantsHandleInBar else { return }
+            hasHandleInBar = wantsHandleInBar
+        }
+    }
+
     func save() {
         guard let table, let cell, let core, isChanged else { return }
         let before = original ?? input
@@ -405,7 +418,8 @@ final class TableEditor: ObservableObject {
     private func grow(_ cell: TableCellID, in id: String, _ core: CoreNotebook) {
         guard let t = core.info.pages.lazy.flatMap(\.tables).first(where: { $0.id == id }), let p = t.place(cell), let shown = t.cell(p),
               let height = TableDrawing.neededHeight(shown, of: t) else { return }
-        core.setLineSize(id, columns: false, cell.row, height, scale: t.scale)
+        // Without room for all of it what is written is still there.
+        core.setLineSize(id, columns: false, cell.row, min(height, t.rows[p.row].size + max(0, core.tableRoom(id) - 0.01)), scale: t.scale)
     }
 
     /// Takes back what was typed; false if there was nothing.
@@ -659,7 +673,8 @@ final class TableEditor: ObservableObject {
         if !values, let copied = TableClipboard.cells, copied.notebook == canvas.notebookKey {
             // Undone, the cut left them where they were.
             let isCut = TableClipboard.isCut && copied.rows.allSatisfy { r in copied.columns.allSatisfy { core.cellInput(copied.table, TableCellID(row: r, column: $0)).isEmpty } }
-            if core.pasteCells(table.id, at: cell, copied.cells, isCut: isCut) || isCut {
+            let isPasted = core.pasteCells(table.id, at: cell, copied.cells, isCut: isCut)
+            if !isPasted, let place, place.row + copied.rows.count > table.rows.count { canvas.sayNoRoom() } else if isPasted || isCut {
                 TableClipboard.wasPasted()
                 let from = place
                 canvas.tableEdited()
@@ -693,7 +708,10 @@ final class TableEditor: ObservableObject {
         defer { core.endGroup() }
         let width = rows.map(\.count).max() ?? 1
         let moreRows = place.row + rows.count - table.rows.count, moreColumns = place.column + width - table.columns.count
-        if moreRows > 0 { core.insertLines(table.id, columns: false, beside: table.rows.last?.id, after: true, count: moreRows) }
+        if moreRows > 0, core.insertLines(table.id, columns: false, beside: table.rows.last?.id, after: true, count: moreRows).isEmpty {
+            canvas?.sayNoRoom()
+            return true
+        }
         if moreColumns > 0 { core.insertLines(table.id, columns: true, beside: table.columns.last?.id, after: true, count: moreColumns) }
         guard let now = core.info.pages.lazy.flatMap(\.tables).first(where: { $0.id == table.id }) else { return true }
         var cells: [(TableCellID, String)] = []
@@ -748,14 +766,14 @@ final class TableEditor: ObservableObject {
         commit()
         let lines = columns ? table.columns : table.rows
         let line = (i ?? (columns ? area?.columns : area?.rows).map { after ? $0.upperBound : $0.lowerBound }).flatMap { lines.indices.contains($0) ? lines[$0].id : nil }
-        if !core.insertLines(table.id, columns: columns, beside: line, after: after).isEmpty { canvas?.tableEdited() }
+        if !core.insertLines(table.id, columns: columns, beside: line, after: after).isEmpty { canvas?.tableEdited() } else if !columns { canvas?.sayNoRoom() }
     }
 
     /// After the last one that is not a total.
     func addRow() {
         guard let table, let core else { return }
         commit()
-        guard let id = core.insertLines(table.id, columns: false, beside: nil, after: true).first else { return }
+        guard let id = core.insertLines(table.id, columns: false, beside: nil, after: true).first else { return canvas?.sayNoRoom() ?? () }
         canvas?.tableEdited()
         guard let now = self.table, let row = now.rows.firstIndex(where: { $0.id == id }) else { return }
         go(to: TablePlace(row: row, column: 0), in: now)
@@ -776,7 +794,11 @@ final class TableEditor: ObservableObject {
         guard let table, let core else { return }
         commit()
         let count = columns ? table.columns.count : table.rows.count
-        let n = min(max(n, -spare(table, columns: columns)), (columns ? 50 : 1000) - count)
+        var n = min(max(n, -spare(table, columns: columns)), (columns ? 50 : 1000) - count)
+        if !columns, n > 0, let row = table.rows.last(where: { $0.role != .footer }) ?? table.rows.last {
+            n = min(n, Int((core.tableRoom(table.id) + 0.01) / max(1, row.size)))
+            if ends, n == 0 { canvas?.sayNoRoom() }
+        }
         resized = ends || n == 0 ? nil : { $0.id == table.id ? $0.with(more: n, columns: columns) : $0 }
         guard ends, n != 0 else { return canvas?.tableChanged() ?? () }
         commit()
@@ -796,7 +818,8 @@ final class TableEditor: ObservableObject {
         resized = nil
         core.beginGroup()
         for (old, new) in zip(table.columns, shown.columns) where old.size != new.size { core.setLineSize(table.id, columns: true, old.id, new.size, scale: table.scale) }
-        for (old, new) in zip(table.rows, shown.rows) where old.size != new.size { core.setLineSize(table.id, columns: false, old.id, new.size, scale: table.scale) }
+        let rows = zip(table.rows, shown.rows).filter { $0.size != $1.size }.map { (line: $0.id, size: $1.size) }
+        if !rows.isEmpty { core.setLineSizes(table.id, columns: false, rows, scale: table.scale) }
         core.endGroup()
         canvas?.tableEdited()
     }
@@ -823,7 +846,13 @@ final class TableEditor: ObservableObject {
         guard let table, let core else { return }
         let lines = columns ? table.columns : table.rows
         guard lines.indices.contains(i) else { return }
-        if core.setLineSize(table.id, columns: columns, lines[i].id, size, scale: table.scale) { canvas?.tableEdited() }
+        if core.setLineSize(table.id, columns: columns, lines[i].id, columns ? size : min(size, most(row: i)), scale: table.scale) { canvas?.tableEdited() }
+    }
+
+    /// How high a row can get with nothing leaving the page.
+    func most(row i: Int) -> CGFloat {
+        guard let table, let core, table.rows.indices.contains(i) else { return .infinity }
+        return table.rows[i].size + max(0, core.tableRoom(table.id) - 0.01)
     }
 
     /// As wide as what is written in the column, or as high as in the row.

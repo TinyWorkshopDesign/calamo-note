@@ -7355,6 +7355,16 @@
         }
       }
     },
+    "There is no room on this page. Move something, or go on in a table on another page." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non c'è spazio su questa pagina. Sposta qualcosa, o continua in una tabella su un'altra pagina."
+          }
+        }
+      }
+    },
     "There is no such number, or it is too large." : {
       "localizations" : {
         "it" : {

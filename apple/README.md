@@ -527,6 +527,9 @@ same size at any zoom, and `TableBar` is the bar with the formula.
   elsewhere among the others; its end changes its size.
 - The handle selects the whole table, or moves it, in line with other tables and the middle of the
   page. Then dots resize it, and arrows move it by 1 point (10 with Shift).
+  What is drawn on a table goes with it, also when it is copied. When the table fills the screen the
+  handle is in the bar.
+- A table that gets longer pushes down those under it; without room on the page it does not get longer.
 - What adds a row or a column can be dragged to add more, or to take away empty ones.
 - Cells are filled from the menu, or on the Mac from the yellow dot: formulas move along, and two or
   more numbers at the same distance go on.

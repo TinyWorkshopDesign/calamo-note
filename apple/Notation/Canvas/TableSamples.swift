@@ -213,12 +213,13 @@ extension CanvasView {
                 let touch = CGRect(x: c.x - 22, y: c.y - 22, width: 44, height: 44)
                 if !room.contains(touch) || touch.insetBy(dx: 1, dy: 1).intersects(r) { out.append("handle at \(c) for \(r)") }
             }
-            if TableHandle.place(table: CGRect(x: -100, y: -100, width: 900, height: 3000), top: 0, below: 34, room: room) == nil { out.append("no handle for a table larger than the screen") }
+            if TableHandle.place(table: CGRect(x: -100, y: -100, width: 900, height: 3000), top: 0, below: 34, room: room) != nil { out.append("a handle over a table larger than the screen") }
             tables.open(read, at: TablePlace(row: 1, column: 1))
             await pause(300)
         }
 
         await wholeSteps(&out)
+        roomSteps(&out)
         if let read = t("Costs") {
             tables.open(read, at: TablePlace(row: 1, column: 1))
             await pause(300)
@@ -363,6 +364,89 @@ extension CanvasView {
             check("back on its page", "\(pageOf(materials.id) ?? -1) \(text("Costs", "B2"))", "\(from) \(before)")
         }
         if let ends = t("Ends") { core.deleteTable(ends.id); tableEdited() }
+    }
+
+    /// Ink on a table goes with it, and those under one that gets longer go down.
+    private func roomSteps(_ out: inout [String]) {
+        guard let session, let tables, let n = session.insertPage(after: session.info.pages.last?.id) else { return }
+        let core = session.core, page = session.info.pages[n], height = CGFloat(page.paper.height)
+        let board = InkClipboard.board
+        InkClipboard.board = UIPasteboard.withUniqueName()
+        defer { InkClipboard.board = board }
+        func draw(_ a: CGPoint, _ b: CGPoint) {
+            _ = core.beginStroke(page: page.id, style: InkStyle(tool: .pen, color: 0x1C1C1EFF, width: 2))
+            let samples = (0...20).map { (k: Int) -> InkSample in
+                let part = CGFloat(k) / 20, x = a.x + (b.x - a.x) * part, y = a.y + (b.y - a.y) * part
+                return InkSample(x: Float(x), y: Float(y), pressure: 0.5, altitude: 1.2, azimuth: 0, timestamp: Double(k) * 0.01)
+            }
+            core.addSamples(samples)
+            _ = core.endStroke()
+        }
+        guard addSample("Above", page: page.id, at: CGPoint(x: 60, y: 100), widths: [80, 80], rows: [["1", "2"], ["3", "4"], ["5", "6"]]) != nil,
+              addSample("Under", page: page.id, at: CGPoint(x: 80, y: 230), widths: [80, 80], rows: [["1", "2"], ["3", "4"]]) != nil else { return out.append("no tables for the room") }
+        draw(CGPoint(x: 70, y: 110), CGPoint(x: 150, y: 150))
+        draw(CGPoint(x: 90, y: 240), CGPoint(x: 150, y: 250))
+        // Only starts on it.
+        draw(CGPoint(x: 210, y: 120), CGPoint(x: 400, y: 120))
+        session.didEdit()
+        documentChanged()
+        func t(_ name: String) -> TableInfo? { pages(named: name) }
+        /// Where a table and its ink are, from where they were.
+        func at(_ name: String) -> String {
+            guard let table = t(name) else { return "none" }
+            defer { core.clearSelection() }
+            let ink = core.selectTable(table.id, itself: false, ink: true) ? core.selectionBounds : nil
+            return "\(Int(table.origin.x.rounded())) \(Int(table.origin.y.rounded())), \(ink.map { "\(Int($0.midX.rounded())) \(Int($0.midY.rounded()))" } ?? "no ink")"
+        }
+        func check(_ what: String, _ above: String, _ under: String) {
+            let got = (at("Above"), at("Under"))
+            if got != (above, under) { out.append("\(what): \(got.0) | \(got.1), not \(above) | \(under)") }
+        }
+        guard let above = t("Above") else { return }
+        tables.open(above, at: TablePlace(row: 0, column: 0))
+        let start = ("60 100, 110 130", "80 230, 120 245")
+        check("ink at first", start.0, start.1)
+        for (cancelled, wanted) in [(true, start.0), (false, "73 121, 123 151")] {
+            if !beginMovingTable() { out.append("can not be moved") }
+            moveTable(by: CGPoint(x: 5, y: 5))
+            moveTable(by: CGPoint(x: 13, y: 21))
+            endMovingTable(cancelled: cancelled)
+            check(cancelled ? "ink of a cancelled drag" : "ink moved", wanted, start.1)
+        }
+        session.undo()
+        check("ink after undoing", start.0, start.1)
+        // Not with ink out of the page either.
+        nudgeTable(CGPoint(x: -5000, y: 0))
+        check("ink on the page", "2 100, 52 130", start.1)
+        session.undo()
+
+        tables.changeLines(columns: false, by: 2, ends: true)
+        check("rows push", start.0, "80 272, 120 287")
+        session.undo()
+        check("pushing undone", start.0, start.1)
+        // With less than all the page there is nothing that goes out of it.
+        tables.setSize(columns: false, 0, 5000)
+        tables.changeLines(columns: false, by: 900, ends: true)
+        if let under = t("Under"), let now = t("Above") {
+            if under.origin.y + under.size.height > height + 0.05 || now.origin.y + now.size.height > under.origin.y { out.append("no room: \(now.origin.y + now.size.height), \(under.origin.y), \(height)") }
+            if under.origin.y + under.size.height < height - 25 { out.append("room left: \(under.origin.y + under.size.height) of \(height)") }
+        }
+        let full = (at("Above"), at("Under"), t("Above")?.rows.count ?? 0)
+        tables.insertLine(columns: false, after: true)
+        if session.lastError == nil || (t("Above")?.rows.count ?? 0) != full.2 { out.append("nothing says that there is no room") }
+        session.lastError = nil
+        check("a row without room", full.0, full.1)
+        session.undo()
+        check("no more higher", start.0, start.1)
+
+        // With its ink to the clipboard and back.
+        copyTable(above.id, cut: true)
+        check("cut", "none", start.1)
+        if let json = InkClipboard.json { core.paste(json: json, page: page.id, at: CGPoint(x: 300, y: 500)); core.clearSelection(); tableEdited() }
+        if at("Above").contains("no") { out.append("pasted without its ink: \(at("Above"))") }
+        session.undo()
+        session.undo()
+        check("cut undone", start.0, start.1)
     }
 
     private var pageSizeOfFirst: CGSize { session?.info.pages.first.map { CGSize(width: $0.paper.width, height: $0.paper.height) } ?? .zero }

@@ -92,6 +92,20 @@ private struct FormulaField: UIViewRepresentable {
     }
 }
 
+/// What moves the table, when this fills the screen and there is no place beside it.
+private struct BarHandle: UIViewRepresentable {
+    let canvas: CanvasView
+    let name: String
+    var colors: (accent: UInt32, paper: UInt32, line: UInt32)
+
+    func makeUIView(context: Context) -> TableHandle { TableHandle(canvas) }
+    func updateUIView(_ handle: TableHandle, context: Context) {
+        handle.colors = colors
+        handle.accessibilityValue = name
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: TableHandle, context: Context) -> CGSize? { CGSize(width: TableHandle.side, height: TableHandle.side) }
+}
+
 /// The cell in use: its name, what is written in it and what it gives.
 struct TableBar: View {
     @ObservedObject var tables: TableEditor
@@ -125,6 +139,11 @@ struct TableBar: View {
 
     private var line: some View {
         HStack(spacing: 10) {
+            if tables.hasHandleInBar, !tables.isAway, let canvas = tables.canvas {
+                BarHandle(canvas: canvas, name: tables.table?.name ?? "", colors: (palette.accent, palette.background, palette.line))
+                    .padding(.vertical, -3)
+                    .padding(.leading, -8)
+            }
             Text(verbatim: tables.isWhole ? tables.table?.name ?? "" : isPhone && !tables.isAway ? tables.address : "\(tables.table?.name ?? "") · \(tables.address)")
                 .appFont(.footnote, weight: .semibold, digits: true)
                 .foregroundStyle(.theme(\.secondary))

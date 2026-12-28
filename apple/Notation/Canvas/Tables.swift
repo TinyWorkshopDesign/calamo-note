@@ -611,6 +611,8 @@ final class TableRasters {
     }
 
     private static let wholePixels: CGFloat = 3_000_000
+    /// A texture can not have longer sides, and one of many rows is long.
+    private static let wholeSide: CGFloat = 8000
 
     private let device: MTLDevice
     private var entries: [String: Entry] = [:]
@@ -629,7 +631,7 @@ final class TableRasters {
         var e = entries[id].flatMap { $0.look.isDrawn(like: look) ? $0 : nil } ?? Entry(look: look)
         e.look = look
         let full = TableDrawing.outline(look.table, heads: look.hasHeads)
-        let wholeScale = min(scale, (Self.wholePixels / (full.width * full.height)).squareRoot())
+        let wholeScale = min(scale, (Self.wholePixels / (full.width * full.height)).squareRoot(), Self.wholeSide / max(full.width, full.height))
         if e.whole == nil || (atRest && !TextRasters.fits(e.whole, full, scale: wholeScale, phase: phase)) {
             e.whole = raster(look, full, scale: wholeScale, phase: phase) ?? e.whole
         }
