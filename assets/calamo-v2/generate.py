@@ -33,6 +33,16 @@ def put(names, *paths):
 
 
 put("pen", loop(3,21,6,10,15,5,19,9,14,18), line(3,21,10,14), arc(11.5,12,1.5), line(16,2,22,8))
+def along(*parts):
+    """Drawn lying down with the tip at the left, then turned to write from the lower left."""
+    k = 2 ** -.5
+    return [[(12 + (x + y) * k, 12 + (y - x) * k) for x, y in part] for part in parts]
+
+
+# A wide barrel, a collar and a round nib of felt, the only filled part of the icons.
+felt = along(box(-3,-4.7,14.6,9.4,1.6), line(-3,-3.4,-7,-2.5,-7,2.5,-3,3.4), loop(*sum(arc(-9.6,0,1.7,270,90), ()), -7.6,1.7,-7.6,-1.7))
+FILLED = {"felt": [2]}
+put("felt", *felt)
 put("pencil", loop(3,21,5,15,17,3,21,7,9,19), line(5,15,9,19), line(14,6,18,10))
 put("highlighter", loop(4,15,15,4,21,10,10,21), line(7,12,13,18), line(6,17,2,21,9,21))
 put("eraser", loop(3,14,14,3,21,10,10,21,9,21), line(8,9,15,16), line(10,21,22,21))
@@ -91,7 +101,8 @@ for name, paths in ART.items():
         pts = [(round(float(x), 2), round(float(y), 2)) for x,y in path]
         assert all(0 <= x <= 24 and 0 <= y <= 24 for x,y in pts)
         coords = ' '.join(f'{x:g},{y:g}' for x,y in pts)
-        markup += f'  <path d="M{coords}" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>\n'
+        fill = "#000000" if i in FILLED.get(name, []) else "none"
+        markup += f'  <path d="M{coords}" fill="{fill}" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>\n'
         rust += '            &[' + ', '.join(f'({x}, {y})' for x,y in pts) + '],\n'
     # Template outlines omit paper edges hidden by the folder front.
     if name == "folder-full":
@@ -101,6 +112,16 @@ for name, paths in ART.items():
             for d in visible) + '  <path' + markup.split('  <path')[-1]
     (ROOT/'icons'/f'{name}.svg').write_text(markup + '</svg>\n')
     rust += '        ],\n'
+rust += '''        _ => &[],
+    }
+}
+
+/// Which of the paths are painted inside too, with the color of the lines.
+pub fn filled(name: &str) -> &'static [usize] {
+    match name {
+'''
+for name, solid in FILLED.items():
+    rust += f'        "{name}" => &{solid},\n'
 (ROOT/'native/calamo_paths.rs').write_text(rust + '        _ => &[],\n    }\n}\n')
 
 for name, ground, tint, radius in [
