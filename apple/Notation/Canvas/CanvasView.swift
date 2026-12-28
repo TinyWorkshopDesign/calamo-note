@@ -224,7 +224,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Movement (screen points) that still counts as holding still.
     static let holdTolerance: CGFloat = 3
     private var holdAnchor = CGPoint.zero
-    private var lastMoveTime: CFTimeInterval = 0
+    // A coalesced batch may already be older than holdDuration at delivery.
+    // Count stillness from receipt, or snapping can freeze a line halfway through.
+    private var lastMotionReceived: CFTimeInterval = 0
     private var snapTried = false
 
     private let ruler = RulerView()
@@ -1411,7 +1413,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Pencil held still at the end of a stroke: try to snap it to a shape.
     private func checkHold() {
         guard case .ink = gesture, !snapTried, let session,
-              CACurrentMediaTime() - lastMoveTime > Self.holdDuration,
+              CACurrentMediaTime() - lastMotionReceived > Self.holdDuration,
               UserDefaults.standard.object(forKey: PencilSettings.shapesKey) as? Bool ?? true
         else { return }
         snapTried = true
@@ -1579,7 +1581,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             gesture = .ink(page: page)
             activePage = page
             holdAnchor = t.preciseLocation(in: self)
-            lastMoveTime = t.timestamp
+            lastMotionReceived = CACurrentMediaTime()
             // Along the ruler it is straight already.
             snapTried = inkGuide != nil
         case .eraser:
@@ -1680,11 +1682,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         if coalesced.isEmpty { coalesced = [t] }
         switch gesture {
         case .ink(let page):
+            let received = CACurrentMediaTime()
             for c in coalesced {
                 let p = c.preciseLocation(in: self)
                 if hypot(p.x - holdAnchor.x, p.y - holdAnchor.y) > Self.holdTolerance {
                     holdAnchor = p
-                    lastMoveTime = c.timestamp
+                    lastMotionReceived = received
                 }
             }
             session.core.addSamples(coalesced.map { sample($0, page: page) })
