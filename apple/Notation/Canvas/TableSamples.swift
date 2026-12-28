@@ -5,7 +5,7 @@ import UIKit
 /// `-testTableSteps`): see `NotebookView`.
 extension CanvasView {
     /// As typed by whoever uses this language: `1.5` and `,` between arguments become theirs.
-    private static func typed(_ s: String) -> String {
+    static func typed(_ s: String) -> String {
         guard Core.decimalSeparator == "," else { return s }
         return s.replacingOccurrences(of: ",", with: ";").replacingOccurrences(of: ".", with: ",").replacingOccurrences(of: "PI,GRECO", with: "PI.GRECO")
             .replacingOccurrences(of: "SOMMA,SE", with: "SOMMA.SE")
@@ -216,6 +216,12 @@ extension CanvasView {
             await pause(300)
         }
 
+        await wholeSteps(&out)
+        if let read = t("Costs") {
+            tables.open(read, at: TablePlace(row: 1, column: 1))
+            await pause(300)
+        }
+
         // Undo first takes back what is typed.
         let before = shown("Costs", "B2")
         tables.insert("12")
@@ -246,6 +252,115 @@ extension CanvasView {
             tables.close()
         }
         return out.isEmpty ? "ok" : out.joined(separator: "\n")
+    }
+
+    /// The whole table, its ends, the clipboard and what is filled by dragging.
+    private func wholeSteps(_ out: inout [String]) async {
+        guard let session, let tables, let second = session.info.pages.last else { return }
+        let core = session.core
+        // The clipboard of who uses the computer stays as it is.
+        let board = InkClipboard.board
+        InkClipboard.board = UIPasteboard.withUniqueName()
+        defer { InkClipboard.board = board }
+        func t(_ name: String) -> TableInfo? { pages(named: name) }
+        func input(_ name: String, _ cell: String) -> String { Self.place(cell).flatMap { t(name)?.id($0) }.map { core.cellInput(t(name)?.id ?? "", $0) } ?? "?" }
+        func text(_ name: String, _ cell: String) -> String { Self.place(cell).flatMap { t(name)?.cell($0)?.text } ?? "" }
+        func check(_ what: String, _ got: String, _ wanted: String) { if got != wanted { out.append("\(what): \(got), not \(wanted)") } }
+        func size(_ name: String) -> String { t(name).map { "\($0.rows.count)x\($0.columns.count)" } ?? "none" }
+        func select(_ name: String, _ a: String, _ b: String) {
+            guard let table = t(name), let a = Self.place(a), let b = Self.place(b) else { return }
+            if tables.table?.id != table.id { tables.open(table, at: a) }
+            tables.select(TableArea(a, b))
+        }
+        tables.close()
+        guard addSample("Ends", page: second.id, at: CGPoint(x: 60, y: 420), widths: [80, 80], rows: [["1", "2"], ["4", "=A2*2"]]) != nil else { return out.append("no table for the ends") }
+        session.didEdit()
+        documentChanged()
+
+        // Return in the last row and Tab in the last column go on, if there is something there.
+        if let table = t("Ends") { tables.open(table, at: TablePlace(row: 1, column: 0)) }
+        tables.step(.enter)
+        check("Return at the end", "\(size("Ends")) \(tables.address)", "3x2 A3")
+        tables.step(.enter)
+        check("Return in an empty row", size("Ends"), "3x2")
+        tables.step(.right)
+        tables.step(.tab)
+        check("Tab at the end", "\(size("Ends")) \(tables.address)", "3x3 C3")
+        tables.step(.tab)
+        check("Tab in an empty column", size("Ends"), "3x3")
+        // Dragging the ends: only empty ones go away.
+        tables.changeLines(columns: false, by: 4, ends: false)
+        if let table = t("Ends") { check("rows shown", "\(tables.shown(table).rows.count) \(table.rows.count)", "7 3") }
+        tables.changeLines(columns: false, by: 4, ends: true)
+        check("rows added", size("Ends"), "7x3")
+        tables.changeLines(columns: false, by: -20, ends: true)
+        tables.changeLines(columns: true, by: -20, ends: true)
+        check("empty ones taken away", size("Ends"), "2x2")
+        session.undo()
+        check("undone", size("Ends"), "2x3")
+        session.undo()
+        check("undone again", size("Ends"), "7x3")
+
+        // As one thing.
+        tables.selectWhole()
+        guard let table = t("Ends") else { return }
+        try? await Task.sleep(for: .milliseconds(100))
+        if !tables.isWhole || tables.isTyping || tables.address != "" { out.append("the whole table is not selected") }
+        resizeTable(.corner, by: CGPoint(x: 60, y: 42))
+        if t("Ends")?.size != table.size { out.append("resizing is saved before its end") }
+        resizeTable(.corner, by: CGPoint(x: 60, y: 42), ends: true)
+        if let now = t("Ends"), abs(now.size.width - table.size.width - 60) > 0.5 || abs(now.size.height - table.size.height - 42) > 0.5 { out.append("resized to \(now.size) from \(table.size)") }
+        session.undo()
+        if t("Ends")?.size != table.size { out.append("resizing is not one step") }
+        resizeTable(.right, by: CGPoint(x: -900, y: 0), ends: true)
+        if let least = t("Ends")?.columns.map(\.size).min(), least < 11.9 { out.append("a column of \(least)") }
+        session.undo()
+        // In line with another one.
+        if let other = t("Costs"), beginMovingTable() {
+            moveTable(by: CGPoint(x: other.origin.x - table.origin.x + 2, y: 60), snaps: true)
+            endMovingTable()
+            if let now = t("Ends"), abs(now.origin.x - other.origin.x) > 0.05 { out.append("not in line: \(now.origin.x), \(other.origin.x)") }
+            session.undo()
+        }
+        if !tables.isWhole { out.append("undo leaves the whole table") }
+
+        // Filled by dragging.
+        select("Ends", "A1", "A2")
+        tables.fill(to: TablePlace(row: 4, column: 0), ends: true)
+        check("numbers go on", ["A3", "A4", "A5"].map { input("Ends", $0) }.joined(separator: " "), "7 10 13")
+        select("Ends", "B2", "B2")
+        tables.fill(to: TablePlace(row: 3, column: 1), ends: true)
+        check("formulas go on", "\(input("Ends", "B4")) \(text("Ends", "B4"))", "=A4*2 20")
+
+        // Cells: copied, then cut with what reads them.
+        select("Ends", "A2", "B2")
+        tables.copyCells()
+        check("text for others", InkClipboard.board.string ?? "", "4\t8")
+        select("Ends", "A6", "A6")
+        tables.paste()
+        check("pasted", "\(input("Ends", "B6")) \(tables.address)", "=A6*2 A6:B6")
+        select("Ends", "A1", "A1")
+        tables.copyCells(cut: true)
+        select("Ends", "C1", "C1")
+        tables.paste()
+        check("cut", "\(input("Ends", "A1"))|\(input("Ends", "C1"))", "|1")
+
+        // The table read by another, to the second page.
+        if let materials = t("Materials"), let from = pageOf(materials.id) {
+            let before = text("Costs", "B2")
+            tables.open(materials, at: TablePlace(row: 0, column: 0))
+            tables.selectWhole()
+            tables.copyCells(cut: true)
+            if t("Materials") != nil || tables.isOpen { out.append("cut leaves the table") }
+            check("read while it is cut", text("Costs", "B2"), Core.missingCell)
+            if let json = InkClipboard.json { core.paste(json: json, page: second.id, at: CGPoint(x: 250, y: 600)); core.clearSelection(); tableEdited() }
+            if pageOf(t("Materials")?.id ?? "") == from { out.append("pasted on the page it was on") }
+            check("read after it is pasted", text("Costs", "B2"), before)
+            session.undo()
+            session.undo()
+            check("back on its page", "\(pageOf(materials.id) ?? -1) \(text("Costs", "B2"))", "\(from) \(before)")
+        }
+        if let ends = t("Ends") { core.deleteTable(ends.id); tableEdited() }
     }
 
     private var pageSizeOfFirst: CGSize { session?.info.pages.first.map { CGSize(width: $0.paper.width, height: $0.paper.height) } ?? .zero }

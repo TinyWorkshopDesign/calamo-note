@@ -125,7 +125,7 @@ struct TableBar: View {
 
     private var line: some View {
         HStack(spacing: 10) {
-            Text(verbatim: isPhone && !tables.isAway ? tables.address : "\(tables.table?.name ?? "") · \(tables.address)")
+            Text(verbatim: tables.isWhole ? tables.table?.name ?? "" : isPhone && !tables.isAway ? tables.address : "\(tables.table?.name ?? "") · \(tables.address)")
                 .appFont(.footnote, weight: .semibold, digits: true)
                 .foregroundStyle(.theme(\.secondary))
                 .lineLimit(1)
@@ -133,18 +133,20 @@ struct TableBar: View {
                 .frame(maxWidth: isPhone ? 110 : 200)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel(loc("Cell \(tables.address) of \(tables.table?.name ?? "")"))
+            if tables.isWhole { whole } else {
             FormulaField(tables: tables, ink: palette.ink, accent: palette.accent, size: min(textSize, 26))
                 .padding(.horizontal, 10)
                 .frame(minHeight: 38)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.theme(\.background)))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tables.isTyping ? .theme(\.accent) : .theme(\.line), lineWidth: tables.isTyping ? 1.8 : 1))
+            }
             if tables.isByHand {
                 Label("Write by Hand", systemImage: "pencil.and.scribble")
                     .appFont(.footnote, weight: .semibold)
                     .foregroundStyle(.theme(\.accent))
                     .lineLimit(1)
                     .fixedSize()
-            } else {
+            } else if !tables.isWhole {
                 result
             }
             if !isPhone {
@@ -168,6 +170,16 @@ struct TableBar: View {
         .padding(.leading, 14)
         .padding(.trailing, 8)
         .padding(.vertical, 7)
+    }
+
+    /// Instead of a cell, how large the table is.
+    private var whole: some View {
+        Text(verbatim: loc("\(tables.table?.rows.count ?? 0) rows") + ", " + loc("\(tables.table?.columns.count ?? 0) columns"))
+            .appFont(.subheadline)
+            .foregroundStyle(.theme(\.secondary))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .accessibilityIdentifier("table.whole")
     }
 
     /// What the formula gives, while it is written.

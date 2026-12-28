@@ -513,6 +513,30 @@ Pencil grain scales with the stroke width.
 
 All width and opacity curves are in `core/notation-core/src/ink.rs`.
 
+## Tables
+
+What a table is and how it calculates is in [docs/tables.md](../docs/tables.md). `TableEditor` has
+the cell or the cells in use and what is typed, `Tables.swift` draws, `TableOverlay` has what is
+touched in the page (names of lines, ends), `TableHandle.swift` what is touched over it, with the
+same size at any zoom, and `TableBar` is the bar with the formula.
+
+- One tap chooses a cell and two write in it; another tap on the same one opens its menu. With a
+  keyboard, or a Mac, typing takes the place of what is there. Return goes down and Tab to the
+  right; at the end they add a row or a column, if the last one has something in it.
+- The letter or the number of a line selects it, and tapped again opens its menu. Dragged it goes
+  elsewhere among the others; its end changes its size.
+- The handle selects the whole table, or moves it, in line with other tables and the middle of the
+  page. Then dots resize it, and arrows move it by 1 point (10 with Shift).
+- What adds a row or a column can be dragged to add more, or to take away empty ones.
+- Cells are filled from the menu, or on the Mac from the yellow dot: formulas move along, and two or
+  more numbers at the same distance go on.
+- A table goes to another page when it is cut and pasted: what reads it goes on reading it.
+- With a tool that writes the Pencil draws over tables as over anything else, but for the handle.
+
+`scripts/test-tables.sh <simulator id>...` does all this with fingers and keys on iPad and iPhone,
+and `scripts/test-tables.sh mac` the same steps in a copy of the app with data of its own, never in front.
+The launch arguments that start with `-testTable`, and `-testCell`, are explained in `NotebookView`.
+
 ## Notebook list
 
 - Sidebar (`Notation/UI/LibrarySidebar.swift`), which can be hidden: all the

@@ -15,7 +15,7 @@ final class TablesTests: XCTestCase {
 
     private func launch(_ more: [String] = []) {
         app = XCUIApplication()
-        app.launchArguments = ["-testLibrary", library, "-openFirst", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        app.launchArguments = ["-testLibrary", library, "-openFirst", "YES", "-noKeys", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
                                "-notation.dock.regular", "bottom", "-notation.dock.compact", "bottom"] + more
         app.launch()
     }
@@ -100,6 +100,18 @@ final class TablesTests: XCTestCase {
         for line in lines { type(line.joined(separator: "\t") + "\n") }
     }
 
+    /// Its menu, of the item with this name.
+    private func choose(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssert(button(name).waitForExistence(timeout: 5), "no \(name)", file: file, line: line)
+        button(name).tap()
+    }
+
+    /// From the middle of something, by so many points.
+    private func pull(_ id: String, _ x: CGFloat, _ y: CGFloat) {
+        let start = thing(id).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: x, dy: y)), withVelocity: .slow, thenHoldForDuration: 0.15)
+    }
+
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     func testMaterialsWithTaxAndReopening() {
@@ -110,7 +122,7 @@ final class TablesTests: XCTestCase {
         tapStill("table.addRow")
         picture("one more row")
         XCTAssert(thing("Table 1.B7").waitForExistence(timeout: 3), "no new row")
-        if thing("Table 1.A1").exists { thing("Table 1.A1").tap() }
+        thing("Table 1.A1").doubleTap()
         write([["Part", "Pieces", "Price", "Total"], ["Profile", "4", "€7.35", "=B2*C2"], ["Screw", "48", "€0.07", "=B3*C3"], ["Resistor", "25", "€0.012", "=B4*C4"],
                ["Total", "", "", "=SUM(D2:D4)"], ["Tax", "", "22%", "=D5*C6"], ["With tax", "", "", "=D5+D6"]])
         picture("materials")
@@ -247,7 +259,8 @@ final class TablesTests: XCTestCase {
         let from = cell.frame, other = thing("Spese.B2").frame
         let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 30, dy: 40)), withVelocity: .slow, thenHoldForDuration: 0.1)
-        wait("the table did not move") { abs(cell.frame.minX - from.minX - 30) < 12 && abs(cell.frame.minY - from.minY - 40) < 12 }
+        // Without the first points, that make it a drag, and maybe in line with the table below.
+        wait("the table did not move") { abs(cell.frame.minX - from.minX - 25) < 18 && abs(cell.frame.minY - from.minY - 35) < 18 }
         picture("moved")
         // The page stayed, the same cell is in use, nothing was drawn and what is calculated is as before.
         XCTAssertEqual(thing("Spese.B2").frame.minY, other.minY, accuracy: 1)
@@ -255,6 +268,94 @@ final class TablesTests: XCTestCase {
         expect("Materiali.D7", "€40.33")
         button("Undo").tap()
         wait("undo does not bring it back") { abs(cell.frame.minX - from.minX) < 1 && abs(cell.frame.minY - from.minY) < 1 }
+    }
+
+    /// One tap chooses a cell, two write in it, another on the same one opens its menu.
+    func testTapsOnCells() {
+        launch(["-testTables", "all", "-testCell", "Materiali!B2", "-testKeyboard", "NO"])
+        let cell = thing("Materiali.B3")
+        XCTAssert(cell.waitForExistence(timeout: 12))
+        cell.tap()
+        wait("the cell is not chosen") { thing("table.formula").value as? String == "48" }
+        XCTAssertFalse(keyboard.exists, "one tap opens the keyboard")
+        sleep(1)
+        cell.tap()
+        picture("menu of a cell")
+        choose("Copy")
+        sleep(1)
+        cell.doubleTap()
+        // What is there stays, with the cursor at its end.
+        type("0\n")
+        expect("Materiali.B3", "480")
+        // An iPhone Duo puts it away while the keyboard is there.
+        tapStill("table.done")
+        button("Undo").tap()
+        expect("Materiali.B3", "48")
+    }
+
+    func testWholeTableAndItsSize() {
+        launch(["-testTables", "all", "-testCell", "Materiali!B2", "-testKeyboard", "NO"])
+        XCTAssert(thing("table.move").waitForExistence(timeout: 12))
+        tapStill("table.move")
+        XCTAssert(thing("table.whole").waitForExistence(timeout: 5), "the table is not selected")
+        XCTAssert(thing("table.corner").exists)
+        picture("whole table")
+        let cell = thing("Materiali.A7"), from = cell.frame
+        pull("table.bottom", 0, 60)
+        wait("the table is as high as before") { cell.frame.height > from.height + 3 }
+        picture("higher")
+        button("Undo").tap()
+        wait("undo does not bring its size back") { abs(cell.frame.height - from.height) < 1 }
+        expect("Materiali.D7", "€40.33")
+    }
+
+    func testAddingAndTakingAwayByDragging() {
+        launch(["-testTables", "all", "-testCell", "Spese!A2", "-testKeyboard", "NO"])
+        XCTAssert(thing("table.addRow").waitForExistence(timeout: 12))
+        let rows = { self.app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'Spese.A'")).count }
+        // The cell in use is there once nobody types in it.
+        wait("no rows") { thing("Spese.A2").exists }
+        let before = rows(), height = thing("Spese.A3").frame.height
+        pull("table.addRow", 0, height * 3)
+        wait("no rows added") { rows() > before }
+        let more = rows()
+        picture("rows added by dragging")
+        pull("table.addRow", 0, -height * 12)
+        wait("the empty rows are still there: \(more), \(rows())") { rows() == before }
+    }
+
+    /// Cut on a page and pasted on another: what reads it goes on.
+    func testCutAndPasteOnAnotherPage() {
+        launch(["-testTables", "all", "-testCell", "Materiali!B2", "-testKeyboard", "NO"])
+        XCTAssert(thing("table.name").waitForExistence(timeout: 12))
+        thing("table.name").tap()
+        choose("Cut")
+        wait("the table is still there") { !thing("Materiali.D7").exists }
+        let reader = thing("Calcoli tecnici.A1")
+        for _ in 0..<10 where !(reader.exists && reader.isHittable) { drag(from: 0.75, to: 0.4) }
+        XCTAssert(reader.exists, "the second page does not come into view")
+        for _ in 0..<3 { drag(from: 0.75, to: 0.55) }
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        choose("Paste")
+        expect("Materiali.D7", "€40.33")
+        picture("pasted on the second page")
+        let cells = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'Calcoli tecnici.' AND value == 'Missing Cell'"))
+        XCTAssertEqual(cells.count, 0, "a formula lost its cell")
+    }
+
+    func testAutofill() {
+        launch(["-testTables", "all", "-testCell", "Materiali!B2", "-testKeyboard", "NO"])
+        let cell = thing("Materiali.B2")
+        XCTAssert(cell.waitForExistence(timeout: 12))
+        cell.tap()
+        choose("Autofill Cells")
+        XCTAssert(thing("table.fill").waitForExistence(timeout: 5))
+        picture("autofill")
+        pull("table.fill", 0, cell.frame.height * 2)
+        expect("Materiali.B3", "4")
+        expect("Materiali.B4", "4")
+        button("Undo").tap()
+        expect("Materiali.B3", "48")
     }
 
     func testHandleWhenZoomedIn() {

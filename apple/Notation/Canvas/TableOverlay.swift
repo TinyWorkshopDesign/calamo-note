@@ -9,6 +9,9 @@ final class TableOverlay: UIView {
     let field: CellField
     private let name = UIButton(type: .system)
     private let adder = UIButton(type: .system)
+    private let columnAdder = UIButton(type: .system)
+    /// At two corners of the cells selected, to take more with a finger.
+    private let ends = [UIView(), UIView()]
     private let grips: TableGrips
     /// Under what is written, over the old text.
     private let backdrop = UIView()
@@ -25,7 +28,13 @@ final class TableOverlay: UIView {
         layer.anchorPoint = .zero
         // Pages are light also when the app is dark.
         overrideUserInterfaceStyle = .light
-        for v in [grips, backdrop, field, name, adder] { addSubview(v) }
+        for v in [grips, backdrop, field, name, adder, columnAdder] + ends { addSubview(v) }
+        for v in ends {
+            v.isUserInteractionEnabled = false
+            v.bounds.size = CGSize(width: 11, height: 11)
+            v.layer.cornerRadius = 5.5
+            v.layer.borderWidth = 1.5
+        }
         backdrop.isUserInteractionEnabled = false
         field.borderStyle = .none
         field.accessibilityLabel = loc("Cell")
@@ -36,15 +45,47 @@ final class TableOverlay: UIView {
         name.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
         adder.addAction(UIAction { [weak tables] _ in tables?.addRow() }, for: .touchUpInside)
         adder.accessibilityIdentifier = "table.addRow"
+        columnAdder.addAction(UIAction { [weak tables] _ in tables?.addColumn() }, for: .touchUpInside)
+        columnAdder.accessibilityIdentifier = "table.addColumn"
+        columnAdder.accessibilityLabel = loc("Add Column")
+        for b in [adder, columnAdder] {
+            b.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(stretched(_:))))
+            b.accessibilityHint = loc("Drag to add more, or to take away empty ones.")
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     @objc private func dragged(_ g: UIPanGestureRecognizer) { tables.canvas?.dragTable(g) }
 
+    /// Adds as many lines as it is dragged for, or takes away the empty ones.
+    @objc private func stretched(_ g: UIPanGestureRecognizer) {
+        guard let t = tables.table, let canvas = tables.canvas else { return }
+        let columns = g.view === columnAdder, d = canvas.pageTranslation(g)
+        let size = columns ? t.columns.last?.size : t.rows.last { $0.role != .footer }?.size
+        let n = Int(((columns ? d.x : d.y) / max(1, size ?? 1)).rounded())
+        switch g.state {
+        case .began, .changed: tables.changeLines(columns: columns, by: n, ends: false)
+        case .ended: tables.changeLines(columns: columns, by: n, ends: true)
+        default: tables.changeLines(columns: columns, by: 0, ends: false)
+        }
+    }
+
+    /// The row or the column whose name is there, for its menu.
+    func line(at p: CGPoint) -> (columns: Bool, line: Int)? { grips.point(inside: convert(p, to: grips), with: nil) ? grips.selectLine(at: convert(p, to: grips)) : nil }
+
+    /// The corner that stays where it is when a finger takes the other one, at a point of this view.
+    func anchor(at p: CGPoint) -> TablePlace? {
+        guard let area = tables.area else { return nil }
+        for (i, v) in ends.enumerated() where !v.isHidden && hypot(v.center.x - p.x, v.center.y - p.y) * zoom < 18 {
+            return i == 0 ? TablePlace(row: area.rows.upperBound, column: area.columns.upperBound) : TablePlace(row: area.rows.lowerBound, column: area.columns.lowerBound)
+        }
+        return nil
+    }
+
     // Everything is outside the bounds or only in a part of them: the other cells belong to the canvas.
     override func point(inside p: CGPoint, with event: UIEvent?) -> Bool {
-        subviews.contains { $0 !== backdrop && !$0.isHidden && $0.point(inside: convert(p, to: $0), with: event) }
+        subviews.contains { $0.isUserInteractionEnabled && !$0.isHidden && $0.point(inside: convert(p, to: $0), with: event) }
     }
 
     /// `t`: as shown now. `ink`, `paper`: of the cell, `accent`: for what can be touched.
@@ -87,11 +128,33 @@ final class TableOverlay: UIView {
         adder.transform = CGAffineTransform(scaleX: size, y: size)
         adder.center = CGPoint(x: -heads.width, y: t.size.height + 2 / zoom)
 
+        var b = UIButton.Configuration.plain()
+        b.image = a.image
+        b.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 7, bottom: 11, trailing: 11)
+        b.baseForegroundColor = UIColor(rgb: accent)
+        columnAdder.configuration = b
+        columnAdder.transform = .identity
+        columnAdder.bounds.size = columnAdder.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        columnAdder.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
+        columnAdder.transform = CGAffineTransform(scaleX: size, y: size)
+        columnAdder.center = CGPoint(x: t.size.width, y: -heads.height / 2)
+
+        // With a pointer the cells are dragged over.
+        let area = !isMac && !tables.isWhole && !tables.isFilling && tables.isFresh && !tables.isByHand ? tables.area.map(t.rect) : nil
+        for (i, v) in ends.enumerated() {
+            v.isHidden = area == nil
+            guard let area else { continue }
+            v.backgroundColor = UIColor(rgb: accent)
+            v.layer.borderColor = UIColor(rgb: paper).cgColor
+            v.transform = CGAffineTransform(scaleX: 1 / zoom, y: 1 / zoom)
+            v.center = i == 0 ? area.origin : CGPoint(x: area.maxX, y: area.maxY)
+        }
+
         grips.table = t
         grips.zoom = zoom
         grips.frame = CGRect(x: -heads.width, y: -heads.height, width: t.size.width + heads.width, height: t.size.height + heads.height)
 
-        if let p = tables.place, (tables.area?.count ?? 1) == 1 || tables.isTyping {
+        if let p = tables.place, t.rows.indices.contains(p.row), t.columns.indices.contains(p.column), !tables.isWhole, (tables.area?.count ?? 1) == 1 || tables.isTyping {
             let r = t.rect(p), pad = TableDrawing.padding(t)
             let isBold = t.rows[p.row].role != .body || t.columns[p.column].role != .body || tables.style.bold
             // Only where it writes: the cell is drawn like the others until then.
@@ -101,6 +164,8 @@ final class TableOverlay: UIView {
             backdrop.frame = r.insetBy(dx: 0.5, dy: 0.5)
             field.isHidden = false
             field.alpha = writes ? 1 : 0.02
+            // Until then taps are for the cell: another one opens its menu.
+            field.takesTouches = writes
             field.ink = ink
             let isWide = tables.isFormula && !tables.isFresh
             field.textFont = .monospacedDigitSystemFont(ofSize: tables.isByHand && !tables.isFresh ? t.letters * 1.4 : t.letters, weight: isBold ? .semibold : .regular)
@@ -135,10 +200,11 @@ final class TableOverlay: UIView {
         apply(field, sharpness)
         apply(name, sharpness)
         apply(adder, sharpness / zoom)
+        apply(columnAdder, sharpness / zoom)
     }
 }
 
-/// The letters over the columns and the numbers beside the rows: a tap selects the line and opens
+/// The letters over the columns and the numbers beside the rows: a tap selects the line, another opens
 /// what can be done with it, a drag moves it, one at its end changes its size.
 final class TableGrips: UIView, UIGestureRecognizerDelegate {
     private unowned let tables: TableEditor
@@ -203,8 +269,27 @@ final class TableGrips: UIView, UIGestureRecognizerDelegate {
             let rows = at.columns ? min(table.headerRows, last)...last : area.rows
             return tables.pick(table, TablePlace(row: rows.lowerBound, column: area.columns.lowerBound), TablePlace(row: rows.upperBound, column: area.columns.upperBound))
         }
+        let now = tables.isWhole ? nil : tables.area
+        if g.modifierFlags.contains(.shift), let now, at.columns ? now.rows == area.rows : now.columns == area.columns {
+            return tables.select(TableArea(rows: min(now.rows.lowerBound, area.rows.lowerBound)...max(now.rows.upperBound, area.rows.upperBound),
+                                           columns: min(now.columns.lowerBound, area.columns.lowerBound)...max(now.columns.upperBound, area.columns.upperBound)))
+        }
+        // Again on what is selected.
+        if at.columns ? now?.rows == area.rows && now?.columns.contains(at.line) == true : now?.columns == area.columns && now?.rows.contains(at.line) == true {
+            if let canvas = tables.canvas { canvas.showLineMenu(columns: at.columns, at.line, at: g.location(in: canvas)) }
+            return
+        }
         tables.select(area)
-        if let canvas = tables.canvas { canvas.showLineMenu(columns: at.columns, at.line, at: g.location(in: canvas)) }
+        if !TableEditor.hasKeys { tables.stopTyping() }
+    }
+
+    /// Selects the line at a point, if it is not among those selected.
+    func selectLine(at p: CGPoint) -> (columns: Bool, line: Int)? {
+        guard let at = line(at: p), let area = area(at.columns, at.line) else { return nil }
+        let isIn = !tables.isWhole && (at.columns ? tables.area?.rows == area.rows && tables.area?.columns.contains(at.line) == true
+                                                   : tables.area?.columns == area.columns && tables.area?.rows.contains(at.line) == true)
+        if !isIn { tables.select(area) }
+        return (at.columns, at.line)
     }
 
     /// At the end of a line: as large as what is in it.

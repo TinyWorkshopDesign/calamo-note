@@ -1,3 +1,4 @@
+import GameController
 import UIKit
 
 /// The table in use: its cell being written or its cells selected, and what is typed. The canvas
@@ -14,6 +15,11 @@ final class TableEditor: ObservableObject {
     @Published private(set) var cell: TableCellID?
     /// The other corner of the cells selected.
     @Published private(set) var end: TableCellID?
+    /// All of it is selected, as one thing: `cell` and `end` are its corners.
+    @Published private(set) var isWhole = false
+    /// Cells are to be filled by dragging the end of those selected, and which.
+    @Published private(set) var isFilling = false
+    private(set) var filled: TableArea?
     /// What is written, now, and in the notebook.
     @Published private(set) var draft = ""
     private(set) var input = ""
@@ -63,7 +69,7 @@ final class TableEditor: ObservableObject {
     }
 
     /// `Materials · D5`, and short.
-    var address: String { place.map { a in area.map { $0.count > 1 ? "\(a.name):\(TablePlace(row: $0.rows.upperBound, column: $0.columns.upperBound).name)" : a.name } ?? a.name } ?? "" }
+    var address: String { isWhole ? "" : place.map { a in area.map { $0.count > 1 ? "\(a.name):\(TablePlace(row: $0.rows.upperBound, column: $0.columns.upperBound).name)" : a.name } ?? a.name } ?? "" }
 
     /// As it is drawn: with room to write by hand.
     func shown(_ t: TableInfo) -> TableInfo {
@@ -74,6 +80,15 @@ final class TableEditor: ObservableObject {
     /// While a line is being dragged.
     var resized: ((TableInfo) -> TableInfo)?
 
+    /// With keys to press: a cell can wait for them without covering the page.
+    static var hasKeys: Bool {
+        if isMac { return true }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-noKeys") { return false }
+        #endif
+        return GCKeyboard.coalesced != nil
+    }
+
     // MARK: - Choosing a cell
 
     func open(_ t: TableInfo, at p: TablePlace, types: Bool = true, byHand: Bool = false) {
@@ -81,6 +96,7 @@ final class TableEditor: ObservableObject {
         guard let core, let now = canvas?.table(t.id), let id = now.id(TablePlace(row: min(p.row, now.rows.count - 1), column: min(p.column, now.columns.count - 1))) else { return }
         let wasOpen = isOpen
         (table, cell, end, picked, original) = (now, id, nil, nil, nil)
+        leaveModes()
         homePage = canvas?.pageOf(now.id) ?? 0
         load(core)
         isByHand = byHand
@@ -89,6 +105,22 @@ final class TableEditor: ObservableObject {
         canvas?.tableChanged(opened: !wasOpen)
         // What went wrong comes before the keyboard.
         if types, !byHand, look?.error == nil { startTyping() } else { stopTyping() }
+    }
+
+    private func leaveModes() {
+        if isWhole { isWhole = false }
+        endFilling()
+    }
+
+    /// The table as one thing: to move, to resize, to copy or to delete.
+    func selectWhole() {
+        guard let table, let first = table.id(TablePlace(row: 0, column: 0)), let last = table.id(TablePlace(row: table.rows.count - 1, column: table.columns.count - 1)), let core else { return }
+        commit()
+        endFilling()
+        (cell, end, isByHand, isWhole) = (first, last, false, true)
+        load(core)
+        stopTyping()
+        canvas?.tableChanged()
     }
 
     private func load(_ core: CoreNotebook) {
@@ -120,6 +152,7 @@ final class TableEditor: ObservableObject {
     func extend(to p: TablePlace) {
         guard let id = table?.id(p), id != end else { return }
         commit()
+        leaveModes()
         end = id == cell ? nil : id
         canvas?.tableChanged()
     }
@@ -128,6 +161,7 @@ final class TableEditor: ObservableObject {
         guard let table, let first = table.id(TablePlace(row: a.rows.lowerBound, column: a.columns.lowerBound)),
               let last = table.id(TablePlace(row: a.rows.upperBound, column: a.columns.upperBound)), let core else { return }
         commit()
+        leaveModes()
         (cell, end) = (first, last == first ? nil : last)
         isByHand = false
         load(core)
@@ -145,6 +179,7 @@ final class TableEditor: ObservableObject {
         stopTyping()
         (table, cell, end, look, frame, picked, pickStart, original, tabColumn) = (nil, nil, nil, nil, nil, nil, nil, nil, nil)
         (draft, input, isFresh, isByHand) = ("", "", true, false)
+        leaveModes()
         canvas?.tableClosed()
     }
 
@@ -155,6 +190,7 @@ final class TableEditor: ObservableObject {
         let was = place ?? TablePlace(row: 0, column: 0)
         self.table = now
         homePage = canvas?.pageOf(now.id) ?? homePage
+        if isWhole { (cell, end) = (now.id(TablePlace(row: 0, column: 0)), now.id(TablePlace(row: now.rows.count - 1, column: now.columns.count - 1))) }
         if let end, now.place(end) == nil { self.end = nil }
         if let cell, now.place(cell) != nil {
             let current = core.cellInput(now.id, cell)
@@ -180,11 +216,19 @@ final class TableEditor: ObservableObject {
 
     // MARK: - Keyboard
 
-    func startTyping() {
+    /// `edits`: in what is there, from its end; else what is typed takes its place.
+    func startTyping(edits: Bool = false) {
         guard isOpen else { return }
         isByHand = false
+        if isWhole { (end, isWhole) = (nil, false) }
+        endFilling()
+        if edits, isFresh {
+            (isFresh, end) = (false, nil)
+            caret = NSRange(location: (draft as NSString).length, length: 0)
+            showDraft()
+        }
         let field = barField ?? cellField
-        if let field { field.becomeFirstResponder() } else { wantsKeyboard = true }
+        if let field { _ = field.becomeFirstResponder() } else { wantsKeyboard = true }
         canvas?.tableChanged()
     }
 
@@ -231,6 +275,7 @@ final class TableEditor: ObservableObject {
         guard let table, let cell, let core else { return }
         (draft, self.caret, isFresh) = (text, caret, false)
         end = nil
+        leaveModes()
         look = core.cellLook(table.id, cell, text: text)
         showDraft(except: field)
         canvas?.tableDraftChanged()
@@ -379,15 +424,22 @@ final class TableEditor: ObservableObject {
 
     /// Escape, or the cross of the bar.
     func cancel() {
-        if !revert() { if isTyping, !isMac { stopTyping() } else { close() } }
+        if isFilling { endFilling() } else if !revert() {
+            if !isFresh, let core {
+                // Back from what is in the cell to the cell.
+                load(core)
+            } else if isTyping, !Self.hasKeys { stopTyping() } else { close() }
+        }
         canvas?.tableChanged()
     }
 
     /// The check of the bar, or Done.
     func done() {
         commit()
+        if let core { load(core) }
         isByHand = false
-        stopTyping()
+        // With keys the cell waits for the next ones.
+        if !Self.hasKeys || isWhole { stopTyping() }
         canvas?.tableChanged()
         if isAwayFromHome { goHome() }
     }
@@ -404,26 +456,31 @@ final class TableEditor: ObservableObject {
         commit()
         guard let now = self.table else { return }
         var p = from
-        let last = TablePlace(row: now.rows.count - 1, column: now.columns.count - 1)
+        var last = TablePlace(row: now.rows.count - 1, column: now.columns.count - 1)
         switch step {
         case .up: p.row = max(0, p.row - 1)
         case .down: p.row = min(last.row, p.row + 1)
         case .left: p.column = max(0, p.column - 1)
         case .right: p.column = min(last.column, p.column + 1)
         case .enter, .back:
+            if step == .enter, p.row == last.row, now.footerRows == 0, isUsed(now, columns: false, p.row) {
+                // The list goes on.
+                let kept = tabColumn
+                insertLine(columns: false, after: true, at: p.row)
+                tabColumn = kept
+                last.row = (self.table?.rows.count ?? 1) - 1
+            }
             p.row = min(max(0, p.row + (step == .enter ? 1 : -1)), last.row)
             if let tabColumn, let c = now.columns.firstIndex(where: { $0.id == tabColumn }) { p.column = c }
         case .tab:
             if tabColumn == nil { tabColumn = column }
             if p.column < last.column {
                 p.column += 1
-            } else if p.row == now.rows.count - now.footerRows - 1, now.rows[p.row].role == .body, !now.cells(in: p.row...p.row).isEmpty {
-                // The list goes on.
+            } else if isUsed(now, columns: true, p.column) {
                 let kept = tabColumn
-                insertLine(columns: false, after: true, at: p.row)
-                (p, tabColumn) = (TablePlace(row: p.row + 1, column: 0), kept)
-            } else if p.row < last.row {
-                p = TablePlace(row: p.row + 1, column: 0)
+                insertLine(columns: true, after: true, at: p.column)
+                tabColumn = kept
+                p.column = (self.table?.columns.count ?? 1) - 1
             }
         case .backTab:
             if p.column > 0 { p.column -= 1 } else if p.row > 0 { p = TablePlace(row: p.row - 1, column: last.column) }
@@ -435,10 +492,33 @@ final class TableEditor: ObservableObject {
         tabColumn = kept
     }
 
+    /// Whether something was written in a line. The formulas a new row takes from the one above are not.
+    private func isUsed(_ t: TableInfo, columns: Bool, _ i: Int) -> Bool {
+        if columns { return t.cells.contains { $0.column == i && !$0.text.isEmpty } }
+        return t.cells(in: i...i).contains { c in
+            guard c.isFormula, i > 0, let core else { return !c.text.isEmpty }
+            func relative(_ row: Int) -> String? {
+                t.id(TablePlace(row: row, column: c.column)).map { core.cellInput(t.id, $0) }.map { s in
+                    s.replacing(/([A-Z])([0-9]+)/) { "\($0.1)[\((Int($0.2) ?? 0) - row)]" }
+                }
+            }
+            return relative(i) != relative(i - 1)
+        }
+    }
+
+    /// How many lines at the end, before the totals, have nothing in them. One always stays.
+    private func spare(_ t: TableInfo, columns: Bool) -> Int {
+        let end = columns ? t.columns.count : t.rows.count - t.footerRows, least = max(1, columns ? t.headerColumns : t.headerRows)
+        var n = 0
+        while end - n > least, !isUsed(t, columns: columns, end - n - 1) { n += 1 }
+        return n
+    }
+
     /// To another cell, with the keyboard still there.
     private func go(to p: TablePlace, in t: TableInfo) {
         guard let id = t.id(p), let core else { return }
         (cell, end, hidesError, isByHand) = (id, nil, false, false)
+        leaveModes()
         load(core)
         canvas?.tableChanged()
         canvas?.revealCell(t.id, id, moves: false)
@@ -473,6 +553,128 @@ final class TableEditor: ObservableObject {
         }
         core.endGroup()
         canvas?.tableEdited()
+    }
+
+    // MARK: Filling by dragging
+
+    func startFilling() {
+        guard isOpen, !isWhole else { return }
+        commit()
+        isFilling = true
+        canvas?.tableChanged()
+    }
+
+    func endFilling() {
+        if isFilling { isFilling = false }
+        filled = nil
+    }
+
+    /// The cells selected and those up to `p`, in one direction. `ends`: they are filled.
+    func fill(to p: TablePlace, ends: Bool) {
+        guard let area else { return }
+        let down = max(p.row - area.rows.upperBound, area.rows.lowerBound - p.row), right = max(p.column - area.columns.upperBound, area.columns.lowerBound - p.column)
+        var all = area
+        if max(down, right) > 0 {
+            if down >= right { all.rows = min(area.rows.lowerBound, p.row)...max(area.rows.upperBound, p.row) }
+            else { all.columns = min(area.columns.lowerBound, p.column)...max(area.columns.upperBound, p.column) }
+        }
+        if ends {
+            if all != area { fill(from: area, to: all) }
+            endFilling()
+        } else {
+            filled = all
+        }
+        canvas?.tableChanged()
+    }
+
+    private func fill(from area: TableArea, to all: TableArea) {
+        guard let table, let core else { return }
+        commit()
+        let isDown = all.rows != area.rows
+        let from = isDown ? area.rows : area.columns, to = isDown ? all.rows : all.columns, across = isDown ? area.columns : area.rows
+        core.beginGroup()
+        for i in across {
+            func id(_ v: Int) -> TableCellID? { table.id(isDown ? TablePlace(row: v, column: i) : TablePlace(row: i, column: v)) }
+            let sources = from.compactMap(id), series = Series(sources.map { core.cellInput(table.id, $0) })
+            guard sources.count == from.count else { continue }
+            var targets: [Int: [TableCellID]] = [:], numbers: [(TableCellID, String)] = []
+            for v in to where !from.contains(v) {
+                guard let cell = id(v) else { continue }
+                let n = v - from.lowerBound
+                targets[((n % sources.count) + sources.count) % sources.count, default: []].append(cell)
+                if let series { numbers.append((cell, series.text(n))) }
+            }
+            for (n, cells) in targets { core.fillCells(table.id, from: sources[n], to: cells) }
+            // What repeats gave them the look.
+            if !numbers.isEmpty { core.writeCells(table.id, numbers) }
+        }
+        core.endGroup()
+        canvas?.tableEdited()
+        select(all)
+    }
+
+    /// Two or more numbers at the same distance, with the same sign after or before them.
+    struct Series {
+        private let first: Decimal, step: Decimal, before: String, after: String
+
+        init?(_ texts: [String]) {
+            guard texts.count > 1 else { return nil }
+            func parts(_ s: String) -> (String, Decimal, String)? {
+                let digits = s.drop { !$0.isNumber && $0 != "-" }.prefix { $0.isNumber || $0 == "-" || String($0) == Core.decimalSeparator }
+                let before = String(s[..<digits.startIndex]), after = String(s[digits.endIndex...])
+                let signs = CharacterSet(charactersIn: "€$£% \u{a0}\u{202f}")
+                guard !digits.isEmpty, (before + after).unicodeScalars.allSatisfy(signs.contains),
+                      digits.wholeMatch(of: /-?[0-9]+([.,][0-9]+)?/) != nil,
+                      let v = Decimal(string: digits.replacingOccurrences(of: Core.decimalSeparator, with: "."), locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+                return (before, v, after)
+            }
+            let all = texts.compactMap(parts)
+            guard all.count == texts.count, all.allSatisfy({ $0.0 == all[0].0 && $0.2 == all[0].2 }) else { return nil }
+            step = all[1].1 - all[0].1
+            for i in 1..<all.count where all[i].1 - all[i - 1].1 != step { return nil }
+            (first, before, after) = (all[0].1, all[0].0, all[0].2)
+        }
+
+        func text(_ i: Int) -> String { before + "\(first + step * Decimal(i))".replacingOccurrences(of: ".", with: Core.decimalSeparator) + after }
+    }
+
+    // MARK: The clipboard
+
+    func copyCells(cut: Bool = false) {
+        guard let table, let area, let core, let canvas, isOpen else { return }
+        commit()
+        if isWhole { return canvas.copyTable(table.id, cut: cut) }
+        let rows = area.rows.map { table.rows[$0].id }, columns = area.columns.map { table.columns[$0].id }
+        guard let cells = core.copyCells(table.id, rows: rows, columns: columns) else { return }
+        // A formula alone is given to other apps as it is written.
+        TableClipboard.put(TableClipboard.Cells(notebook: canvas.notebookKey, table: table.id, rows: rows, columns: columns, cells: cells), text: area.count == 1 && isFormula ? draft : copied, cut: cut)
+        if cut { clear() }
+    }
+
+    /// Cells of this notebook with their formulas and formats, or text; false if there is nothing to paste.
+    @discardableResult
+    func paste(values: Bool = false) -> Bool {
+        guard let table, let cell, let core, let canvas else { return false }
+        commit()
+        if !values, let copied = TableClipboard.cells, copied.notebook == canvas.notebookKey {
+            // Undone, the cut left them where they were.
+            let isCut = TableClipboard.isCut && copied.rows.allSatisfy { r in copied.columns.allSatisfy { core.cellInput(copied.table, TableCellID(row: r, column: $0)).isEmpty } }
+            if core.pasteCells(table.id, at: cell, copied.cells, isCut: isCut) || isCut {
+                TableClipboard.wasPasted()
+                let from = place
+                canvas.tableEdited()
+                if let from, let now = self.table {
+                    select(TableArea(rows: from.row...min(from.row + copied.rows.count, now.rows.count) - 1, columns: from.column...min(from.column + copied.columns.count, now.columns.count) - 1))
+                }
+            }
+            return true
+        }
+        guard let text = InkClipboard.board.string else { return false }
+        if !pasteCells(text) {
+            insert(text)
+            commit()
+        }
+        return true
     }
 
     /// The cells selected as other apps take them: with tabs, a line for each row.
@@ -557,7 +759,7 @@ final class TableEditor: ObservableObject {
         canvas?.tableEdited()
         guard let now = self.table, let row = now.rows.firstIndex(where: { $0.id == id }) else { return }
         go(to: TablePlace(row: row, column: 0), in: now)
-        startTyping()
+        if Self.hasKeys { startTyping() }
     }
 
     func addColumn() {
@@ -567,6 +769,36 @@ final class TableEditor: ObservableObject {
         canvas?.tableEdited()
         guard let now = self.table, let column = now.columns.firstIndex(where: { $0.id == id }) else { return }
         go(to: TablePlace(row: 0, column: column), in: now)
+    }
+
+    /// Adds lines at the end, before the totals, or takes away those with nothing in them. Without `ends` it is only shown.
+    func changeLines(columns: Bool, by n: Int, ends: Bool) {
+        guard let table, let core else { return }
+        commit()
+        let count = columns ? table.columns.count : table.rows.count
+        let n = min(max(n, -spare(table, columns: columns)), (columns ? 50 : 1000) - count)
+        resized = ends || n == 0 ? nil : { $0.id == table.id ? $0.with(more: n, columns: columns) : $0 }
+        guard ends, n != 0 else { return canvas?.tableChanged() ?? () }
+        commit()
+        if n > 0 {
+            core.insertLines(table.id, columns: columns, beside: nil, after: true, count: n)
+        } else {
+            let lines = columns ? table.columns : table.rows, end = lines.count - (columns ? 0 : table.footerRows)
+            core.removeLines(table.id, columns: columns, lines[(end + n)..<end].map(\.id))
+        }
+        canvas?.tableEdited()
+        canvas?.tableChanged()
+    }
+
+    /// All the lines as they are shown while the table is resized, in one step to undo.
+    func keepSizes() {
+        guard let table, let core, let shown = resized?(table) else { return }
+        resized = nil
+        core.beginGroup()
+        for (old, new) in zip(table.columns, shown.columns) where old.size != new.size { core.setLineSize(table.id, columns: true, old.id, new.size, scale: table.scale) }
+        for (old, new) in zip(table.rows, shown.rows) where old.size != new.size { core.setLineSize(table.id, columns: false, old.id, new.size, scale: table.scale) }
+        core.endGroup()
+        canvas?.tableEdited()
     }
 
     func removeLines(columns: Bool) {
@@ -639,6 +871,8 @@ final class TableEditor: ObservableObject {
 final class CellField: UITextField, UITextFieldDelegate {
     private weak var tables: TableEditor?
     let isInBar: Bool
+    /// Not while it only waits over the cell for the keyboard.
+    var takesTouches = true
     private var isShowing = false
     /// The system puts the cursor at the end when the keyboard comes: that is not a choice.
     private var isBeginning = false
@@ -706,6 +940,8 @@ final class CellField: UITextField, UITextFieldDelegate {
         tables?.moved(selection, in: self)
     }
 
+    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { takesTouches && super.point(inside: p, with: event) }
+
     override func becomeFirstResponder() -> Bool {
         isBeginning = true
         defer {
@@ -738,7 +974,7 @@ final class CellField: UITextField, UITextFieldDelegate {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, isInBar, tables?.wantsKeyboard == true { DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() } }
+        if window != nil, isInBar, tables?.wantsKeyboard == true { DispatchQueue.main.async { [weak self] in _ = self?.becomeFirstResponder() } }
     }
 
     // MARK: Keyboard of the iPhone
@@ -779,10 +1015,8 @@ final class CellField: UITextField, UITextFieldDelegate {
             let command = UIKeyCommand(input: key, modifierFlags: flags, action: #selector(pressed(_:)))
             command.wantsPriorityOverSystemBehavior = true
             return command
-        } + CanvasView.nudgeKeys(#selector(nudged(_:)))
+        }
     }
-
-    @objc private func nudged(_ key: UIKeyCommand) { tables?.canvas?.nudged(key) }
 
     @objc private func pressed(_ key: UIKeyCommand) {
         guard let tables else { return }
@@ -800,27 +1034,61 @@ final class CellField: UITextField, UITextFieldDelegate {
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(copy(_:)) || action == #selector(cut(_:)), let tables, tables.isFresh { return !tables.copied.isEmpty }
+        if [#selector(copy(_:)), #selector(cut(_:)), #selector(selectAll(_:))].contains(action), tables?.isFresh == true { return true }
+        if action == #selector(paste(_:)), tables?.isFresh == true { return TableClipboard.hasContent || InkClipboard.board.hasStrings }
         return super.canPerformAction(action, withSender: sender)
     }
 
     /// Of a cell that was only chosen, what it shows.
     override func copy(_ sender: Any?) {
         guard let tables, tables.isFresh else { return super.copy(sender) }
-        // A formula alone is copied as it is written.
-        UIPasteboard.general.string = (tables.area?.count ?? 1) > 1 || !tables.isFormula ? tables.copied : tables.draft
+        tables.copyCells()
     }
 
     override func cut(_ sender: Any?) {
         guard let tables, tables.isFresh else { return super.cut(sender) }
-        copy(sender)
-        tables.clear()
+        tables.copyCells(cut: true)
     }
 
     override func paste(_ sender: Any?) {
-        if let text = UIPasteboard.general.string, tables?.pasteCells(text) == true { return }
+        if let tables, tables.isFresh, tables.paste() { return }
         super.paste(sender)
     }
+
+    /// Of a cell that was only chosen, all the table.
+    override func selectAll(_ sender: Any?) {
+        guard let tables, tables.isFresh else { return super.selectAll(sender) }
+        tables.selectWhole()
+    }
+}
+
+/// Cells copied, for tables of the same notebook; as text for everything else.
+enum TableClipboard {
+    struct Cells: Codable {
+        /// The one they come from, whose ids they have.
+        var notebook: String
+        var table: String
+        var rows: [String]
+        var columns: [String]
+        /// See `CoreNotebook.copyCells`.
+        var cells: String
+    }
+
+    static let type = "design.tinyworkshop.notation.cells"
+    /// What the clipboard counted when they were cut: only the first time they are pasted they move.
+    private static var cut: Int?
+
+    static func put(_ cells: Cells, text: String, cut isCut: Bool) {
+        var item: [String: Any] = ["public.utf8-plain-text": text]
+        if let data = try? JSONEncoder().encode(cells) { item[type] = data }
+        InkClipboard.board.setItems([item])
+        cut = isCut ? InkClipboard.board.changeCount : nil
+    }
+
+    static var hasContent: Bool { InkClipboard.board.contains(pasteboardTypes: [type]) }
+    static var cells: Cells? { InkClipboard.board.data(forPasteboardType: type).flatMap { try? JSONDecoder().decode(Cells.self, from: $0) } }
+    static var isCut: Bool { cut == InkClipboard.board.changeCount }
+    static func wasPasted() { cut = nil }
 }
 
 extension TableEditor {
