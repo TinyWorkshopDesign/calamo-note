@@ -32,6 +32,7 @@ targetTemplates:
       - path: Notation/Canvas/Exporter.swift
       - path: Notation/Canvas/PaperTexture.swift
       - path: Notation/Canvas/Renderer.swift
+      - path: Notation/Canvas/Tables.swift
       - path: Notation/Canvas/TextBoxes.swift
       - path: Notation/Canvas/TextFormatting.swift
       - path: Notation/Canvas/Thumbnails.swift
@@ -90,7 +91,7 @@ targets:
       - path: Notation/Storage
         excludes: [LeavingWatch.swift, ScanDocument.swift]
       - path: Notation/Canvas
-        includes: [AppFont.swift, Covers.swift, PaperTexture.swift, Renderer.swift, TextBoxes.swift, TextFormatting.swift, Thumbnails.swift]
+        includes: [AppFont.swift, Covers.swift, PaperTexture.swift, Renderer.swift, Tables.swift, TextBoxes.swift, TextFormatting.swift, Thumbnails.swift]
       - path: Notation/Assist
         excludes: [SiriIntents.swift]
     settings:

@@ -19,6 +19,8 @@ struct SearchHit: Identifiable, Equatable {
     var after: String
     /// Set if it is in a text box: its id and the place in its text.
     var box: (id: String, range: NSRange)?
+    /// Set if it is in a table: the cell, or none for its name.
+    var cell: (table: String, at: TableCellID?)?
 
     static func == (a: SearchHit, b: SearchHit) -> Bool {
         a.id == b.id && a.rects == b.rects && a.turns == b.turns && a.before == b.before && a.match == b.match && a.after == b.after
@@ -31,6 +33,14 @@ struct SearchHit: Identifiable, Equatable {
 
     /// Where the occurrence is on `page`, which may have been turned since.
     func rects(on page: PageInfo) -> [CGRect] {
+        if let cell {
+            guard let now = page.tables.first(where: { $0.id == cell.table }) else { return [] }
+            guard let at = cell.at else {
+                return now.name.contains(match) ? [CGRect(x: 0, y: TableDrawing.outline(now).minY, width: TableDrawing.outline(now).width, height: -TableDrawing.outline(now).minY).applying(now.toPage)] : []
+            }
+            guard let place = now.place(at), now.cell(place)?.text.contains(match) == true else { return [] }
+            return [now.rect(place).applying(now.toPage)]
+        }
         if let box {
             // Boxes can be moved and written again.
             guard let now = page.texts.first(where: { $0.id == box.id }), NSMaxRange(box.range) <= (now.text as NSString).length,
@@ -48,7 +58,7 @@ struct SearchHit: Identifiable, Equatable {
     }
 }
 
-/// Text of a notebook's imported documents and text boxes. Pages are read when first searched
+/// Text of a notebook's imported documents, tables and text boxes. Pages are read when first searched
 /// and only their text is kept, so typing further searches memory.
 actor DocumentText {
     /// Pages with less text than this (page numbers, stamps) are taken for scans.
@@ -163,9 +173,29 @@ actor DocumentText {
     /// False if the page is loaded and has no text at all.
     func hasText(_ bg: BackgroundInfo) -> Bool { !(texts[bg]?.text.isEmpty ?? true) }
 
-    /// Occurrences in the text boxes of a page.
+    /// Occurrences in the tables and text boxes of a page.
     static func searchTexts(_ page: PageInfo, for query: String, limit: Int) -> [SearchHit] {
         var hits: [SearchHit] = []
+        for table in page.tables {
+            // One for each cell, whatever the times it is there.
+            func look(in text: String, at cell: TableCellID?, around: (String, String)) {
+                let ns = text.replacingOccurrences(of: "\n", with: " ") as NSString
+                guard hits.count < limit, let r = occurrences(of: query, in: ns, limit: 1).first else { return }
+                let near = context(of: r, in: ns)
+                hits.append(SearchHit(id: SearchHit.id(page: "\(table.id)/\(cell?.row ?? "")/\(cell?.column ?? "")", at: 0), pageID: page.id, turns: 0, rects: [],
+                                      pageSize: page.paper.size, before: around.0 + near.before, match: (text as NSString).substring(with: r),
+                                      after: near.after + around.1, cell: (table.id, cell)))
+            }
+            look(in: table.name, at: nil, around: ("", ""))
+            let cells = table.searched
+            for (i, c) in cells.enumerated() where hits.count < limit {
+                guard c.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil else { continue }
+                // With what is beside it in the row.
+                let before = i > 0 && cells[i - 1].row == c.row ? cells[i - 1].text + " · " : ""
+                let after = i + 1 < cells.count && cells[i + 1].row == c.row ? " · " + cells[i + 1].text : ""
+                look(in: c.text, at: table.id(TablePlace(row: c.row, column: c.column)), around: (before, after))
+            }
+        }
         for box in page.texts {
             let ns = box.text.replacingOccurrences(of: "\n", with: " ") as NSString
             for r in occurrences(of: query, in: ns, limit: limit - hits.count) {
@@ -314,7 +344,7 @@ final class PageSearch: ObservableObject {
         for (rank, page) in pages.enumerated() {
             guard !Task.isCancelled else { return }
             guard count < Self.limit else { break }
-            if !page.texts.isEmpty {
+            if !page.texts.isEmpty || !page.tables.isEmpty {
                 anyText = true
                 let hits = q.map { DocumentText.searchTexts(page, for: $0, limit: Self.limit - count) } ?? []
                 if !hits.isEmpty {

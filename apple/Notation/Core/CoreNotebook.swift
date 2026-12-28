@@ -95,11 +95,23 @@ struct PageInfo: Decodable, Identifiable, Equatable {
     var background: BackgroundInfo?
     /// Typed text, in drawing order.
     var texts: [TextBoxInfo]
+    /// In drawing order, under the texts. `CoreNotebook.info` fills it.
+    var tables: [TableInfo] = []
+    /// Changes with how the tables look, not with the rest of the page.
+    var tablesRevision: UInt64
+    /// Whether there are tables, also before they are in `tables`.
+    fileprivate var hasTables: Bool
 
     /// Whether there is anything to draw over the paper or the document.
-    var isWritten: Bool { strokeCount > 0 || !texts.isEmpty }
+    var isWritten: Bool { strokeCount > 0 || !texts.isEmpty || !tables.isEmpty }
     /// Whether there may be text to search.
-    var hasSearchableText: Bool { background != nil || !texts.isEmpty || ink != 0 }
+    var hasSearchableText: Bool { background != nil || !texts.isEmpty || !tables.isEmpty || ink != 0 }
+
+    /// Tables are compared by their revision: they can have thousands of cells.
+    static func == (a: PageInfo, b: PageInfo) -> Bool {
+        a.revision == b.revision && a.tablesRevision == b.tablesRevision && a.id == b.id && a.tables.count == b.tables.count && a.template == b.template
+            && a.strokeCount == b.strokeCount && a.ink == b.ink && a.turns == b.turns && a.paper == b.paper && a.background == b.background && a.texts == b.texts
+    }
 
     /// To be shown with white paper in another color (0xRRGGBB); never what is saved or exported.
     func toned(_ paperTone: UInt32?) -> PageInfo {
@@ -109,7 +121,7 @@ struct PageInfo: Decodable, Identifiable, Equatable {
         return out
     }
 
-    private enum Keys: String, CodingKey { case id, template, revision, strokeCount, ink, paper, rotation, background, texts }
+    private enum Keys: String, CodingKey { case id, template, revision, strokeCount, ink, paper, rotation, background, texts, tables, tablesRevision }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -123,6 +135,8 @@ struct PageInfo: Decodable, Identifiable, Equatable {
         background = try c.decodeIfPresent(BackgroundInfo.self, forKey: .background)
         background?.turns = turns
         texts = try c.decodeIfPresent([TextBoxInfo].self, forKey: .texts) ?? []
+        tablesRevision = try c.decodeIfPresent(UInt64.self, forKey: .tablesRevision) ?? 0
+        hasTables = !(try c.decodeIfPresent([String].self, forKey: .tables) ?? []).isEmpty
     }
 }
 
@@ -267,6 +281,35 @@ enum Core {
         return String(cString: p)
     }
 
+    static func decode<T: Decodable>(_ type: T.Type, _ json: String?) -> T? { json.flatMap { try? JSONDecoder().decode(type, from: Data($0.utf8)) } }
+
+    static func json(_ value: some Encodable) -> String { (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "" }
+
+    /// How the core reads and writes numbers, dates and formulas for this person: the language of
+    /// the app, and the region of the system.
+    static let locale: String = {
+        let now = Locale.current
+        var date = DateFormatter.dateFormat(fromTemplate: "dMMyyyy", options: 0, locale: now) ?? "dd/MM/yyyy"
+        date = date.replacingOccurrences(of: "'", with: "")
+        // Only the order and what stands between: the core writes them in two and four digits.
+        let short = date.reduce(into: "") { out, c in
+            let c = Character(c.lowercased())
+            if out.last != c, "dmy/.-".contains(c) { out.append(c) }
+        }
+        var trimmed = short
+        while let last = trimmed.last, !"dmy".contains(last) { trimmed.removeLast() }
+        let group = now.groupingSeparator ?? ","
+        return json(["language": Bundle.main.preferredLocalizations.first ?? "en", "decimal": now.decimalSeparator ?? ".", "group": group, "date": trimmed])
+    }()
+
+    /// Between the arguments of a function.
+    static let argumentSeparator = (Locale.current.decimalSeparator ?? ".") == "," ? ";" : ","
+    static let decimalSeparator = Locale.current.decimalSeparator ?? "."
+
+    /// Names of the functions, in English and in the language of the app.
+    static let functions: [(english: String, name: String)] =
+        (decode([[String]].self, takeString(nt_table_functions(locale))) ?? []).filter { $0.count == 2 }.map { ($0[0], $0[1]) }
+
     static func decodeInfo(_ json: String?) -> NotebookInfo? {
         guard let data = json?.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(NotebookInfo.self, from: data)
@@ -286,7 +329,7 @@ enum Core {
 
     /// Title, pages and dates of a notebook package without keeping it open.
     static func summary(at url: URL) -> NotebookInfo? {
-        decodeInfo(takeString(nt_notebook_summary_json(url.path)))
+        try? CoreNotebook.open(at: url, device: "reader").info
     }
 
     static func templateMesh(_ template: PageTemplate) -> CoreMesh {
@@ -386,10 +429,27 @@ final class CoreNotebook {
     func updateListing() -> Bool { nt_notebook_update_listing(raw) }
 
     var info: NotebookInfo {
-        guard let info = Core.decodeInfo(Core.takeString(nt_notebook_info_json(raw))) else {
+        guard var info = Core.decodeInfo(Core.takeString(nt_notebook_info_json(raw))) else {
             fatalError("core returned invalid notebook info")
         }
+        for i in info.pages.indices where info.pages[i].hasTables { info.pages[i].tables = tables(info.pages[i]) }
         return info
+    }
+
+    /// Those decoded last, by page: a stroke changes the page and not them.
+    private var knownTables: [String: (key: TablesKey, tables: [TableInfo])] = [:]
+    private struct TablesKey: Equatable {
+        var revision: UInt64
+        var turns: Int
+        var paper: CGSize
+    }
+
+    private func tables(_ page: PageInfo) -> [TableInfo] {
+        let key = TablesKey(revision: page.tablesRevision, turns: page.turns, paper: page.paper.size)
+        if let known = knownTables[page.id], known.key == key { return known.tables }
+        let now = Core.decode([TableInfo].self, Core.takeString(nt_tables_json(raw, page.id, Core.locale))) ?? []
+        knownTables[page.id] = (key, now)
+        return now
     }
 
     var revision: UInt64 { nt_notebook_revision(raw) }
@@ -536,6 +596,84 @@ final class CoreNotebook {
         guard let json = Core.takeString(nt_selection_texts(raw)) else { return [] }
         return (try? JSONDecoder().decode(Set<String>.self, from: Data(json.utf8))) ?? []
     }
+
+    // MARK: Tables
+
+    /// Returns its id; nil if there are too many tables, rows or columns.
+    func addTable(page: String, at p: CGPoint, width: CGFloat, rows: Int, columns: Int, name: String) -> String? {
+        Core.takeString(nt_table_add(raw, page, Float(p.x), Float(p.y), Float(width), rows, columns, name))
+    }
+
+    /// Returns the name it got, with a number if there is another table with the same.
+    @discardableResult
+    func renameTable(_ id: String, _ name: String) -> String? { Core.takeString(nt_table_rename(raw, id, name)) }
+
+    /// Formulas of other tables that read these.
+    func tableReaders(_ ids: [String]) -> Int { nt_table_readers(raw, Core.json(ids)) }
+    @discardableResult
+    func deleteTable(_ id: String) -> Bool { nt_table_delete(raw, id) }
+
+    /// Adds rows or columns beside another, or after the last one that is not a total. Returns their ids.
+    @discardableResult
+    func insertLines(_ table: String, columns: Bool, beside line: String?, after: Bool, count: Int = 1) -> [String] {
+        Core.decode([String].self, Core.takeString(nt_table_insert(raw, table, columns, line, after, count))) ?? []
+    }
+
+    @discardableResult
+    func removeLines(_ table: String, columns: Bool, _ lines: [String]) -> Bool { nt_table_remove(raw, table, columns, Core.json(lines)) }
+    @discardableResult
+    func moveLine(_ table: String, columns: Bool, _ line: String, to: Int) -> Bool { nt_table_move(raw, table, columns, line, to) }
+
+    /// `size`: page points, as shown in a table made larger by `scale`.
+    @discardableResult
+    func setLineSize(_ table: String, columns: Bool, _ line: String, _ size: CGFloat, scale: CGFloat) -> Bool {
+        nt_table_set_line_size(raw, table, columns, line, Int32((size / scale * 100).rounded()))
+    }
+
+    /// How many lines at the start are headers, and how many at the end are totals.
+    @discardableResult
+    func setSections(_ table: String, columns: Bool, headers: Int, footers: Int) -> Bool { nt_table_set_sections(raw, table, columns, headers, footers) }
+
+    /// Writes in some cells, as typed, in one step to undo. False if nothing changed.
+    @discardableResult
+    func writeCells(_ table: String, _ cells: [(cell: TableCellID, text: String)]) -> Bool {
+        nt_table_write(raw, table, Core.json(cells.map { [$0.cell.row, $0.cell.column, $0.text] }), Core.locale)
+    }
+
+    /// What is written in a cell, to change it.
+    func cellInput(_ table: String, _ cell: TableCellID) -> String {
+        Core.takeString(nt_table_input(raw, table, cell.row, cell.column, Core.locale)) ?? ""
+    }
+
+    /// How a cell would look with a text in it.
+    func cellLook(_ table: String, _ cell: TableCellID, text: String) -> CellLook? {
+        Core.decode(CellLook.self, Core.takeString(nt_table_look(raw, table, cell.row, cell.column, text, Core.locale)))
+    }
+
+    /// How a cell, or an area by two corners, is written in a formula of the table `from`.
+    func cellReference(from: String, to table: String, _ a: TableCellID, _ b: TableCellID) -> String? {
+        let corners = a == b ? [a] : [a, b]
+        return Core.takeString(nt_table_reference(raw, from, table, Core.json(corners.map { [$0.row, $0.column] })))
+    }
+
+    /// Copies a cell to others; references move along.
+    @discardableResult
+    func fillCells(_ table: String, from: TableCellID, to: [TableCellID]) -> Bool {
+        nt_table_fill(raw, table, Core.json([from.row, from.column]), Core.json(to.map { [$0.row, $0.column] }))
+    }
+
+    @discardableResult
+    func setCellStyle(_ table: String, _ cells: [TableCellID], _ style: CellStyle?) -> Bool {
+        nt_table_set_style(raw, table, Core.json(cells.map { [$0.row, $0.column] }), style.map(Core.json))
+    }
+
+    @discardableResult
+    func setColumnStyle(_ table: String, _ column: String, _ style: CellStyle) -> Bool { nt_table_set_column_style(raw, table, column, Core.json(style)) }
+
+    /// Ids of the tables in the selection.
+    var selectedTables: Set<String> { Core.decode(Set<String>.self, Core.takeString(nt_selection_tables(raw))) ?? [] }
+    @discardableResult
+    func selectTable(_ id: String) -> Bool { nt_select_table(raw, id) }
 
     // MARK: Selection
 
