@@ -105,7 +105,10 @@ final class NotebookSession: NSObject, ObservableObject {
 
     // For PencilTrace. A visit is counted at its first ink from the Pencil.
     let openedAt = ProcessInfo.processInfo.systemUptime
-    lazy var traceVisit = PencilTraceRecorder.shared.opened()
+    lazy var traceVisit = PencilTraceRecorder.shared.opened(defers: defersEdges)
+    /// An experiment on interrupted strokes: every other visit asks the system to defer its
+    /// gestures at the edges of the screen. Fixed while the notebook is open.
+    let defersEdges: Bool
 
     private static var isPrepared = false
 
@@ -183,6 +186,10 @@ final class NotebookSession: NSObject, ObservableObject {
         self.url = url
         self.core = core
         isSecure = Core.isSecure(url)
+        #if PENCIL_DIAGNOSTICS
+        // Secure notebooks are not recorded.
+        defersEdges = !isSecure && PencilTraceRecorder.shared.nextDefers()
+        #endif
         let info = core.info
         self.info = info
         inkBefore = Dictionary(info.pages.map { ($0.id, $0.ink) }, uniquingKeysWith: { a, _ in a })
