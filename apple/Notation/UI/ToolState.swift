@@ -46,6 +46,7 @@ struct ToolSlot: Codable, Identifiable, Equatable {
         case .lasso: return "lasso"
         case .select: return "cursorarrow"
         case .text: return "character.textbox"
+        case .table: return "tablecells"
         }
     }
 
@@ -59,6 +60,7 @@ struct ToolSlot: Codable, Identifiable, Equatable {
         case .lasso: return "GlyphLasso"
         case .select: return "GlyphSelect"
         case .text: return "GlyphText"
+        case .table: return "GlyphTable"
         }
     }
 
@@ -71,6 +73,7 @@ struct ToolSlot: Codable, Identifiable, Equatable {
         case .lasso: return loc("Lasso")
         case .select: return loc("Select")
         case .text: return loc("Text")
+        case .table: return loc("Table")
         }
     }
 
@@ -90,7 +93,7 @@ struct ToolSlot: Codable, Identifiable, Equatable {
         case .pencil: return ToolSlot(kind: .pencil, color: ToolState.defaultPencilColors[0], width: 2.4)
         case .highlighter: return ToolSlot(kind: .highlighter, color: ToolState.defaultHighlighterColors[0], width: 14)
         case .eraser: return ToolSlot(kind: .eraser, color: 0, width: 12)
-        case .lasso, .select: return ToolSlot(kind: kind, color: 0, width: 0)
+        case .lasso, .table, .select: return ToolSlot(kind: kind, color: 0, width: 0)
         case .text: return ToolSlot(kind: .text, color: ToolState.defaultPenColors[0], width: 16)
         }
     }
@@ -120,16 +123,22 @@ final class ToolState: ObservableObject {
     private static let defaultSizes: [ToolKind: [Double]] = [
         .pen: [1, 2, 4], .pencil: [1.4, 2.4, 5], .highlighter: [8, 14, 24], .eraser: [5, 12, 28], .text: [12, 16, 28],
     ]
-    static let defaultToolbox: [ToolKind] = [.pen, .pencil, .highlighter, .eraser, .lasso, .text]
+    static let defaultToolbox: [ToolKind] = [.pen, .pencil, .highlighter, .eraser, .lasso, .text, .table]
     private static let toolboxKey = "toolbox"
     /// Set once the text tool was added to a toolbox saved without it.
     private static let hasTextKey = "toolbox.hasText"
+    /// The same for the table tool.
+    private static let hasTableKey = "toolbox.hasTable"
 
     @Published private(set) var slots: [ToolSlot] {
         didSet { saveToolbox() }
     }
     /// The arrow of the mouse: beside the toolbox, not in it (see `PointerDevice`).
     static let arrow = ToolSlot.make(.select)
+    /// For a table that is opened when its tool is not in the toolbox.
+    private static let table = ToolSlot.make(.table)
+    /// The table in use.
+    let tables = TableEditor()
     @Published private(set) var selectedID: UUID
     /// Kind of the selected tool (kept in sync for observers).
     @Published private(set) var kind: ToolKind = .pen
@@ -187,10 +196,16 @@ final class ToolState: ObservableObject {
                 // Now: the next time it is not added again.
                 save(saved)
             }
+            if !UserDefaults.standard.bool(forKey: hasTableKey), !saved.contains(where: { $0.kind == .table }) {
+                saved.insert(.make(.table), at: (saved.lastIndex { $0.kind == .text } ?? saved.count - 1) + 1)
+                save(saved)
+            }
             UserDefaults.standard.set(true, forKey: hasTextKey)
+            UserDefaults.standard.set(true, forKey: hasTableKey)
             return saved
         }
         UserDefaults.standard.set(true, forKey: hasTextKey)
+        UserDefaults.standard.set(true, forKey: hasTableKey)
         return defaultToolbox.map(ToolSlot.make)
     }
 
@@ -212,13 +227,23 @@ final class ToolState: ObservableObject {
         }
     }
 
-    private func slot(_ id: UUID?) -> ToolSlot? { id == Self.arrow.id ? Self.arrow : slots.first { $0.id == id } }
+    private func slot(_ id: UUID?) -> ToolSlot? { slots.first { $0.id == id } ?? [Self.arrow, Self.table].first { $0.id == id } }
 
     /// The options of the tool are open, and it has some.
-    var hasOptions: Bool { showsOptions && kind != .lasso && kind != .select }
+    var hasOptions: Bool {
+        // Those of a table stay: they are about its cells. An iPhone has no room for that.
+        kind == .table ? showsOptions || !isPhone : showsOptions && kind != .lasso && kind != .select
+    }
+
+    /// Too wide for a column.
+    var hasWideOptions: Bool { kind == .text || kind == .table }
+    /// Those that go at the bottom when the tools are at a side. Not over a page where cells are being taken.
+    var showsWideOptions: Bool { hasWideOptions && hasOptions && !(kind == .table && takesCells) }
+    /// A formula is being written.
+    @Published var takesCells = false
 
     /// What to show of the options: not every tool has both parts.
-    var shownPart: OptionsPart { kind == .text || kind == .eraser || (optionsPart == .colors && colors.isEmpty) ? .all : optionsPart }
+    var shownPart: OptionsPart { kind == .text || kind == .table || kind == .eraser || (optionsPart == .colors && colors.isEmpty) ? .all : optionsPart }
 
     func toggleOptions(_ part: OptionsPart = .all) {
         if showsOptions, optionsPart == part { return showsOptions = false }
@@ -230,7 +255,7 @@ final class ToolState: ObservableObject {
         guard id != selectedID, let slot = slot(id) else { return }
         optionsPart = .all
         previousID = selectedID
-        if ![.eraser, .lasso, .text, .select].contains(slot.kind) { lastInkID = id }
+        if ![.eraser, .lasso, .text, .table, .select].contains(slot.kind) { lastInkID = id }
         selectedID = id
         kind = slot.kind
     }
@@ -242,7 +267,7 @@ final class ToolState: ObservableObject {
             toggleOptions()
         } else {
             select(id: slot.id)
-            if isPhone, PencilSettings.fingerDraws { showsOptions = true }
+            if isPhone, PencilSettings.fingerDraws || slot.kind == .table { showsOptions = true }
         }
     }
 
@@ -250,7 +275,7 @@ final class ToolState: ObservableObject {
     func select(_ k: ToolKind) {
         if kind == k { return }
         if k == .select { return select(id: Self.arrow.id) }
-        if let slot = slots.first(where: { $0.kind == k }) { select(id: slot.id) }
+        if let slot = slots.first(where: { $0.kind == k }) { select(id: slot.id) } else if k == .table { select(id: Self.table.id) }
     }
 
     /// Squeeze held: eraser until `endHeldEraser`, without touching the
@@ -424,7 +449,7 @@ final class ToolState: ObservableObject {
         case .pencil: return pencilColors
         case .highlighter: return highlighterColors
         case .text: return textColors
-        case .eraser, .lasso, .select: return []
+        case .eraser, .lasso, .table, .select: return []
         }
     }
 
@@ -457,7 +482,7 @@ final class ToolState: ObservableObject {
         case .pencil: update(&pencilColors, key: "colors.pencil", alpha: 0xFF)
         case .highlighter: update(&highlighterColors, key: "colors.highlighter", alpha: Self.highlighterAlpha)
         case .text: update(&textColors, key: "colors.text", alpha: 0xFF)
-        case .eraser, .lasso, .select: return
+        case .eraser, .lasso, .table, .select: return
         }
         colorIndex = index
     }

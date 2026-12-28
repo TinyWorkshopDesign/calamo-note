@@ -81,7 +81,7 @@ struct ToolDock: View {
                     .shadow(color: .black.opacity(drag == nil ? 0 : 0.25), radius: 14, y: 4)
                     .offset(drag ?? .zero)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge.alignment)
-                if edge.isVertical, tools.kind == .text, tools.hasOptions {
+                if edge.isVertical, tools.showsWideOptions {
                     // Too wide to go beside them.
                     ToolPanel(tools: tools, scale: scale, resumeTyping: resumeTyping,
                               narrow: room.width < TextOptions.width + 16 ? room.width : nil, showsTools: false) { EmptyView() }
