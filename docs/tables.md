@@ -70,6 +70,18 @@ goes for its page, and for a row or a column read as a single cell. Before delet
 ask how many formulas of other tables read it (`readers_of`) and say so. But if such a
 formula is edited while the table is gone, the error takes the place of the reference.
 
+### Cutting and pasting
+
+Deleting only hides a table, so one that was cut is still known when it is pasted. The new table
+has other ids, and in the same step the formulas that read the old one, if it is not shown, read
+the new one: they work again, on any page of the notebook. A table that was only copied is another
+one, and nothing reads it.
+
+Cells copied (`copy_cells`) keep their formulas and formats. Pasted (`paste_cells`), their
+references move along as when a cell is filled. Of cells that were cut they stay, but for those to
+the cells cut with them, and what read those cells reads the new ones. All of this is written as
+changes of cells that older versions of the core know.
+
 ### Limits
 
 By hand: 1000 rows, 50 columns, 200 tables, 10 000 characters in a cell, 2000 in a formula, 100
@@ -133,8 +145,7 @@ text for the others.
 
 ## For later phases
 
-- Drawing and editing in the apps, exporting to PDF, and searching in cells: all from
-  `Notebook::tables`. In secure notebooks tables are encrypted like the rest, and stay out of what
-  assistants can see.
+- Drawing and editing on Linux, exporting to PDF there too: all from `Notebook::tables`. In secure
+  notebooks tables are encrypted like the rest, and stay out of what assistants can see.
 - Row heights follow the text only if an app sets them. Units of measure, other currencies, colors
   of cells, joined cells and charts are not there.

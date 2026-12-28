@@ -750,6 +750,16 @@
         }
       }
     },
+    "Add Column" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi colonna"
+          }
+        }
+      }
+    },
     "Add Column After" : {
       "localizations" : {
         "it" : {
@@ -1276,6 +1286,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lascia la gomma dopo l'uso"
+          }
+        }
+      }
+    },
+    "Autofill Cells" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riempi trascinando"
           }
         }
       }
@@ -2495,6 +2515,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "trascina"
+          }
+        }
+      }
+    },
+    "Drag to add more, or to take away empty ones." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trascina per aggiungerne altre o per togliere quelle vuote."
           }
         }
       }
@@ -3823,6 +3853,16 @@
         }
       }
     },
+    "Larger" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Più grande"
+          }
+        }
+      }
+    },
     "Lasso" : {
       "localizations" : {
         "it" : {
@@ -4310,6 +4350,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sposta a destra"
+          }
+        }
+      }
+    },
+    "Move Table" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposta tabella"
           }
         }
       }
@@ -5254,6 +5304,16 @@
         }
       }
     },
+    "Paste Values" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incolla valori"
+          }
+        }
+      }
+    },
     "Patterns" : {
       "localizations" : {
         "it" : {
@@ -5799,6 +5859,16 @@
         }
       }
     },
+    "Resize Table" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ridimensiona tabella"
+          }
+        }
+      }
+    },
     "Result" : {
       "localizations" : {
         "it" : {
@@ -6215,6 +6285,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Seleziona elementi"
+          }
+        }
+      }
+    },
+    "Selects the whole table. Drag it to move the table on the page." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleziona tutta la tabella. Trascinala per spostare la tabella sulla pagina."
           }
         }
       }

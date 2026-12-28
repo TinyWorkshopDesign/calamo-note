@@ -262,6 +262,44 @@ struct TableInfo: Equatable, Hashable, Identifiable {
         return t
     }
 
+    /// While all of it is being made larger or smaller.
+    func with(widths x: CGFloat, heights y: CGFloat) -> TableInfo {
+        var t = self
+        for i in t.columns.indices { t.columns[i].size *= x }
+        for i in t.rows.indices { t.rows[i].size *= y }
+        (t.left, t.top) = (Self.starts(t.columns), Self.starts(t.rows))
+        return t
+    }
+
+    /// With `n` more lines like the last one that is not a total, or without the last `-n`.
+    func with(more n: Int, columns isColumns: Bool) -> TableInfo {
+        var t = self
+        let end = isColumns ? columns.count : rows.count - footerRows
+        guard end > 0, end + n > 0 else { return self }
+        func change(_ lines: inout [Line]) {
+            if n < 0 { lines.removeSubrange((end + n)..<end) } else {
+                let last = lines[end - 1]
+                lines.insert(contentsOf: (0..<n).map { Line(id: "+\($0)", size: last.size, role: last.role) }, at: end)
+            }
+        }
+        if isColumns {
+            change(&t.columns)
+            t.cells.removeAll { $0.column >= t.columns.count }
+            t.left = Self.starts(t.columns)
+        } else {
+            change(&t.rows)
+            t.cells = cells.compactMap { c in
+                guard c.row >= end + min(n, 0) else { return c }
+                guard c.row >= end else { return nil }
+                var c = c
+                c.row += n
+                return c
+            }
+            t.top = Self.starts(t.rows)
+        }
+        return t
+    }
+
     /// One not in any notebook yet.
     static func blank(rows: Int, columns: Int, width: CGFloat, page: String, at origin: CGPoint, name: String) -> TableInfo {
         TableInfo(id: "", page: page, name: name, origin: origin, angle: 0, scale: 1, letters: 12,

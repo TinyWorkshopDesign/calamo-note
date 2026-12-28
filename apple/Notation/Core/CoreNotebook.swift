@@ -662,6 +662,16 @@ final class CoreNotebook {
         nt_table_fill(raw, table, Core.json([from.row, from.column]), Core.json(to.map { [$0.row, $0.column] }))
     }
 
+    /// Those where rows and columns cross, for `pasteCells`.
+    func copyCells(_ table: String, rows: [String], columns: [String]) -> String? {
+        Core.takeString(nt_table_copy(raw, table, Core.json(rows), Core.json(columns)))
+    }
+
+    /// Puts copied cells from one on. `isCut`: the formulas that read them read the new ones.
+    func pasteCells(_ table: String, at cell: TableCellID, _ cells: String, isCut: Bool) -> Bool {
+        nt_table_paste(raw, table, Core.json([cell.row, cell.column]), cells, isCut)
+    }
+
     @discardableResult
     func setCellStyle(_ table: String, _ cells: [TableCellID], _ style: CellStyle?) -> Bool {
         nt_table_set_style(raw, table, Core.json(cells.map { [$0.row, $0.column] }), style.map(Core.json))

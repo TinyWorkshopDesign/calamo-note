@@ -13,14 +13,17 @@ enum ToolKind: String, CaseIterable {
 enum InkClipboard {
     static let pasteboardType = "design.tinyworkshop.notation.strokes"
 
+    /// Another one in tests, that must not take what the person copied.
+    static var board = UIPasteboard.general
+
     static var json: String? {
-        get { UIPasteboard.general.data(forPasteboardType: pasteboardType).flatMap { String(data: $0, encoding: .utf8) } }
+        get { InkClipboard.board.data(forPasteboardType: pasteboardType).flatMap { String(data: $0, encoding: .utf8) } }
         set {
-            if let newValue { UIPasteboard.general.setData(Data(newValue.utf8), forPasteboardType: pasteboardType) }
+            if let newValue { InkClipboard.board.setData(Data(newValue.utf8), forPasteboardType: pasteboardType) }
         }
     }
 
-    static var hasContent: Bool { UIPasteboard.general.contains(pasteboardTypes: [pasteboardType]) }
+    static var hasContent: Bool { InkClipboard.board.contains(pasteboardTypes: [pasteboardType]) }
 }
 
 /// What the Pencil does right now.
@@ -793,6 +796,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     @objc private func secondaryClick(_ g: UITapGestureRecognizer) {
         if let editor, editor.point(inside: g.location(in: editor), with: nil) { return }
         let p = g.location(in: self)
+        if let tableOverlay, let at = tableOverlay.line(at: g.location(in: tableOverlay)) { return showLineMenu(columns: at.columns, at.line, at: p) }
         if currentTool().kind == .table, showCellMenu(at: p) { return }
         showMenu(at: p)
     }
@@ -811,7 +815,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             groups = selectionMenu(text: text, table: table, at: doc)
         } else {
             if selects { clearSelection() }
-            if InkClipboard.hasContent {
+            if canPasteHere {
                 groups.append(UIMenu(options: .displayInline, children: [
                     UIAction(title: loc("Paste"), image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in self?.pasteFromMenu(at: point) }]))
             }
@@ -1142,7 +1146,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         case .table: tableTapped(at: p, byHand: false)
         case .select where !fingerSelects:
             if let i = pageIndex(at: p) { clicked(CGPoint(x: p.x - pageOrigin(i).x, y: p.y - pageOrigin(i).y), page: i, extends: false) } else { clearSelection() }
-        default: break
+        // A table that was cut waits for its place, whatever the tool.
+        default: if hasCutTable, pageIndex(at: p) != nil { delegate?.canvasView(self, offerPasteAt: g.location(in: self)) }
         }
     }
 
@@ -2011,7 +2016,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             let length = zip(points, points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
             if length * scrollView.zoomScale < 6 {
                 // A tap: offer to paste here.
-                if InkClipboard.hasContent { delegate?.canvasView(self, offerPasteAt: t.preciseLocation(in: self)) }
+                if canPasteHere { delegate?.canvasView(self, offerPasteAt: t.preciseLocation(in: self)) }
             } else if session.core.selectLasso(page: pages[page].id, points: points) > 0 {
                 playSnapHaptic(at: t.preciseLocation(in: self))
             }
@@ -2029,7 +2034,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             let r = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
             if max(r.width, r.height) * scrollView.zoomScale > Self.clickSlack {
                 _ = session.core.selectLasso(page: pages[page].id, points: Self.corners(r), extend: extends)
-            } else if !isMac, !extends, InkClipboard.hasContent {
+            } else if !isMac, !extends, canPasteHere {
                 // On the Mac there is the menu, and Command-V.
                 delegate?.canvasView(self, offerPasteAt: t.preciseLocation(in: self))
             }
@@ -2379,11 +2384,14 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     /// Pastes the clipboard centred at a canvas point.
     func paste(at canvasPoint: CGPoint) {
-        guard let session, let json = InkClipboard.json else { return }
+        guard let session else { return }
+        if hasCutTable, ![.lasso, .select].contains(currentTool().kind) { delegate?.canvasViewWillSelectWithArrow(self) }
+        cutTable = nil
         let doc = CGPoint(x: (canvasPoint.x - viewOrigin.x) / scrollView.zoomScale,
                           y: (canvasPoint.y - viewOrigin.y) / scrollView.zoomScale)
         guard let page = pageIndex(at: doc) else { return }
         let o = pageOrigin(page)
+        guard let json = InkClipboard.json else { return pasteAsTable(page: page, at: CGPoint(x: doc.x - o.x, y: doc.y - o.y)) }
         session.core.clearSelection()
         session.core.paste(json: json, page: pages[page].id, at: CGPoint(x: doc.x - o.x, y: doc.y - o.y))
         selectionEdited()
@@ -2606,6 +2614,14 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// `by`: how far it went; `handle`: where the handle was.
     private var tableMove: (table: TableInfo, page: Int, isSelection: Bool, by: CGPoint, handle: CGPoint)?
     private var tableHandle: TableHandle?
+    private var tableDots: [TableDot] = []
+    /// Where the table being moved is in line with something: across the page or down, and from where to where.
+    private var tableGuides: [(isDown: Bool, at: CGFloat, from: CGFloat, to: CGFloat)] = []
+    /// The last tap on a cell, to know when there are two.
+    private var cellTap: (cell: TableCellID, time: TimeInterval)?
+    private var cellMenu: DispatchWorkItem?
+    /// What the clipboard counted when a table was cut, until it is pasted.
+    private var cutTable: Int?
     /// Known when the selection changes: it is asked at every scroll.
     private var selectsOneTable = false
     /// Where a new one would go.
@@ -2688,6 +2704,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             let c = Self.corners(CGRect(origin: .zero, size: ghost.size).insetBy(dx: -4 * unit, dy: -4 * unit))
             draw(GPUMesh(Core.polylineMesh(c + [c[0]], width: 1.6 * unit, dash: 4 * unit, gap: 3 * unit, color: accent(on: tableColors(page)) << 8 | 0xCC), device: renderer.device), ghost)
         }
+        if !tableGuides.isEmpty, tableMove?.page == i {
+            let color = accent(on: tableColors(page)) << 8 | 0xFF
+            let lines = tableGuides.map { g in
+                (rect: g.isDown ? CGRect(x: g.at - unit / 2, y: g.from, width: unit, height: g.to - g.from) : CGRect(x: g.from, y: g.at - unit / 2, width: g.to - g.from, height: unit), color: color)
+            }
+            if let mesh = GPUMesh(rects: lines, device: renderer.device) { frame.draw(mesh, at: at, ink: false) }
+        }
         guard let tables, let open = tables.table else { return }
         let refs = tables.isFresh && tables.isTyping || !tables.isFresh || tables.look?.error != nil ? tables.colored(on: tableColors(page).ink) : []
         for stored in page.tables {
@@ -2699,13 +2722,16 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                 rects.append((r, color << 8 | 0x22))
                 rects += Self.frame(r, 1.6 * unit, color << 8 | 0xFF)
             }
-            if t.id == open.id, let area = tables.area, let place = tables.place {
+            if t.id == open.id, tables.isWhole {
+                rects += Self.frame(CGRect(origin: .zero, size: t.size).insetBy(dx: -unit, dy: -unit), 2 * unit, accent(on: colors) << 8 | 0xFF)
+            } else if t.id == open.id, let area = tables.area, let place = tables.place {
                 let accent = accent(on: colors)
                 if area.count > 1 {
                     rects.append((t.rect(area), accent << 8 | 0x1E))
                     rects += Self.frame(t.rect(area), 1.2 * unit, accent << 8 | 0xFF)
                 }
                 rects += Self.frame(t.rect(place).insetBy(dx: -0.5 * unit, dy: -0.5 * unit), 2 * unit, accent << 8 | 0xFF)
+                if tables.isFilling || tables.filled != nil { rects += Self.frame(t.rect(tables.filled ?? area).insetBy(dx: -unit, dy: -unit), 2.4 * unit, 0xF5B400FF) }
                 if let drop = tableDrop {
                     let w = 3 * unit, at = (drop.columns ? t.left : t.top)[min(drop.line, drop.columns ? t.columns.count : t.rows.count)]
                     rects.append((drop.columns ? CGRect(x: at - w / 2, y: 0, width: w, height: t.size.height) : CGRect(x: 0, y: at - w / 2, width: t.size.width, height: w), accent << 8 | 0xFF))
@@ -2734,7 +2760,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
         let t = shown(table), colors = tableColors(pages[i])
         var paper = colors.paper
-        if let p = tables.place {
+        if let p = tables.place, t.rows.indices.contains(p.row), t.columns.indices.contains(p.column) {
             if t.rows[p.row].role == .header || t.columns[p.column].role == .header { paper = colors.header } else if t.rows[p.row].role == .footer { paper = colors.footer }
         }
         overlay.zoom = scrollView.zoomScale
@@ -2822,6 +2848,14 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     @objc private func tableKey(_ key: UIKeyCommand) {
         guard let tables else { return }
+        if tables.isWhole {
+            switch key.input {
+            case UIKeyCommand.inputDelete: return delete(nil)
+            case UIKeyCommand.inputEscape: return tables.close()
+            case "\r", "\t": return tables.startTyping()
+            default: return nudged(key)
+            }
+        }
         switch key.input {
         case UIKeyCommand.inputLeftArrow: tables.step(.left)
         case UIKeyCommand.inputRightArrow: tables.step(.right)
@@ -2840,12 +2874,32 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// With the table tool, at a document point.
     private func tableTapped(at doc: CGPoint, byHand: Bool) {
         guard let tables else { return }
-        guard let i = pageIndex(at: doc), let found = table(at: CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y), page: i) else { return tables.close() }
+        cellMenu?.cancel()
+        guard let i = pageIndex(at: doc), let found = table(at: CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y), page: i) else {
+            // On the page, with no table in use: what was copied or cut can go there.
+            if !tables.isOpen, !isMac, canPasteHere { delegate?.canvasView(self, offerPasteAt: convert(doc, from: contentView)) }
+            return tables.close()
+        }
         let p = shown(found).place(at: CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y))
         if tables.canPick { return tables.pick(found, p, p) }
-        // Again on the cell in use: to write in what is there.
-        if found.id == tables.table?.id, p == tables.place, (tables.area?.count ?? 1) == 1 { return tables.startTyping() }
-        tables.open(found, at: p, byHand: byHand)
+        let now = CACurrentMediaTime(), cell = found.id(p)
+        let isSecond = cellTap.map { $0.cell == cell && now - $0.time < 0.4 } ?? false
+        cellTap = isSecond ? nil : cell.map { ($0, now) }
+        let isSame = found.id == tables.table?.id && !tables.isWhole && p == tables.place && (tables.area?.count ?? 1) == 1
+        // Twice on a cell: to write in what is there.
+        if isSecond, isSame, !byHand { return tables.startTyping(edits: true) }
+        if isSame, !byHand, !isMac {
+            // Again on the one in use: what can be done with it, if a third tap does not come.
+            if tables.isTyping, !tables.isFresh { return }
+            let menu = DispatchWorkItem { [weak self] in
+                guard let self, self.tables?.cell == cell else { return }
+                _ = showCellMenu(at: convert(doc, from: contentView))
+            }
+            cellMenu = menu
+            return DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: menu)
+        }
+        // One tap only chooses it: the keyboard comes if it was there, or if there are keys to press.
+        tables.open(found, at: p, types: tables.isTyping || TableEditor.hasKeys, byHand: byHand)
         showCursor()
     }
 
@@ -2877,8 +2931,10 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         guard let tables, tables.isOpen, currentTool().kind == .table else { return false }
         if let tableOverlay, touch.view?.isDescendant(of: tableOverlay) == true { return false }
         let doc = touch.location(in: contentView)
+        if let tableOverlay, !tables.canPick, tableOverlay.anchor(at: touch.location(in: tableOverlay)) != nil { return true }
         guard let i = pageIndex(at: doc), let found = table(at: CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y), page: i) else { return false }
         if tables.canPick { return true }
+        if tables.isWhole { return false }
         let p = shown(found).place(at: CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y))
         return found.id == tables.table?.id && tables.area?.contains(p) == true
     }
@@ -2890,6 +2946,10 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         switch g.state {
         case .began:
             let t = g.translation(in: contentView), start = CGPoint(x: doc.x - t.x, y: doc.y - t.y)
+            if let tables, !tables.canPick, let id = tables.table?.id, let tableOverlay, let anchor = tableOverlay.anchor(at: contentView.convert(start, to: tableOverlay)), let i = pageOf(id) {
+                cellsFrom = (id, anchor, i)
+                return
+            }
             guard let i = pageIndex(at: start) else { return }
             let p = CGPoint(x: start.x - pageOrigin(i).x, y: start.y - pageOrigin(i).y)
             guard let found = table(at: p, page: i) else { return }
@@ -2915,7 +2975,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Puts the handle beside the table, wherever it can be seen.
     private func placeHandle() {
         // Under the finger it goes with the table.
-        guard tableMove == nil else { return }
+        guard tableMove == nil else { return tableDots.forEach { $0.isHidden = true } }
+        placeDots()
         guard let (stored, i, _) = movable else { tableHandle?.isHidden = true; return }
         let t = shown(stored), o = pageOrigin(i), heads = hasHeads(t)
         func seen(_ r: CGRect) -> CGRect { convert(r.applying(t.toPage).offsetBy(dx: o.x, dy: o.y), from: contentView) }
@@ -2936,15 +2997,110 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         handle.center = place
     }
 
+    /// Those of the table in use: around it, or at the end of the cells selected.
+    private func placeDots() {
+        var places: [TableDot.Kind: CGPoint] = [:]
+        var colors: TableDrawing.Colors?
+        if let tables, let table = tables.table, let i = pageOf(table.id), !tables.isTyping || isMac {
+            let t = shown(table), o = pageOrigin(i), s = t.size
+            func seen(_ p: CGPoint) -> CGPoint {
+                let q = p.applying(t.toPage)
+                return convert(CGPoint(x: q.x + o.x, y: q.y + o.y), from: contentView)
+            }
+            colors = tableColors(pages[i])
+            if tables.isWhole {
+                places = [.right: seen(CGPoint(x: s.width, y: s.height / 2)), .bottom: seen(CGPoint(x: s.width / 2, y: s.height)), .corner: seen(CGPoint(x: s.width, y: s.height))]
+            } else if let area = tables.filled ?? tables.area, tables.isFilling || (isMac && tables.isFresh && !tables.canPick) {
+                let r = t.rect(area)
+                places[.fill] = seen(CGPoint(x: r.midX, y: r.maxY))
+            }
+        }
+        for kind in places.keys where !tableDots.contains(where: { $0.kind == kind }) {
+            let dot = TableDot(kind, self)
+            tableDots.append(dot)
+            insertSubview(dot, aboveSubview: scrollView)
+        }
+        let room = CGRect(x: sides.left, y: topInset, width: bounds.width - sides.left - sides.right, height: bounds.height - topInset - bottomInset).insetBy(dx: -10, dy: -10)
+        for dot in tableDots {
+            guard let p = places[dot.kind], room.contains(p), let colors else { dot.isHidden = true; continue }
+            dot.isHidden = false
+            dot.center = p
+            dot.paint(dot.kind == .fill ? 0xF5B400 : accent(on: colors), paper: colors.paper)
+        }
+    }
+
+    /// How far a finger went, in points of the table in use.
+    func pageTranslation(_ g: UIPanGestureRecognizer) -> CGPoint {
+        g.translation(in: contentView).applying(CGAffineTransform(rotationAngle: -(tables?.table?.angle ?? 0)))
+    }
+
+    /// By one of the dots around the table. One step to undo; the letters stay as they are.
+    func resizeTable(_ dot: TableDot.Kind, by d: CGPoint, keepsShape: Bool = false, ends: Bool = false) {
+        guard let tables, let t = tables.table, let i = pageOf(t.id), t.size.width > 0, t.size.height > 0 else { return }
+        tables.commit()
+        let page = pageSize(i), least = 12 * t.scale
+        var x: CGFloat = 1, y: CGFloat = 1
+        if dot != .bottom { x = (t.size.width + d.x) / t.size.width }
+        if dot != .right { y = (t.size.height + d.y) / t.size.height }
+        if dot == .corner, keepsShape { (x, y) = (max(x, y), max(x, y)) }
+        // On the page, with lines that can be touched.
+        if abs(t.angle) < 0.001 {
+            x = min(x, max(1, (page.width - t.origin.x) / t.size.width))
+            y = min(y, max(1, (page.height - t.origin.y) / t.size.height))
+        }
+        x = max(x, min(1, least / (t.columns.map(\.size).min() ?? least)))
+        y = max(y, min(1, least / (t.rows.map(\.size).min() ?? least)))
+        tables.resized = { $0.id == t.id ? $0.with(widths: x, heights: y) : $0 }
+        if ends { tables.keepSizes() }
+        tableChanged()
+    }
+
+    func stopResizing() {
+        tables?.resized = nil
+        tableChanged()
+    }
+
+    /// `p`: in this view.
+    func fillCells(to p: CGPoint, ends: Bool) {
+        guard let tables, let t = tables.table, let i = pageOf(t.id) else { return }
+        let doc = convert(p, to: contentView), o = pageOrigin(i)
+        tables.fill(to: shown(t).place(at: CGPoint(x: doc.x - o.x, y: doc.y - o.y)), ends: ends)
+    }
+
+    func stopFilling() {
+        tables?.endFilling()
+        tableChanged()
+    }
+
+    /// In line with the middle of the page or with other tables, if it almost is.
+    private func inLine(_ d: CGPoint, _ t: TableInfo, page i: Int) -> CGPoint {
+        tableGuides = []
+        guard abs(t.angle) < 0.001 else { return d }
+        let near = 6 / scrollView.zoomScale, page = pageSize(i), r = CGRect(origin: t.origin, size: t.size).offsetBy(dx: d.x, dy: d.y)
+        let others = pages[i].tables.filter { $0.id != t.id && abs($0.angle) < 0.001 }.map { CGRect(origin: $0.origin, size: $0.size) }
+        var out = d
+        for isDown in [true, false] {
+            func three(_ r: CGRect) -> [CGFloat] { isDown ? [r.minX, r.midX, r.maxX] : [r.minY, r.midY, r.maxY] }
+            var found = [(at: isDown ? page.width / 2 : page.height / 2, by: (isDown ? page.width / 2 : page.height / 2) - three(r)[1], other: CGRect?.none)]
+            for o in others { for (a, b) in zip(three(o), three(r)) { found.append((a, a - b, o)) } }
+            guard let best = found.min(by: { abs($0.by) < abs($1.by) }), abs(best.by) < near else { continue }
+            if isDown { out.x += best.by } else { out.y += best.by }
+            let along = isDown ? (r.minY, r.maxY) : (r.minX, r.maxX)
+            let other = best.other.map { isDown ? ($0.minY, $0.maxY) : ($0.minX, $0.maxX) } ?? (0, isDown ? page.height : page.width)
+            tableGuides.append((isDown, best.at, min(along.0, other.0), max(along.1, other.1)))
+        }
+        return out
+    }
+
     /// By its handle or by its name.
     func dragTable(_ g: UIPanGestureRecognizer) {
         switch g.state {
         case .began:
             guard beginMovingTable() else { return }
             moveTable(by: g.translation(in: contentView))
-        case .changed: moveTable(by: g.translation(in: contentView))
+        case .changed: moveTable(by: g.translation(in: contentView), snaps: true)
         case .ended:
-            moveTable(by: g.translation(in: contentView))
+            moveTable(by: g.translation(in: contentView), snaps: true)
             endMovingTable()
         case .cancelled, .failed: endMovingTable(cancelled: true)
         default: break
@@ -2963,12 +3119,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
 
     /// `d`: from where it was, in points of the page.
-    func moveTable(by d: CGPoint) {
+    func moveTable(by d: CGPoint, snaps: Bool = false) {
         guard var move = tableMove else { return }
         // Deleted meanwhile on another device.
         guard let now = table(move.table.id), let i = pageOf(now.id) else { _ = endMovingTable(cancelled: true); return }
         let outline = TableDrawing.outline(move.table).applying(move.table.toPage)
         move.by = TableHandle.kept(d, table: outline, page: pageSize(i))
+        if snaps { move.by = TableHandle.kept(inLine(move.by, move.table, page: i), table: outline, page: pageSize(i)) }
         tableMove = move
         if move.isSelection {
             selectionTransform = CGAffineTransform(translationX: move.by.x, y: move.by.y)
@@ -2989,7 +3146,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     @discardableResult
     func endMovingTable(cancelled: Bool = false) -> Bool {
         guard let move = tableMove else { return false }
-        (tableMove, draggedTable) = (nil, nil)
+        (tableMove, draggedTable, tableGuides) = (nil, nil, [])
         let isMoved = !cancelled && hypot(move.by.x, move.by.y) > 0.01
         if move.isSelection {
             selectionDragging = false
@@ -3027,11 +3184,11 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     static let nudges: [(key: String, by: CGPoint)] = [(UIKeyCommand.inputLeftArrow, CGPoint(x: -1, y: 0)), (UIKeyCommand.inputRightArrow, CGPoint(x: 1, y: 0)),
                                                        (UIKeyCommand.inputUpArrow, CGPoint(x: 0, y: -1)), (UIKeyCommand.inputDownArrow, CGPoint(x: 0, y: 1))]
 
-    /// Option, Command and an arrow move the table by 10 points; with Shift by 1.
+    /// An arrow moves what is selected as a whole by a point; with Shift by 10.
     static func nudgeKeys(_ action: Selector) -> [UIKeyCommand] {
         nudges.flatMap { nudge in
             [UIKeyModifierFlags.shift, []].map { flags in
-                let command = UIKeyCommand(input: nudge.key, modifierFlags: flags.union([.command, .alternate]), action: action)
+                let command = UIKeyCommand(input: nudge.key, modifierFlags: flags, action: action)
                 command.wantsPriorityOverSystemBehavior = true
                 return command
             }
@@ -3040,8 +3197,52 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     @objc func nudged(_ key: UIKeyCommand) {
         guard let by = Self.nudges.first(where: { $0.key == key.input })?.by else { return }
-        let step: CGFloat = key.modifierFlags.contains(.shift) ? 1 : 10
+        let step: CGFloat = key.modifierFlags.contains(.shift) ? 10 : 1
         nudgeTable(CGPoint(x: by.x * step, y: by.y * step))
+    }
+
+    // MARK: Copied ones
+
+    /// Of the notebook, for the ids of what is copied.
+    var notebookKey: String { session?.info.id ?? "" }
+
+    /// Cut, the formulas that read it wait for it: they read it again once it is pasted, on any page.
+    func copyTable(_ id: String, cut: Bool) {
+        guard let core = session?.core, core.selectTable(id) else { return }
+        copySelection()
+        core.clearSelection()
+        refreshSelection()
+        guard cut else { return }
+        cutTable = InkClipboard.board.changeCount
+        tables?.close()
+        core.deleteTable(id)
+        tableEdited()
+        // The tool in use before may write with a finger: a tap has to choose where it goes.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, hasCutTable, currentTool().kind != .select, currentTool().kind != .lasso else { return }
+            delegate?.canvasViewWillOpenTable(self)
+        }
+    }
+
+    private var hasCutTable: Bool { cutTable != nil && cutTable == InkClipboard.board.changeCount }
+    private var canPasteHere: Bool { InkClipboard.hasContent || TableClipboard.hasContent }
+
+    /// Cells outside a table become one.
+    private func pasteAsTable(page: Int, at p: CGPoint) {
+        guard let copied = TableClipboard.cells, let tables, let core = session?.core else { return }
+        let width = min(CGFloat(copied.columns.count) * 120, pageSize(page).width), height = CGFloat(copied.rows.count) * TableInfo.rowHeight
+        let at = CGPoint(x: min(max(0, p.x - width / 2), pageSize(page).width - width), y: min(max(24, p.y - height / 2), max(24, pageSize(page).height - height)))
+        core.beginGroup()
+        defer { core.endGroup() }
+        guard let id = addTable(like: .blank(rows: copied.rows.count, columns: copied.columns.count, width: width, page: pages[page].id, at: at, name: newTableName), opens: false),
+              let made = table(id) else { return }
+        // Cells have no headers of their own.
+        core.setSections(id, columns: false, headers: 0, footers: 0)
+        tableEdited()
+        delegate?.canvasViewWillOpenTable(self)
+        tables.open(table(id) ?? made, at: TablePlace(row: 0, column: 0), types: false)
+        tables.paste()
+        tables.selectWhole()
     }
 
     // MARK: New ones
@@ -3130,7 +3331,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                     delegate?.canvasViewWillSelectWithArrow(self)
                     if session?.core.selectTable(id) == true { refreshSelection() }
                 },
-                tableItem(loc("Copy"), "doc.on.doc", select { $0.copySelection(); $0.clearSelection() }),
+                tableItem(loc("Cut"), "scissors") { [weak self] _ in self?.copyTable(id, cut: true) },
+                tableItem(loc("Copy"), "doc.on.doc") { [weak self] _ in self?.copyTable(id, cut: false) },
                 tableItem(loc("Duplicate"), "plus.square.on.square", select { $0.duplicateSelection(); $0.clearSelection() })]),
             UIMenu(options: .displayInline, children: [
                 tableItem(loc("Header Row"), "rectangle.topthird.inset.filled", isOn: t.headerRows > 0) { $0.toggleHeaders(columns: false) },
@@ -3176,16 +3378,18 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         let p = shown(found).place(at: CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y))
         if found.id != tables.table?.id || tables.area?.contains(p) != true { tables.open(found, at: p, types: false) }
         let many = (tables.area?.count ?? 1) > 1
+        let canPaste = InkClipboard.board.hasStrings || TableClipboard.hasContent
         let edits = UIMenu(options: .displayInline, children: [
-            tableItem(loc("Cut"), "scissors") { UIPasteboard.general.string = $0.copied; $0.clear() },
-            tableItem(loc("Copy"), "doc.on.doc") { UIPasteboard.general.string = $0.copied },
-            tableItem(loc("Paste"), "doc.on.clipboard", UIPasteboard.general.hasStrings ? [] : .disabled) { tables in
-                if let text = UIPasteboard.general.string, !tables.pasteCells(text) { tables.insert(text); tables.commit() }
-            }])
+            tableItem(loc("Cut"), "scissors") { $0.copyCells(cut: true) },
+            tableItem(loc("Copy"), "doc.on.doc") { $0.copyCells() },
+            tableItem(loc("Paste"), "doc.on.clipboard", canPaste ? [] : .disabled) { $0.paste() }])
         edits.preferredElementSize = .small
         showMenu(UIMenu(children: [
             edits,
-            UIMenu(options: .displayInline, children: [tableItem(loc("Fill with First Cell"), "arrow.down.to.line", many ? [] : .disabled) { $0.fill() }]),
+            UIMenu(options: .displayInline, children: [
+                tableItem(loc("Paste Values"), "doc.on.clipboard", canPaste ? [] : .disabled) { $0.paste(values: true) },
+                tableItem(loc("Autofill Cells"), "arrow.down.right.square") { $0.startFilling() },
+                tableItem(loc("Fill with First Cell"), "arrow.down.to.line", many ? [] : .disabled) { $0.fill() }]),
             UIMenu(options: .displayInline, children: [
                 UIMenu(title: loc("Row"), image: UIImage(systemName: "rectangle.split.1x2"), children: lineMenu(columns: false).children),
                 UIMenu(title: loc("Column"), image: UIImage(systemName: "rectangle.split.2x1"), children: lineMenu(columns: true).children),
@@ -3258,7 +3462,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         let near = pages.indices.filter { pageFrames.indices.contains($0) && !pages[$0].tables.isEmpty && pageFrames[$0].intersects(visible) }
         guard !near.isEmpty else { return nil }
         let isLarge = near.contains { pages[$0].tables.contains { $0.rows.count * $0.columns.count > 2000 } }
-        let key = near.map { "\($0) \(pages[$0].id) \(pages[$0].tablesRevision)" } + [tables?.table?.id ?? "", tables?.address ?? ""] + (isLarge ? ["\(Int(visible.minY / 100))"] : [])
+        let key = near.map { "\($0) \(pages[$0].id) \(pages[$0].tablesRevision)" } + [tables?.table?.id ?? "", tables?.address ?? "", tables?.isTyping == true ? "typing" : ""] + (isLarge ? ["\(Int(visible.minY / 100))"] : [])
         if knownElements.key == key { return knownElements.elements }
         var out: [TableElement] = []
         for i in near {
@@ -3298,7 +3502,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                         e.accessibilityTraits = isOpen && tables?.area?.contains(place) == true ? [.button, .selected] : .button
                         e.onActivate = { [weak self] in
                             guard let self, let tables else { return }
-                            if tables.canPick { tables.pick(stored, place, place) } else if tables.isOpen { tables.open(stored, at: place) } else { openTable(stored, at: place) }
+                            if tables.canPick { tables.pick(stored, place, place) } else if tables.table?.id == stored.id, tables.place == place, !tables.isWhole { tables.startTyping(edits: true) } else if tables.isOpen { tables.open(stored, at: place) } else { openTable(stored, at: place) }
                         }
                     }
                 }
@@ -3310,30 +3514,31 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     // MARK: - Edit menu (Mac)
 
-    override var canBecomeFirstResponder: Bool { isMac }
+    override var canBecomeFirstResponder: Bool { isMac || (tables?.isOpen == true && TableEditor.hasKeys) }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         switch action {
         case #selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:)): return selectionPage != nil || tables?.isOpen == true
-        case #selector(paste(_:)): return InkClipboard.hasContent
-        case #selector(selectAll(_:)): return [.lasso, .select].contains(currentTool().kind)
+        case #selector(paste(_:)): return canPasteHere || (tables?.isOpen == true && InkClipboard.board.hasStrings)
+        case #selector(selectAll(_:)): return tables?.isOpen == true || [.lasso, .select].contains(currentTool().kind)
         default: return super.canPerformAction(action, withSender: sender)
         }
     }
 
     override func copy(_ sender: Any?) {
-        if let tables, tables.isOpen { UIPasteboard.general.string = tables.copied } else { copySelection() }
+        if let tables, tables.isOpen { tables.copyCells() } else { copySelection() }
     }
     override func cut(_ sender: Any?) {
         guard let tables, tables.isOpen else { return cutSelection() }
-        copy(sender)
-        tables.clear()
+        tables.copyCells(cut: true)
     }
     override func delete(_ sender: Any?) {
-        if let tables, tables.isOpen { tables.clear() } else { deleteSelection() }
+        guard let tables, let table = tables.table else { return deleteSelection() }
+        if tables.isWhole { askToDeleteTables([table.id]) } else { tables.clear() }
     }
-    /// Everything on the page in view.
+    /// Everything on the page in view, or the table in use.
     override func selectAll(_ sender: Any?) {
+        if let tables, tables.isOpen { return tables.selectWhole() }
         guard let session, pages.indices.contains(shownPage) else { return }
         let page = CGRect(origin: .zero, size: pageSize(shownPage)).insetBy(dx: -50, dy: -50)
         _ = session.core.selectLasso(page: pages[shownPage].id, points: Self.corners(page))
@@ -3341,17 +3546,14 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
     /// Where the pointer is.
     override func paste(_ sender: Any?) {
-        if let tables, tables.isOpen, !InkClipboard.hasContent, let text = UIPasteboard.general.string {
-            if !tables.pasteCells(text) { tables.insert(text) }
-            return
-        }
+        if let tables, tables.isOpen, !tables.isWhole, !InkClipboard.hasContent { tables.paste(); return }
         paste(at: pointer ?? CGPoint(x: bounds.midX, y: bounds.midY))
     }
 
     override var keyCommands: [UIKeyCommand]? {
         if let tables, tables.isOpen, !tables.isTyping {
             return [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputEscape,
-                    UIKeyCommand.inputDelete, "\r", "\t"].map { UIKeyCommand(input: $0, modifierFlags: [], action: #selector(tableKey(_:))) } + Self.nudgeKeys(#selector(nudged(_:)))
+                    UIKeyCommand.inputDelete, "\r", "\t"].map { UIKeyCommand(input: $0, modifierFlags: [], action: #selector(tableKey(_:))) } + (tables.isWhole ? Self.nudgeKeys(#selector(nudged(_:))) : [])
         }
         guard selectionPage != nil else { return nil }
         return [UIKeyCommand(input: UIKeyCommand.inputDelete, modifierFlags: [], action: #selector(delete(_:))),
