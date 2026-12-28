@@ -100,6 +100,32 @@ extension CanvasView {
         // Of the tables and not of the app: on the Mac the test is never in front.
         func type(_ text: String) { [tables.barField, tables.cellField].compactMap { $0 }.first(where: \.isFirstResponder).map { $0.insertText(Self.typed(text)) } ?? out.append("no keyboard for \(text)") }
 
+        // What is on the keys of the app can be read, in every theme.
+        for theme in AppTheme.allCases {
+            for isDark in [false, true] {
+                let c = PadColors(theme.palette(isDark: isDark))
+                for (ink, on) in [(c.ink, c.key), (c.ink, c.special), (c.ink, c.chip), (c.ink, c.pressed), (c.onAccent, c.accent), (c.ink, c.panel)] where Palette.contrast(ink, on) < 4.5 {
+                    out.append("\(theme.rawValue): \(String(ink, radix: 16)) on \(String(on, radix: 16)) of the keys, \(Palette.contrast(ink, on))")
+                }
+            }
+        }
+
+        // A text that comes before the cursor moves.
+        addTable(rows: 2, columns: 2)
+        await keyboard()
+        if let field = [tables.barField, tables.cellField].compactMap({ $0 }).first(where: \.isFirstResponder) {
+            for (text, at) in [(")", 1), (")7", 2)] {
+                let now = field.selectedTextRange
+                field.text = text
+                field.selectedTextRange = at == 1 ? field.textRange(from: field.beginningOfDocument, to: field.beginningOfDocument) : now
+                field.sendActions(for: .editingChanged)
+                if tables.caret != NSRange(location: at, length: 0) { out.append("the cursor is at \(tables.caret.location) after \(text)") }
+            }
+        } else { out.append("no field for the cursor") }
+        tables.revert()
+        if let id = tables.table?.id { session.core.deleteTable(id); tableEdited() }
+        await pause(200)
+
         // Materials with taxes, typed cell by cell with Tab and Return.
         addTable(rows: 6, columns: 4)
         await keyboard()

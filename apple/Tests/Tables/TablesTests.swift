@@ -233,7 +233,7 @@ final class TablesTests: XCTestCase {
         XCTAssert(thing("key.7").waitForExistence(timeout: 12), "no keypad")
         for key in ["=", "7", "×", "6"] { tapStill("key.\(key)") }
         picture("keypad")
-        thing("key.Done").tap()
+        thing("table.done").tap()
         expect("Calcoli tecnici.B3", "42")
     }
 
@@ -556,21 +556,23 @@ final class TablesTests: XCTestCase {
     // MARK: Keys on the screen
 
     /// Touches of the Pencil, and a keyboard connected: see Tests/PencilInput/Stand.m. `known`: the app is told of it.
-    private func launchKeys(connected: Bool = false, known: Bool = true, pencil: Bool = false, kept: Bool = false) throws {
+    private func launchKeys(connected: Bool = false, known: Bool = true, pencil: Bool = false, kept: Bool = false, language: String = "en", region: String = "en_US",
+                            theme: String = "light", dock: String = "top", cell: String = "Materiali!B2", typing: String? = nil) throws {
         app?.terminate()
         let library = try XCTUnwrap(ProcessInfo.processInfo.environment["STAND_LIBRARY"], "scripts/test-tables.sh builds it")
         try "finger".write(toFile: touch, atomically: true, encoding: .utf8)
         app = XCUIApplication()
         app.launchEnvironment = ["DYLD_INSERT_LIBRARIES": library, "STAND": "none", "STAND_TOUCH": touch]
         if connected { app.launchEnvironment["STAND_KEYS"] = "1" }
-        app.launchArguments = ["-testLibrary", self.library, "-openFirst", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-notation.dock.regular", "top", "-notation.dock.compact", "bottom",
-                               "-testTables", "all", "-testCell", "Materiali!B2", "-testKeyboard", "NO"]
+        app.launchArguments = ["-testLibrary", self.library, "-openFirst", "YES", "-AppleLanguages", "(\(language))", "-AppleLocale", region, "-notation.dock.regular", dock, "-notation.dock.compact", "bottom",
+                               "-notation.theme", theme, "-testTables", "all", "-testCell", cell]
+        app.launchArguments += typing.map { ["-testDraft", $0] } ?? ["-testKeyboard", "NO"]
         if !connected || !known { app.launchArguments.append("-noKeys") }
         // What was closed before, by another test.
         if !kept { app.launchArguments += ["-notation.table.keysClosed", "NO"] }
         app.launch()
         XCTAssert(thing("table.formula").waitForExistence(timeout: 12))
-        XCTAssert(thing("Materiali.B3").waitForExistence(timeout: 5))
+        XCTAssert(thing("table.bar").waitForExistence(timeout: 5))
         sleep(1)
         try readPlaces()
         if pencil { try usePencil() }
@@ -647,21 +649,236 @@ final class TablesTests: XCTestCase {
         cell("C3").tap()
         expect("Materiali.B3", "5")
         for key in ["=", "7", "×", "6"] { tapStill("key.\(key)") }
-        tapStill("key.ABC")
+        if isPhone { tapStill("key.ABC") }
         wait("no letters", 5) { shown.pad.contains("key.q") }
         picture("letters")
         tapStill("key.⌫")
         tapStill("key.8")
-        tapStill("key.Done")
+        tapStill("table.done")
         // The cell itself waits for the keys connected.
         expect("Materiali.D3", "€280.00")
         cell("A3").doubleTap()
         wait("no letters for a text", 5) { shown.pad.contains("key.q") }
         let was = plain(thing("table.formula").value as? String ?? "")
         for key in ["space", "⇧", "m", "a", "-", "x"] { tapStill("key.\(key)") }
-        tapStill("key.Done")
+        tapStill("table.done")
         cell("B4").tap()
         expect("Materiali.A3", was + " Ma-x")
+    }
+
+    private var formula: String { plain(thing("table.formula").value as? String ?? "") }
+    private func press(_ keys: String...) { for k in keys { tapStill("key.\(k)") } }
+    private func written(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        wait("\(formula) is written, not \(text)", 4, file: file, line: line) { formula == text }
+    }
+
+    /// The bar, the keys and the cell stand where they have to, turned both ways and in more than one theme.
+    func testPadAndItsBar() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (i, theme) in ["gruvbox", "light", "leonardo"].enumerated() {
+            for turned in isPhone ? [false] : [true, false] {
+                XCUIDevice.shared.orientation = turned ? .landscapeLeft : .portrait
+                try launchKeys(connected: true, language: "it", region: "it_IT", theme: theme, dock: ["top", "bottom", "left"][i], cell: "Materiali!D3", typing: "=B3-C3")
+                let what = "look \(theme) \(turned ? "landscape" : "portrait")"
+                wait("no keys", 6) { hasPad }
+                sleep(1)
+                picture(what)
+                let screen = app.windows.firstMatch.frame, bar = thing("table.bar").frame, pad = thing("table.pad").frame
+                XCTAssertEqual(bar.maxY, pad.minY, accuracy: 6, "\(what): the bar is not on the keys")
+                XCTAssert(bar.minX < 40 && bar.maxX > screen.width * 0.75, "\(what): \(bar)")
+                XCTAssertEqual(pad.width, screen.width, accuracy: 1, what)
+                XCTAssertLessThanOrEqual(thing("table.cell").frame.maxY, bar.minY + 1, "\(what): the cell is covered")
+                XCTAssertEqual(thing("key.q").exists && thing("key.7").exists, !isPhone, "\(what): letters and numbers")
+                let undo = app.buttons.matching(NSPredicate(format: "label IN {'Annulla', 'Undo'}")).allElementsBoundByIndex.filter { $0.frame.minY > bar.maxY }
+                XCTAssert(undo.isEmpty, "\(what): the row of the system")
+                for (key, label) in [("⌫", "Elimina"), ("⏎", "Invio"), ("SOMMA", "SOMMA"), ("→", "Cella a destra")] { XCTAssertEqual(thing("key.\(key)").label, label) }
+                if isPhone {
+                    press("ABC")
+                    wait("no letters", 3) { thing("key.q").exists }
+                    picture(what + " letters")
+                }
+                for k in ["à", "è", "ì", "ò", "ù"] { XCTAssert(thing("key.\(k)").isHittable, "no \(k)") }
+                thing("table.keyboard").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                keys(what + " closed", false)
+                XCTAssertGreaterThan(abs(thing("table.bar").frame.maxY - pad.minY), 40)
+                thing("table.keyboard").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                keys(what + " again")
+            }
+        }
+    }
+
+    /// One at the end of the page comes over the keys.
+    func testCellNearTheEndStaysInView() throws {
+        try launchKeys(connected: true, cell: "Per categoria!B4", typing: "7")
+        wait("no keys", 6) { hasPad }
+        sleep(1)
+        picture("low cell")
+        let cell = thing("table.cell").frame, bar = thing("table.bar").frame
+        XCTAssert(cell.height > 5 && cell.maxY <= bar.minY + 1 && cell.minY > 60, "\(cell) under \(bar)")
+        // And those that come after it.
+        press("⏎")
+        press("8")
+        sleep(1)
+        XCTAssertLessThanOrEqual(thing("table.cell").frame.maxY, thing("table.bar").frame.minY + 1)
+    }
+
+    private func letters() { if isPhone, thing("key.ABC").exists { press("ABC") } }
+    private func numbers() { if isPhone, thing("key.123").exists { press("123") } }
+
+    /// The bar of a narrow window of an iPad. Only where windows are on.
+    func testNarrowWindow() throws {
+        try XCTSkipIf(isPhone, "only on iPad")
+        try launchKeys(connected: true, cell: "Materiali!B2")
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard").windows.firstMatch
+        let screen = board.frame
+        let corner = board.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.width - 4, dy: screen.height - 4))
+        corner.press(forDuration: 0.3, thenDragTo: board.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 520, dy: screen.height - 60)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(2)
+        picture("narrow window")
+        try XCTSkipIf(app.windows.firstMatch.frame.width > screen.width * 0.8, "no windows here: \(app.windows.firstMatch.frame)")
+        thing("table.formula").tap()
+        keys("narrow")
+        // The keys have all the display also then, with room for both.
+        sleep(1)
+        picture("narrow, with keys")
+        XCTAssert(thing("key.q").exists && thing("key.7").exists)
+        XCTAssertEqual(thing("table.pad").frame.width, screen.width, accuracy: 1)
+        XCTAssertEqual(thing("table.bar").frame.maxY, thing("table.pad").frame.minY, accuracy: 6)
+        XCTAssertGreaterThan(thing("table.formula").frame.width, 80)
+    }
+
+    func testKeysWriteAtTheCursor() throws {
+        try launchKeys(connected: true, language: "it", region: "it_IT", cell: "Spese!C4", typing: "")
+        wait("no keys", 6) { hasPad }
+        numbers()
+        press(")")
+        written(")")
+        picture("cursor after the first sign")
+        press("7")
+        written(")7")
+        // On the simulator of the iPhone Duo keys pressed by a test come to no app: not even to those of the system.
+        let screen = app.windows.firstMatch.frame.size
+        try XCTSkipIf(isPhone && max(screen.width, screen.height) < 1.9 * min(screen.width, screen.height), "no arrows to press here: \(screen)")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeKey(.leftArrow, modifierFlags: [])
+        press("(", "8")
+        written("(8)7")
+        letters()
+        press("è", "a")
+        written("(8èa)7")
+        // Held: the first of those under it.
+        thing("key.à").press(forDuration: 0.9)
+        written("(8èaá)7")
+        press("⇧", "b", "c", "space", "⌫")
+        written("(8èaáBc)7")
+        // Instead of what is selected.
+        app.typeKey(.leftArrow, modifierFlags: .shift)
+        press("-", "x")
+        written("(8èaáB-x)7")
+        picture("cursor inside")
+        // All of them, one after the other.
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        for _ in 0..<12 { press("⌫") }
+        written("")
+        for k in "qwertyuiopasdfghjklzxcvbnm'.-" { thing("key.\(k)").tap() }
+        written("qwertyuiopasdfghjklzxcvbnm'.-")
+        // Held, it goes on.
+        thing("key.⌫").press(forDuration: 4)
+        written("")
+        numbers()
+        for k in ["=", "1", "+", "2", "−", "3", "×", "4", "÷", "5", "+"] { press(k) }
+        written("=1+2-3*4/5+")
+        press("SOMMA", "6", ";", "7")
+        written("=1+2-3*4/5+SOMMA(6;7)")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        press("+", "0", ",", "9")
+        written("=1+2-3*4/5+SOMMA(6;7)+0,9")
+        picture("function")
+        press("⏎")
+        written("Elettronica")
+    }
+
+    /// In the bar, in parts of its field: where the cursor is, and where what is written ends. The first is in the color of the accent.
+    private func cursorInBar() -> (cursor: CGFloat, end: CGFloat)? {
+        let field = thing("table.formula").frame, image = XCUIScreen.main.screenshot().image
+        let turned = UIGraphicsImageRenderer(size: image.size).image { _ in image.draw(at: .zero) }
+        let k = turned.scale, inside = field.insetBy(dx: -4, dy: 6)
+        guard let cut = turned.cgImage?.cropping(to: CGRect(x: inside.minX * k, y: inside.minY * k, width: 220 * k, height: inside.height * k)) else { return nil }
+        let w = cut.width, h = cut.height
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let context = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(cut, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var cursor: CGFloat?, end: CGFloat = 0
+        for x in 0..<w {
+            var accent = 0, ink = 0
+            for y in 0..<h {
+                let i = (y * w + x) * 4, (r, g, b) = (Int(px[i]), Int(px[i + 1]), Int(px[i + 2]))
+                if g - r > 60, g > b { accent += 1 } else if r + g + b < 250 { ink += 1 }
+            }
+            if accent > h / 2 { cursor = CGFloat(x) / k }
+            if ink > 1 { end = CGFloat(x) / k }
+        }
+        return cursor.map { ($0, end) }
+    }
+
+    /// The field of the bar has it after two taps: the cursor is seen after what the keys wrote.
+    func testCursorIsSeenAfterEachKey() throws {
+        for typed in [true, false] {
+            try launchKeys(connected: true, cell: "Materiali!B2")
+            cell(typed ? "B5" : "B3").doubleTap()
+            keys("two taps")
+            numbers()
+            if !typed { for _ in 0..<2 { press("⌫") } }
+            for (i, k) in [")", "7", "+", "SUM", "("].enumerated() {
+                press(k)
+                usleep(400_000)
+                var seen: (cursor: CGFloat, end: CGFloat)?
+                // It blinks.
+                for _ in 0..<12 where seen == nil { seen = cursorInBar(); if seen == nil { usleep(130_000) } }
+                picture("cursor \(i) \(typed)")
+                let now = try XCTUnwrap(seen, "no cursor after \(k)")
+                // Between the parentheses of a function.
+                if k != "SUM", i < 3 { XCTAssertGreaterThan(now.cursor, now.end - 1, "the cursor is before \(k)") }
+            }
+        }
+    }
+
+    func testReturnAndArrowsOfTheKeys() throws {
+        try launchKeys(connected: true, cell: "Materiali!B2", typing: "")
+        wait("no keys", 6) { hasPad }
+        func isIn(_ cell: String, line: UInt = #line) { wait("not in \(cell)", 3, line: line) { app.staticTexts["Cell \(cell) of Materiali"].exists } }
+        numbers()
+        press("5", "⏎")
+        isIn("B3")
+        expect("Materiali.B2", "5")
+        press("6", "→")
+        isIn("C3")
+        expect("Materiali.B3", "6")
+        press("↑"); isIn("C2")
+        press("←"); isIn("B2")
+        press("↓"); isIn("B3")
+        XCTAssert(hasPad)
+        // Between two keys it is one of them.
+        press("7", "8", "9")
+        let a = thing("key.7").frame, b = thing("key.8").frame, c = thing("key.4").frame
+        XCTAssertEqual(a.maxX, b.minX, accuracy: 0.6)
+        XCTAssertEqual(a.maxY, c.minY, accuracy: 0.6)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: a.maxX, dy: a.maxY)).tap()
+        wait("nothing between two keys", 3) { formula.count == 4 }
+        press("%", "€")
+        written(formula)
+    }
+
+    func testAccentsOfOtherLanguages() throws {
+        for (language, accents) in [("de", ["ä", "ö", "ü", "ß"]), ("fr", ["é", "è", "à", "ç", "ù"]), ("en", ["?", "!"])] {
+            try launchKeys(connected: true, language: language, region: language == "en" ? "en_US" : "\(language)_\(language.uppercased())", typing: "")
+            wait("no keys", 6) { hasPad }
+            letters()
+            for k in accents where !(isPhone && language == "en") { XCTAssert(thing("key.\(k)").waitForExistence(timeout: 2), "\(language): no \(k)") }
+            numbers()
+            press(language == "en" ? "." : ",", language == "en" ? "," : ";")
+            picture("keys \(language)")
+        }
     }
 
     func testKeyboardButton() throws {

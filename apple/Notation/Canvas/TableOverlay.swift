@@ -401,7 +401,7 @@ final class TableSigns: UIInputView {
         allowsSelfSizing = true
         // Without it the page is seen through them.
         backgroundColor = .secondarySystemBackground
-        let row = Self.row(tables, switches: true)
+        let row = Self.row(tables)
         addSubview(row)
         row.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -414,8 +414,7 @@ final class TableSigns: UIInputView {
 
     static let height: CGFloat = 46
 
-    /// `switches`: with the way back to the numbers.
-    static func row(_ tables: TableEditor?, switches: Bool) -> UIStackView {
+    static func row(_ tables: TableEditor?) -> UIStackView {
         let row = UIStackView()
         row.distribution = .fillProportionally
         func add(_ title: String, _ label: String? = nil, bold: Bool = true, _ run: @escaping (TableEditor) -> Void) {
@@ -431,11 +430,11 @@ final class TableSigns: UIInputView {
             }, for: .touchUpInside)
             row.addArrangedSubview(b)
         }
-        if switches { add("123", loc("Numbers")) { $0.useKeypad(true) } }
+        // The way back to the numbers.
+        add("123", loc("Numbers")) { $0.useKeypad(true) }
         let names: [(String, String?)] = [("=", loc("Equals")), ("+", loc("Plus")), ("−", loc("Minus")), ("×", loc("Times")), ("÷", loc("Divided by")),
                                           ("(", nil), (")", nil), (":", loc("To")), (Core.argumentSeparator, nil)]
         for (sign, label) in names { add(sign, label) { $0.insertOperator(sign) } }
-        if !switches, let sum = Core.functions.first(where: { $0.english == "SUM" }) { add(sum.name) { $0.insertFunction("SUM") } }
         let more = UIButton(type: .system)
         more.setImage(UIImage(systemName: "function", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)), for: .normal)
         more.tintColor = .label
@@ -446,100 +445,5 @@ final class TableSigns: UIInputView {
         })
         row.addArrangedSubview(more)
         return row
-    }
-}
-
-/// Numbers, and what else amounts and formulas need: the keyboard for a cell on an iPhone, and on an iPad
-/// where the system keeps its own off the screen.
-final class TableKeypad: UIInputView, UIInputViewAudioFeedback {
-    private weak var tables: TableEditor?
-    var enableInputClicksWhenVisible: Bool { true }
-
-    private static let plain = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : .white }
-    private static let gray = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.27, alpha: 1) : UIColor(rgb: 0xB4B8C1) }
-
-    init(tables: TableEditor?) {
-        self.tables = tables
-        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: 300), inputViewStyle: .keyboard)
-        allowsSelfSizing = true
-        let signs = TableSigns.row(tables, switches: false)
-        let keys = UIStackView()
-        (keys.axis, keys.spacing, keys.distribution) = (.vertical, 7, .fillEqually)
-        let rows = [["1", "2", "3", "⌫"], ["4", "5", "6", "%"], ["7", "8", "9", "€"], ["ABC", "0", Core.decimalSeparator, "Done"]]
-        for row in rows {
-            let line = UIStackView(arrangedSubviews: row.map(key))
-            (line.spacing, line.distribution) = (7, .fillEqually)
-            keys.addArrangedSubview(line)
-        }
-        // Shorter where the display is on its side.
-        Self.lay(signs, keys, in: self, height: UIScreen.main.bounds.height < 500 ? 152 : 222, width: 520)
-    }
-
-    /// The signs over the keys, in the middle and not wider than `width`.
-    static func lay(_ signs: UIView, _ keys: UIView, in view: UIView, height: CGFloat, width: CGFloat) {
-        for v in [signs, keys] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(v)
-        }
-        let room = view.safeAreaLayoutGuide
-        let high = keys.heightAnchor.constraint(equalToConstant: height), wide = keys.widthAnchor.constraint(equalTo: room.widthAnchor, constant: -14)
-        (high.priority, wide.priority) = (.defaultHigh, .defaultHigh)
-        NSLayoutConstraint.activate([
-            signs.topAnchor.constraint(equalTo: view.topAnchor), signs.heightAnchor.constraint(equalToConstant: TableSigns.height),
-            signs.leadingAnchor.constraint(equalTo: keys.leadingAnchor, constant: -1), signs.trailingAnchor.constraint(equalTo: keys.trailingAnchor, constant: 1),
-            keys.topAnchor.constraint(equalTo: signs.bottomAnchor, constant: 6), keys.centerXAnchor.constraint(equalTo: room.centerXAnchor),
-            keys.widthAnchor.constraint(lessThanOrEqualToConstant: width), keys.bottomAnchor.constraint(equalTo: room.bottomAnchor, constant: -7), high, wide,
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    private func key(_ k: String) -> UIView {
-        let isGray = ["⌫", "ABC", "Done"].contains(k)
-        let b = Self.button(k, title: k == "Done" ? loc("Done") : nil, symbol: k == "⌫" ? "delete.left" : nil,
-                            label: k == "⌫" ? loc("Delete") : k == "Done" ? loc("Done") : k == "ABC" ? loc("Letters") : k, isGray: isGray)
-        b.addAction(UIAction { [weak self] _ in self?.pressed(k) }, for: .touchDown)
-        if k == "⌫" { b.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(cleared(_:)))) }
-        return b
-    }
-
-    /// `k`: its name, and what it shows without a `title` or a `symbol`.
-    static func button(_ k: String, title: String? = nil, symbol: String? = nil, label: String, isGray: Bool) -> UIButton {
-        var c = UIButton.Configuration.filled()
-        c.baseBackgroundColor = isGray ? gray : plain
-        c.baseForegroundColor = .label
-        c.background.cornerRadius = 6
-        c.contentInsets = .zero
-        if let symbol { c.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18)) }
-        let b = UIButton(configuration: c)
-        if symbol == nil { Self.title(title ?? k, of: b, size: isGray ? 16 : 23) }
-        b.accessibilityLabel = label
-        b.accessibilityIdentifier = "key.\(k)"
-        b.accessibilityTraits = .keyboardKey
-        b.layer.shadowColor = UIColor.black.cgColor
-        (b.layer.shadowOpacity, b.layer.shadowRadius, b.layer.shadowOffset) = (0.3, 0, CGSize(width: 0, height: 1))
-        return b
-    }
-
-    static func title(_ s: String, of b: UIButton, size: CGFloat = 23) {
-        b.configuration?.attributedTitle = AttributedString(s, attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: size)]))
-    }
-
-    private func pressed(_ k: String) {
-        guard let tables else { return }
-        UIDevice.current.playInputClick()
-        switch k {
-        case "⌫": tables.deleteBackward()
-        case "ABC": tables.useKeypad(false)
-        case "Done": tables.done()
-        case "€": tables.isFresh && !tables.draft.isEmpty ? tables.toggle(.currency) : tables.insert(" €")
-        case "%" where tables.isFresh && !tables.draft.isEmpty: tables.toggle(.percent)
-        default: tables.insert(k)
-        }
-    }
-
-    /// Held: all of it.
-    @objc private func cleared(_ g: UILongPressGestureRecognizer) {
-        if g.state == .began { tables?.deleteToStart() }
     }
 }

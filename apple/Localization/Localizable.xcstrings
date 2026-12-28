@@ -1615,6 +1615,46 @@
         }
       }
     },
+    "Cell Above" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cella sopra"
+          }
+        }
+      }
+    },
+    "Cell Below" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cella sotto"
+          }
+        }
+      }
+    },
+    "Cell to the Left" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cella a sinistra"
+          }
+        }
+      }
+    },
+    "Cell to the Right" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cella a destra"
+          }
+        }
+      }
+    },
     "Center" : {
       "localizations" : {
         "it" : {
@@ -4997,6 +5037,16 @@
         }
       }
     },
+    "On" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attivo"
+          }
+        }
+      }
+    },
     "On the Cover" : {
       "localizations" : {
         "it" : {
@@ -5896,6 +5946,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Riprendi"
+          }
+        }
+      }
+    },
+    "Return" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invio"
           }
         }
       }
