@@ -111,6 +111,7 @@
 		838DDA478A055DCD1B03D06C /* DocumentPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EC26550A1F6A7D4B6F16F24 /* DocumentPages.swift */; };
 		88655C8E8D2D5E7F7D4A503C /* DocumentCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = A189334D299738845D712EDB /* DocumentCamera.swift */; };
 		8A0C9395C849D3D07CDDC16B /* Exporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38931A5D4BF324735E12D52F /* Exporter.swift */; };
+		8D80C809740120879CEA6EDA /* TableKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AF81CA0C6EFDF0C3C98B6E9 /* TableKeys.swift */; };
 		8E9DE181ED8B0F6E96287270 /* SmoothTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03388160058EA45E8DE0DE9 /* SmoothTest.swift */; };
 		904D76BFF9CD03DD2227CF37 /* Thumbnails.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20F3826748C1D084495558F /* Thumbnails.swift */; };
 		9063032D85FBD4D912EED213 /* TextBoxes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A869210A122F6B85417FB1 /* TextBoxes.swift */; };
@@ -319,6 +320,7 @@
 		61A2D064E9D00406CE8FE5B9 /* Renderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Renderer.swift; sourceTree = "<group>"; };
 		61C6BD1E9D7A7E4B916C31EB /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		680895585AF71AB274872D08 /* Handwriting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Handwriting.swift; sourceTree = "<group>"; };
+		6AF81CA0C6EFDF0C3C98B6E9 /* TableKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableKeys.swift; sourceTree = "<group>"; };
 		776911190133FD96FDBE2A66 /* PencilSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilSettings.swift; sourceTree = "<group>"; };
 		78DC8AD8B04F1B0213FF8731 /* Notation.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Notation.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7C2A93E34717F68FCF1B1B36 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -403,6 +405,7 @@
 				9BD5BBFC5E88BB80A2DF450E /* RulerView.swift */,
 				9F45A6A410ACFB7C7509AFE1 /* TableEditor.swift */,
 				2FACCDC3419F90AB2ACC7A70 /* TableHandle.swift */,
+				6AF81CA0C6EFDF0C3C98B6E9 /* TableKeys.swift */,
 				4FFAE29427FE1971708F29EE /* TableOverlay.swift */,
 				B5C1FA7BD3BFA15151169392 /* Tables.swift */,
 				12D51D5D93F9EEB42128C3FB /* TableSamples.swift */,
@@ -899,6 +902,7 @@
 				48409DC802B72B716FD51EC4 /* TableBar.swift in Sources */,
 				F7634293A60AFF78C6A38300 /* TableEditor.swift in Sources */,
 				483C7A1E233F48153700340D /* TableHandle.swift in Sources */,
+				8D80C809740120879CEA6EDA /* TableKeys.swift in Sources */,
 				C9E37656D6FFAA68255FBA8C /* TableOverlay.swift in Sources */,
 				CA2CD54986385B385CF30B89 /* TableSamples.swift in Sources */,
 				32BC665A3AC7528E540CE9FE /* Tables.swift in Sources */,

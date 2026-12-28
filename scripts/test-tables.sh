@@ -45,6 +45,10 @@ fi
 xcodebuild build-for-testing -project $root/apple/Notation.xcodeproj -scheme Notation -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath $work/build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO NOTATION_BUILD_DIR=$work/core > $work/build.log 2>&1 \
   || { grep error: $work/build.log; exit 1 }
+# Touches of the Pencil, and a keyboard connected.
+xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=18.0 -fobjc-arc -dynamiclib -framework UIKit -framework Foundation \
+  $root/apple/Tests/PencilInput/Stand.m -o $work/stand.dylib || exit 1
+export TEST_RUNNER_STAND_LIBRARY=$work/stand.dylib
 runs=($work/build/Build/Products/*.xctestrun(om[1]))
 now=$(date +%m%d-%H%M%S)
 typeset -A jobs_of

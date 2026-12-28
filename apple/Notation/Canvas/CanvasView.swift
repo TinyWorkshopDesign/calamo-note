@@ -2885,7 +2885,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             switch key.input {
             case UIKeyCommand.inputDelete: return delete(nil)
             case UIKeyCommand.inputEscape: return tables.close()
-            case "\r", "\t": return tables.startTyping()
+            case "\r", "\t": return tables.startTyping(asks: false)
             default: return nudged(key)
             }
         }
@@ -2899,7 +2899,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         case "\t": tables.step(.tab)
         default: break
         }
-        tables.startTyping()
+        tables.startTyping(asks: false)
     }
 
     // MARK: Touches
@@ -2920,7 +2920,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         cellTap = isSecond ? nil : cell.map { ($0, now) }
         let isSame = found.id == tables.table?.id && !tables.isWhole && p == tables.place && (tables.area?.count ?? 1) == 1
         // Twice on a cell: to write in what is there.
-        if isSecond, isSame, !byHand { return tables.startTyping(edits: true) }
+        if isSecond, isSame { return tables.startTyping(edits: true) }
         if isSame, !byHand, !isMac {
             // Again on the one in use: what can be done with it, if a third tap does not come.
             if tables.isTyping, !tables.isFresh { return }
@@ -2932,8 +2932,19 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             return DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: menu)
         }
         // One tap only chooses it: the keyboard comes if it was there, or if there are keys to press.
-        tables.open(found, at: p, types: tables.isTyping || TableEditor.hasKeys, byHand: byHand)
+        tables.open(found, at: p, types: tables.isTyping || TableEditor.hasKeys, asks: false, byHand: byHand)
         showCursor()
+    }
+
+    /// In the cell being written, over which its field is. The Pencil writes in it, and its taps can be dots:
+    /// only two on a cell where nothing was written yet are for the keyboard.
+    func cellTapped(at p: CGPoint, byHand: Bool) {
+        guard let tables, let cell = tables.cell else { return }
+        guard byHand, tables.isByHand else { return tables.askForKeys() }
+        let now = CACurrentMediaTime()
+        let isSecond = cellTap.map { $0.cell == cell && now - $0.time < 0.4 } ?? false
+        cellTap = isSecond ? nil : (cell, now)
+        if isSecond, tables.isFresh { tables.startTyping(edits: true) }
     }
 
     /// Opens the table there, whatever the tool in use.

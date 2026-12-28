@@ -3250,6 +3250,16 @@
         }
       }
     },
+    "Hide Keyboard" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nascondi tastiera"
+          }
+        }
+      }
+    },
     "Hide Pages" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6360,12 +6370,32 @@
         }
       }
     },
+    "Shift" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maiuscole"
+          }
+        }
+      }
+    },
     "Show folders inside" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mostra le cartelle interne"
+          }
+        }
+      }
+    },
+    "Show Keyboard" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra tastiera"
           }
         }
       }
@@ -6584,6 +6614,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ordina per"
+          }
+        }
+      }
+    },
+    "Space" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spazio"
           }
         }
       }
