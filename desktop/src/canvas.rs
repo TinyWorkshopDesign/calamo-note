@@ -1343,6 +1343,9 @@ fn transform(drag: Drag, start: (f32, f32), p: (f32, f32)) -> Affine {
 }
 
 #[cfg(test)]
+mod table_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

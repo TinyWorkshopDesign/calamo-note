@@ -144,7 +144,7 @@ fn draw_table(surface: &mut Surface, t: &Table, paper: Color, ctx: &egui::Contex
         let [r, g, b, a] = c.to_srgba_unmultiplied();
         Color(u32::from_be_bytes([r, g, b, a]))
     };
-    let everything = egui::Rect::EVERYTHING;
+    let everything = t.on_page(t.outline(true)).expand(100.0);
     // Letters are laid out large, for their widths not to be rounded much.
     let k = 4.0;
     let pieces = tables::pieces(t, &Colors::on(paper), Default::default(), everything, k, &mut |job| ctx.fonts_mut(|f| f.layout_job(job)));
