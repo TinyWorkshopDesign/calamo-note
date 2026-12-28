@@ -40,17 +40,24 @@ final class TableEditor: ObservableObject {
     @Published private(set) var homePage = 0
     @Published var shownPage = 0
     /// Numbers and formulas are more likely than letters.
-    var usesKeypad = true
+    var usesKeypad = true { didSet { padView?.showsNumbers = usesKeypad } }
     /// Something to type with was asked for, and is on the screen if it can be. See `pad`.
     var showsKeys = false
     /// The system keeps its keyboard off the screen, for the one connected or for the Pencil.
     var systemHides = false
+    /// With the keyboard connected now the system was seen to show its own all the same.
+    var systemShows = false
     /// A keyboard is on the screen, of the system or of the app.
     @Published var areKeysUp = false
     var keysCheck: DispatchWorkItem?
+    var keysPlace: DispatchWorkItem?
     /// Of the app, for both the fields.
-    var keypad: TableKeypad?
-    var letters: TableLetters?
+    var padView: TablePad?
+    var padColors = PadColors(AppTheme.current.palette(isDark: false)) { didSet { padView?.colors = padColors } }
+    /// Where the keyboard begins, from the top of the window, once it stands still.
+    @Published var keysTop: CGFloat?
+    /// The keyboard of the app is on the screen: the bar stands on it.
+    @Published var isJoined = false
     /// A field takes the keyboard by itself, and not for a touch in it.
     private(set) var isTaking = false
     /// The table fills the screen: what moves it is in the bar.
@@ -120,6 +127,7 @@ final class TableEditor: ObservableObject {
         isByHand = byHand
         hidesError = false
         usesKeypad = !isTextual(p, in: now)
+        keepKeys()
         canvas?.tableChanged(opened: !wasOpen)
         // What went wrong comes before the keyboard.
         if types, !byHand, look?.error == nil { startTyping(asks: asks) } else { stopTyping() }
@@ -268,6 +276,7 @@ final class TableEditor: ObservableObject {
     func began(_ field: CellField) {
         wantsKeyboard = false
         if !isTyping { isTyping = true }
+        placeBar()
         lookForKeys()
         canvas?.tableTypingChanged()
     }
@@ -279,6 +288,7 @@ final class TableEditor: ObservableObject {
             isTyping = false
             showsKeys = false
             keysCheck?.cancel()
+            placeBar()
             if !Self.hasKeys { systemHides = false }
             canvas?.tableTypingChanged()
         }
@@ -289,7 +299,13 @@ final class TableEditor: ObservableObject {
     func typed(_ text: String, caret: NSRange, in field: CellField) {
         guard isOpen else { return }
         picked = nil
-        set(text, caret: caret, from: field)
+        // What writes by hand can put the text before it moves the cursor: this is after what was added.
+        let was = isFresh ? NSRange(location: 0, length: (draft as NSString).length) : self.caret
+        let added = (text as NSString).length - ((draft as NSString).length - was.length)
+        let isLate = caret.length == 0 && added > 0 && caret.location <= was.location
+            && (text as NSString).substring(to: was.location) == (draft as NSString).substring(to: was.location)
+            && (text as NSString).substring(from: was.location + added) == (draft as NSString).substring(from: NSMaxRange(was))
+        set(text, caret: isLate ? NSRange(location: was.location + added, length: 0) : caret, from: field)
     }
 
     /// The cursor was moved in a field.
@@ -337,11 +353,6 @@ final class TableEditor: ObservableObject {
         let r = at.length > 0 ? at : now.rangeOfComposedCharacterSequence(at: at.location - 1)
         picked = nil
         set(now.replacingCharacters(in: r, with: ""), caret: NSRange(location: r.location, length: 0))
-    }
-
-    /// All that is before the cursor.
-    func deleteToStart() {
-        while !isFresh, !draft.isEmpty, caret.location > 0 || caret.length > 0 { deleteBackward() }
     }
 
     /// A function, by its English name, with the cursor between the parentheses. In an empty cell
@@ -1073,14 +1084,17 @@ final class CellField: UITextField, UITextFieldDelegate, UIGestureRecognizerDele
     private lazy var signs = TableSigns(tables: tables)
 
     override var inputView: UIView? {
-        get {
-            switch tables?.pad {
-            case .numbers: tables?.keypad
-            case .letters: tables?.letters
-            case nil: nil
-            }
-        }
+        get { tables?.pad == nil ? nil : tables?.padView }
         set {}
+    }
+
+    /// Undo, redo and paste of the system, over the keyboard: not over the one of the app.
+    private lazy var assistant = (inputAssistantItem.leadingBarButtonGroups, inputAssistantItem.trailingBarButtonGroups)
+
+    func placeAssistant() {
+        let (leading, trailing) = assistant, hides = tables?.pad != nil
+        inputAssistantItem.leadingBarButtonGroups = hides ? [] : leading
+        inputAssistantItem.trailingBarButtonGroups = hides ? [] : trailing
     }
 
     override var inputAccessoryView: UIView? {

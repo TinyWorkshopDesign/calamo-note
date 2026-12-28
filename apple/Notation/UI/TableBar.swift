@@ -111,13 +111,22 @@ struct TableBar: View {
     @ObservedObject var tables: TableEditor
     @Environment(\.palette) private var palette
     @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.horizontalSizeClass) private var widthClass
     @ScaledMetric(relativeTo: .body) private var textSize = 17
+    /// An iPhone, or a narrow window.
+    private var isNarrow: Bool { isPhone || widthClass == .compact }
 
     /// Room it takes from the page, with the space around it.
     static let height: CGFloat = 62
+    /// On the keyboard of the app.
+    static let joinedHeight: CGFloat = 57
+    /// Under the bar where it floats over the page.
+    static let gap: CGFloat = 8
 
-    private var hasHint: Bool { tables.canPick || tables.isAway }
-    private var hasFunctions: Bool { tables.isTyping && (tables.isFormula || tables.draft.isEmpty) && !(isPhone && heightClass == .compact) && !tables.isAway }
+    private var isJoined: Bool { tables.isJoined }
+    private var colors: PadColors { PadColors(palette) }
+    private var hasHint: Bool { tables.canPick && !isJoined || tables.isAway }
+    private var hasFunctions: Bool { tables.isTyping && (tables.isFormula || tables.draft.isEmpty) && !(isPhone && heightClass == .compact) && !tables.isAway && !isJoined }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -126,11 +135,12 @@ struct TableBar: View {
                 line
                 if hasHint { hint }
             }
-            .barSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .modifier(TableBarSurface(isJoined: isJoined, colors: colors))
         }
         .buttonStyle(.plain)
         .foregroundStyle(.theme(\.ink))
-        .frame(maxWidth: 720)
+        .frame(maxWidth: isJoined ? .infinity : 720)
+        .onChange(of: palette, initial: true) { tables.padColors = colors }
         .animation(.snappy(duration: 0.2), value: hasHint)
         .animation(.snappy(duration: 0.2), value: hasFunctions)
         .accessibilityElement(children: .contain)
@@ -144,19 +154,19 @@ struct TableBar: View {
                     .padding(.vertical, -3)
                     .padding(.leading, -8)
             }
-            Text(verbatim: tables.isWhole ? tables.table?.name ?? "" : isPhone && !tables.isAway ? tables.address : "\(tables.table?.name ?? "") · \(tables.address)")
-                .appFont(.footnote, weight: .semibold, digits: true)
+            Text(verbatim: tables.isWhole ? tables.table?.name ?? "" : isNarrow && !tables.isAway ? tables.address : "\(tables.table?.name ?? "") · \(tables.address)")
+                .appFont(isJoined && !isNarrow ? .body : .footnote, weight: isJoined && !isNarrow ? .regular : .semibold, digits: true)
                 .foregroundStyle(.theme(\.secondary))
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(maxWidth: isPhone ? 110 : 200)
+                .frame(maxWidth: isNarrow ? 110 : 200)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel(loc("Cell \(tables.address) of \(tables.table?.name ?? "")"))
             if tables.isWhole { whole } else {
-            FormulaField(tables: tables, ink: palette.ink, accent: palette.accent, size: min(textSize, 26))
-                .padding(.horizontal, 10)
+            FormulaField(tables: tables, ink: palette.ink, accent: palette.accent, size: min(isJoined ? textSize * 20 / 17 : textSize, 26))
+                .padding(.horizontal, isJoined && !isPhone ? 14 : 10)
                 .frame(minHeight: 38)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.theme(\.background)))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isJoined ? Color(rgb: colors.well) : Color(rgb: palette.background)))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tables.isTyping ? .theme(\.accent) : .theme(\.line), lineWidth: tables.isTyping ? 1.8 : 1))
             }
             if tables.isByHand {
@@ -171,7 +181,7 @@ struct TableBar: View {
             if !isMac, !tables.isWhole {
                 let isUp = tables.isTyping && tables.areKeysUp
                 Button { tables.toggleKeys() } label: {
-                    Image(systemName: isUp ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 17, weight: .medium)).foregroundStyle(.theme(\.accent))
+                    Image(systemName: isUp ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: isJoined && !isPhone ? 21 : 17, weight: .medium)).foregroundStyle(.theme(\.accent))
                         .frame(width: isPhone ? 32 : 38, height: 38).contentShape(Rectangle())
                 }
                 .accessibilityLabel(isUp ? "Hide Keyboard" : "Show Keyboard")
@@ -195,9 +205,13 @@ struct TableBar: View {
             .accessibilityLabel("Done")
             .accessibilityIdentifier("table.done")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
-        .padding(.vertical, 7)
+        .padding(.leading, isJoined && isPhone ? 10 : 14)
+        .padding(.trailing, isJoined && !isPhone ? 14 : 8)
+        .padding(.top, isJoined ? 11 : 7)
+        .padding(.bottom, isJoined ? 2 : 7)
+        .frame(height: isJoined ? Self.joinedHeight : nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("table.bar")
     }
 
     /// Instead of a cell, how large the table is.
@@ -216,7 +230,7 @@ struct TableBar: View {
         if tables.isFormula, let look = tables.look {
             let isError = look.error != nil, isPartial = !tables.isFresh && look.error == .syntax
             Text(verbatim: isPartial ? "…" : look.result)
-                .appFont(.subheadline, weight: .bold, digits: true)
+                .appFont(isJoined && !isNarrow ? .body : .subheadline, weight: .bold, digits: true)
                 .foregroundStyle(isPartial ? AnyShapeStyle(.theme(\.secondary)) : isError ? AnyShapeStyle(Color.red) : AnyShapeStyle(.theme(\.accent)))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -277,6 +291,30 @@ struct TableBar: View {
         .fixedSize()
         .padding(.horizontal, 6)
         .barSurface(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// A card over the page, or the top of the keyboard of the app, in its color.
+private struct TableBarSurface: ViewModifier {
+    var isJoined: Bool
+    var colors: PadColors
+
+    func body(content: Content) -> some View {
+        // One tree for both: another one would make the field again, and the keyboard would go.
+        content
+            .background {
+                if isJoined {
+                    // Also behind the round corners of the keyboard.
+                    Rectangle().fill(Color(rgb: colors.panel)).padding(.bottom, -60)
+                        .overlay(alignment: .top) { Rectangle().fill(Color(rgb: colors.line)).frame(height: 1) }
+                        // As wide as the keys, also beside a strip of the system.
+                        .ignoresSafeArea(.container, edges: .horizontal)
+                        .onTapGesture {}
+                        .accessibilityHidden(true)
+                } else {
+                    Color.clear.barSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+            }
     }
 }
 

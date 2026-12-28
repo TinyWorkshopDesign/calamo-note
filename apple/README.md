@@ -526,11 +526,14 @@ same size at any zoom, and `TableBar` is the bar with the formula.
 - What is on the screen to type with is in `TableKeys.swift`. Two taps on a cell, with a finger or with
   the Pencil, a tap in the bar and the button of the keyboard ask for it. With a keyboard connected,
   also the one of a Mac beside the iPad, the system keeps its own off the screen, and there is no
-  public way to call it: when nothing comes in half a second the cell has a keyboard of the app, with
-  numbers or with letters (Latin ones, with accents when a key is held). Which keyboard is connected
-  can not be known. Closed from the button it stays closed, as long as one is connected, until the
-  button opens it again. The other texts of the app (search, titles, text boxes) have only the
-  keyboard of the system.
+  public way to call it: when nothing comes in half a second the cell has a keyboard of the app.
+  Which keyboard is connected can not be known. Closed from the button it stays closed, as long as one
+  is connected, until the button opens it again. The other texts of the app (search, titles, text
+  boxes) have only the keyboard of the system.
+- The keyboard of the app is `TablePad.swift`: on an iPad letters and numbers side by side, on an
+  iPhone one of them at a time. The bar stands on it, in the same color (`PadColors`, from the theme).
+  Return and the arrows confirm and go to another cell. The letters with accents of the first language
+  of the person have a key; the others come when a key is held. Touches between two keys are never lost.
 - The letter or the number of a line selects it, and tapped again opens its menu. Dragged it goes
   elsewhere among the others; its end changes its size.
 - The handle selects the whole table, or moves it, in line with other tables and the middle of the

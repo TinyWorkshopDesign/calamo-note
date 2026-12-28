@@ -185,6 +185,10 @@ struct NotebookView: View {
         }
     }
 
+    /// The bar of a cell stands on the keyboard of the app.
+    @State private var isBarOnKeys = false
+    @State private var keysTop: CGFloat?
+
     private var screen: some View {
         GeometryReader { geo in
             // Half open like a laptop: the page above, the canvas to write on below; when a text is
@@ -199,7 +203,11 @@ struct NotebookView: View {
             let isStrip = hasStrip(room)
             let covered = usesSystemBar ? BarMetrics.top + (hasDock || hasToolsAtSide ? 0 : BarMetrics.row)
                 : BarMetrics.header(geo.size) + (isStrip ? PagesRail.height : 0)
-            let tableBar = canvas.table == .none ? 0 : TableBar.height, tableAtTop = !isPhone && hasDock && edge.isVertical
+            let isJoined = isBarOnKeys && canvas.table != .none
+            // Zero, but for when the view does not make room for the keyboard: it happens while the device is turned.
+            let lift = isJoined ? max(0, geo.frame(in: .global).maxY - (keysTop ?? .infinity)) : 0
+            let tableBar = canvas.table == .none ? 0 : isJoined ? TableBar.joinedHeight : TableBar.height
+            let tableAtTop = !isPhone && hasDock && edge.isVertical && !isJoined
             let inset = (isDesk ? 0 : geo.safeAreaInsets.top) + covered + (searching ? BarMetrics.search : 0)
                 + (hasDock ? edge.insets.top : 0) + (showsTitle(room) ? BarMetrics.title : 0) + (tableAtTop ? tableBar : 0)
             ZStack(alignment: .top) {
@@ -236,12 +244,14 @@ struct NotebookView: View {
                         if rail > 0 { pagesRail(.vertical) }
                         VStack(spacing: 0) {
                             if isStrip { pagesRail(.horizontal) }
-                            page(geo, room: room, hasDock: hasDock, isDesk: isDesk, isTight: isTight, tableAtTop: tableAtTop)
+                            page(geo, room: room, hasDock: hasDock, isDesk: isDesk, isTight: isTight, tableAtTop: tableAtTop, rail: rail, isJoined: isJoined, lift: lift)
                         }
                     }
                 }
             }
             .onChange(of: room, initial: true) { dockRoom = room }
+            .onReceive(tools.tables.$isJoined) { isBarOnKeys = $0 }
+            .onReceive(tools.tables.$keysTop) { keysTop = $0 }
         }
         .overlay { if !isMac { ToolPickerOverlay(picker: tools.picker) } }
         // Cleared: the next search starts from the page now in view.
@@ -713,7 +723,7 @@ struct NotebookView: View {
     }
 
     /// Over the page: the tools and the search, or the cover in its place.
-    private func page(_ geo: GeometryProxy, room: DockEdge.Room, hasDock: Bool, isDesk: Bool, isTight: Bool, tableAtTop: Bool) -> some View {
+    private func page(_ geo: GeometryProxy, room: DockEdge.Room, hasDock: Bool, isDesk: Bool, isTight: Bool, tableAtTop: Bool, rail: CGFloat, isJoined: Bool, lift: CGFloat) -> some View {
         ZStack(alignment: .top) {
             if let edit = coverEdit {
                 CoverEditor(session: session, thumbnails: thumbnails, edit: Binding(get: { coverEdit ?? edit }, set: { coverEdit = $0 })) {
@@ -728,7 +738,7 @@ struct NotebookView: View {
                         SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } },
                                   startsTyping: search.query.isEmpty, onClose: endSearch)
                     }
-                    if tableAtTop, canvas.table != .none { TableBar(tables: tools.tables).padding(.top, 8) }
+                    if tableAtTop, canvas.table != .none { Color.clear.frame(height: TableBar.height - TableBar.gap).padding(.top, 8) }
                     if hasDock {
                         ToolDock(tools: tools, edge: dock(room), scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() })
                             .padding(.horizontal, -12)
@@ -736,6 +746,8 @@ struct NotebookView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, hasDock ? (searching ? 6 : 0) : BarMetrics.top + (isDesk ? geo.laptopFold?.maxY ?? 0 : 0))
+                // The tools at the bottom stand on the bar, when this is on the keyboard.
+                .padding(.bottom, isJoined ? TableBar.joinedHeight + lift : 0)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .overlay(alignment: .bottom) {
                     let above = toolsBelow(hasDock ? dock(room).wrappedValue : nil)
@@ -743,9 +755,21 @@ struct NotebookView: View {
                         if isPhone { FingerHint() }
                         // The header says it already.
                         if showsTitle(room), !isMac, canvas.table == .none { PageIndicator(page: shownPage, count: pages.count) { showingPages = true } }
-                        if canvas.table != .none, !tableAtTop { TableBar(tables: tools.tables).padding(.horizontal, isPhone ? 8 : 16) }
+                        if canvas.table != .none, !tableAtTop { Color.clear.frame(height: isJoined ? TableBar.joinedHeight : TableBar.height - TableBar.gap) }
                     }
                     .padding(.bottom, 8 + above)
+                    .allowsHitTesting(canvas.table == .none)
+                }
+                // One view wherever it is: made again it would lose the keyboard.
+                .overlay(alignment: tableAtTop ? .top : .bottom) {
+                    let above = toolsBelow(hasDock ? dock(room).wrappedValue : nil)
+                    if canvas.table != .none {
+                        TableBar(tables: tools.tables)
+                            .padding(.horizontal, isJoined ? 0 : isPhone ? 8 : 16)
+                            .padding(.leading, isJoined ? -rail : 0)
+                            .padding(.top, tableAtTop ? 8 + (searching ? 6 + BarMetrics.search : 0) : 0)
+                            .padding(.bottom, isJoined ? lift : tableAtTop ? 0 : TableBar.gap + above)
+                    }
                 }
             }
         }
