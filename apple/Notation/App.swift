@@ -147,9 +147,6 @@ struct RootView: View {
                 // their list: the password would be asked for each.
                 if s.isSecure, root != .secure { store.lock() } else { store.refresh() }
             }
-            #if PENCIL_DIAGNOSTICS
-            .defersSystemGestures(on: s.defersEdges ? .all : [])
-            #endif
         }
         .onChange(of: session?.url, initial: true) { store.openSession = session }
         .onReceive(store.$asksToOpen) { url in
