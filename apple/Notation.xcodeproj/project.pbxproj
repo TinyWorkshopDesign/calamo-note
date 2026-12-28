@@ -69,6 +69,7 @@
 		413751E6D897A5B2D8875B31 /* NotebookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF4D2775AC566EF5FDAE8E9F /* NotebookView.swift */; };
 		43C1048F0FD75AC6B05C4E6E /* CoreNotebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35EA22A962D693827412C5F0 /* CoreNotebook.swift */; };
 		47FEE2A37AC47989AD18538A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7C2A93E34717F68FCF1B1B36 /* Assets.xcassets */; };
+		49FE79969F981BC85DC95CDA /* ToolPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89D1246E1F391226E8B35C5F /* ToolPicker.swift */; };
 		4A2E65C7669969C0C4A6EABC /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 56FFCC0CA8281F5EF9D480CB /* Localizable.xcstrings */; };
 		4D353DD931E44D13E7D4D775 /* TextBoxEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2792B653500DC5EBB775F9B /* TextBoxEditor.swift */; };
 		4DD9E5E3285DEDF7C3AB41D6 /* UIKitNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A59E84EC76B2BB56026592BD /* UIKitNames.swift */; };
@@ -300,6 +301,7 @@
 		80CA991E96C2D030E821712A /* SecureNotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureNotesView.swift; sourceTree = "<group>"; };
 		832D32DF0857F2B9A32D55E9 /* LibraryLocationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryLocationView.swift; sourceTree = "<group>"; };
 		85E00B6D0C87B3A2A52A1E9F /* NotationSearch */ = {isa = PBXFileReference; includeInIndex = 0; path = NotationSearch; sourceTree = BUILT_PRODUCTS_DIR; };
+		89D1246E1F391226E8B35C5F /* ToolPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolPicker.swift; sourceTree = "<group>"; };
 		8FCBA249C5077FF7F6F7522F /* NotebookSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookSession.swift; sourceTree = "<group>"; };
 		94ACDEED4A0DA5568D2EA478 /* RecentlyDeletedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentlyDeletedView.swift; sourceTree = "<group>"; };
 		95E38AEC54F2EAE5F38E1F8A /* FolderLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderLibrary.swift; sourceTree = "<group>"; };
@@ -404,6 +406,7 @@
 				2F5005F9A57928161ECBEBD8 /* TextFormatMenu.swift */,
 				61C6BD1E9D7A7E4B916C31EB /* Theme.swift */,
 				5C15D2F1EF032305498DE9E3 /* ToolDock.swift */,
+				89D1246E1F391226E8B35C5F /* ToolPicker.swift */,
 				1E8C00953DD724DB11850BA3 /* ToolState.swift */,
 			);
 			path = UI;
@@ -807,6 +810,7 @@
 				DB4ED284B62535B2779FFB8C /* Theme.swift in Sources */,
 				ABD4DB5DEA36F3E93B8C5270 /* Thumbnails.swift in Sources */,
 				DB5BB7C6A89F6506A21603D1 /* ToolDock.swift in Sources */,
+				49FE79969F981BC85DC95CDA /* ToolPicker.swift in Sources */,
 				EEB7EB15EEACDB474C861F99 /* ToolState.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

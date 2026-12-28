@@ -219,6 +219,7 @@ struct NotebookView: View {
             }
             .onChange(of: room, initial: true) { dockRoom = room }
         }
+        .overlay { if !isMac { ToolPickerOverlay(picker: tools.picker) } }
         // Cleared: the next search starts from the page now in view.
         .onChange(of: search.query) { if search.query.isEmpty { search.startPage = shownPage } }
         .onChange(of: pages.map(\.background)) { search.pagesChanged() }
@@ -958,6 +959,10 @@ struct ToolPalette: View {
         }
     }
 
+    private func pick(_ slot: ToolSlot, from button: CGRect, held: Bool) {
+        tools.picker.open(slot.title, ToolPicker.items(slot, tools: tools) { customizing = true }, from: button, beside: false, held: held)
+    }
+
     /// A tool of the toolbox: tap selects it; tapped again while selected, it
     /// opens its options (a small arrow shows the menu is there). A colored
     /// bar tells tools of the same kind apart.
@@ -971,7 +976,19 @@ struct ToolPalette: View {
                     Capsule().fill(Color(rgba: slot.color | 0xFF)).frame(width: 14, height: 3).offset(y: 2)
                 }
             }
-        if selected {
+        if !isMac, slot.kind != .text || !selected {
+            icon
+                .overlay {
+                    ToolTouches(picker: tools.picker) { button in
+                        if selected { return pick(slot, from: button, held: false) }
+                        tools.select(id: slot.id)
+                        onPick()
+                    } open: { pick(slot, from: $0, held: $1) }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(slot.title)
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        } else if selected {
             Menu {
                 SlotStyleItems(tools: tools, slot: slot)
                 SlotActionItems(tools: tools, slot: slot) { customizing = true }
@@ -1010,11 +1027,21 @@ struct SlotStyleItems: View {
                 })
     }
 
+    /// Menus show an image at its own size: a glyph is made as large as the symbols beside it.
+    private func icon(_ type: InkTool) -> Image {
+        guard let glyph = type.glyph.flatMap({ UIImage(named: $0) }) else { return Image(systemName: type.symbol) }
+        let size = CGSize(width: 20, height: 20)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in glyph.draw(in: CGRect(origin: .zero, size: size)) }
+        return Image(uiImage: image.withRenderingMode(.alwaysTemplate))
+    }
+
     var body: some View {
         switch slot.kind {
         case .pen:
             Picker("Pen type", selection: value(\.penType)) {
-                ForEach(ToolState.penTypes) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                ForEach(ToolState.penTypes) { type in
+                    Label { Text(type.title) } icon: { icon(type) }.tag(type)
+                }
             }
             Picker("Line", selection: value(\.dash)) {
                 ForEach(LineDash.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }

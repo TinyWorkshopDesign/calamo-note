@@ -69,7 +69,6 @@ struct ToolDock: View {
     @FocusState private var gripFocused: Bool
     @ObservedObject private var pointer = PointerDevice.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.palette) private var palette
 
     private static let spaceName = "dock"
 
@@ -78,7 +77,7 @@ struct ToolDock: View {
             let room = CGSize(width: geo.size.width - 16, height: geo.size.height - 16)
             ZStack {
                 if drag != nil { places }
-                ToolPanel(tools: tools, scale: scale, resumeTyping: resumeTyping, narrow: narrow(room), flow: flow(room), lead: AnyView(grip)) { EmptyView() }
+                ToolPanel(tools: tools, scale: scale, resumeTyping: resumeTyping, narrow: narrow(room), flow: flow(room), lead: AnyView(grip(flow(room).gripLength))) { EmptyView() }
                     .shadow(color: .black.opacity(drag == nil ? 0 : 0.25), radius: 14, y: 4)
                     .offset(drag ?? .zero)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge.alignment)
@@ -100,16 +99,14 @@ struct ToolDock: View {
     }
 
     private func flow(_ room: CGSize) -> ToolFlow {
-        let count = CGFloat(tools.slots.count + 1 + (pointer.isConnected ? 1 : 0)), extra: CGFloat = palette.extraInk == nil ? 0 : 1
-        if edge.isVertical {
-            let free = room.height - ToolFlow.grip - ToolFlow.ends
-            let isInline = free >= count * ToolFlow.columnTool + ToolFlow.columnOptions + extra * ToolFlow.swatch
-            let height = min(ToolFlow.columnTool, max(36, free / count))
-            return ToolFlow(isVertical: true, isInline: isInline, optionsFirst: edge == .right, toolHeight: height)
-        }
-        // With the button to customize them.
-        let isInline = room.width >= ToolFlow.grip + (count + 1) * BarMetrics.button + ToolFlow.ends + ToolFlow.rowOptions + extra * 36
-        return ToolFlow(isInline: isInline, optionsFirst: edge == .bottom)
+        guard edge.isVertical else { return ToolFlow(optionsFirst: edge == .bottom) }
+        // With the ruler, and the controls of color and line.
+        let count = CGFloat(tools.slots.count + 3 + (pointer.isConnected ? 1 : 0))
+        var flow = ToolFlow(isVertical: true, optionsFirst: edge == .right)
+        func height() -> CGFloat { (room.height - flow.gripLength - 2 * flow.end - 2 * flow.gap - 1) / count }
+        flow.isTight = height() < 36
+        flow.toolHeight = min(ToolFlow.columnTool, max(30, height()))
+        return flow
     }
 
     /// Where they would go.
@@ -125,14 +122,14 @@ struct ToolDock: View {
         .accessibilityHidden(true)
     }
 
-    private var grip: some View {
+    private func grip(_ length: CGFloat) -> some View {
         let isVertical = edge.isVertical
         return Image("GlyphGrip")
             .resizable()
             .frame(width: 20, height: 20)
             .rotationEffect(.degrees(isVertical ? 90 : 0))
             .foregroundStyle(.theme(\.secondary))
-            .frame(width: isVertical ? BarMetrics.row : ToolFlow.grip, height: isVertical ? ToolFlow.grip : BarMetrics.row)
+            .frame(width: isVertical ? BarMetrics.row : ToolFlow.grip, height: isVertical ? length : BarMetrics.row)
             .background { if gripFocused { RoundedRectangle(cornerRadius: 10).strokeBorder(.theme(\.accent), lineWidth: 2) } }
             .contentShape(Rectangle())
             .hoverEffect(.highlight)
