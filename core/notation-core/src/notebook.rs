@@ -79,6 +79,13 @@ pub struct PageInfo {
     /// Ids, in drawing order: `Notebook::tables` has the rest, in a language.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<String>,
+    /// Changes with how the tables look, not with the rest of the page; 0: never had any.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tables_revision: u64,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -942,6 +949,7 @@ impl Notebook {
                     ink: writing::ink_key(self.doc.page_strokes(p).filter(is_writing), p.turns.value),
                     texts: self.doc.page_texts(p).collect(),
                     tables: self.doc.page_tables(p).map(|t| t.id.clone()).collect(),
+                    tables_revision: p.tables_revision,
                 })
                 .collect(),
             can_undo: self.can_undo(),

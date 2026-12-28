@@ -53,6 +53,8 @@ pub struct Page {
     pub texts: Vec<String>,
     /// Bumped whenever something on the page changes (for render caches).
     pub revision: u64,
+    /// The same, only for how its tables look.
+    pub tables_revision: u64,
 }
 
 impl Page {
@@ -225,6 +227,9 @@ impl Document {
     fn settle(&mut self) {
         for page in self.tables.settle() {
             self.touch_page(&page);
+            if let Some(&i) = self.page_index.get(&page) {
+                self.pages[i].tables_revision = self.pages[i].revision;
+            }
         }
     }
 
@@ -289,6 +294,7 @@ impl Document {
                     strokes: Vec::new(),
                     texts: Vec::new(),
                     revision: 0,
+                    tables_revision: 0,
                 };
                 // Pages are ordered by the id of the operation that created them.
                 // Nearly always the last one: importing or loading a long document

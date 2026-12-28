@@ -109,6 +109,17 @@ fn a_list_of_materials_and_calculations_on_another_page() {
     put(&mut nb, &list, "A4", "0603");
     assert_eq!(shown(&nb, &list, "A4"), "0603");
 
+    // Ink on a page leaves how its tables look alone; a cell on it does not.
+    let page = nb.page_ids()[0].clone();
+    let seen = |nb: &Notebook| (nb.info().pages[0].revision, nb.info().pages[0].tables_revision);
+    let before = seen(&nb);
+    let text = serde_json::json!({ "page": page, "x": 0, "y": 0, "width": 9000, "height": 2000, "angle": 0, "text": "Note", "font": "sans", "size": 1600, "color": "#000000ff" });
+    nb.add_text(serde_json::from_value(text).unwrap()).unwrap();
+    let after = seen(&nb);
+    assert!(after.0 > before.0 && after.1 == before.1 && before.1 > 0);
+    put(&mut nb, &list, "A4", "0604");
+    assert!(seen(&nb).1 > after.1);
+
     let page = nb.add_page(PageTemplate::Grid);
     let sums = add(&mut nb, &page, 6, 2, "Calcoli tecnici");
     fill(
