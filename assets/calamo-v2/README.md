@@ -18,7 +18,9 @@ petrol field (#07594f) use the approved V2 coordinates. Do not recenter the slit
 ## Controls
 
 Use icons/*.svg as 24-unit template images in the Apple asset catalog. The paths
-carry an explicit black 1.8-unit stroke, round caps and joins, and no fill.
+carry an explicit black 1.8-unit stroke, round caps and joins, and no fill,
+except the nib of felt, which is solid. In Rust, filled("felt") gives the
+indices of the paths to paint inside too.
 Tint at display time. Keep the hit rectangle independent of the image size.
 Names are lowercase with hyphens. The aliases gear/settings, star/favorite,
 sidebar/library and pages/thumbnails share artwork.

@@ -199,12 +199,23 @@ enum InkTool: UInt32, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .pen: return "pencil.tip"
+        case .pen: return "scribble.variable"
         case .highlighter: return "highlighter"
         case .ballpoint: return "pencil.line"
-        case .fountain: return "signature"
+        case .fountain: return "pencil.tip"
         case .brush: return "paintbrush.pointed"
         case .pencil: return "pencil"
+        }
+    }
+
+    /// Drawn for the app; types of pen without a drawing of their own have a symbol of the system.
+    var glyph: String? {
+        switch self {
+        case .pen: return "GlyphFelt"
+        case .fountain: return "GlyphPen"
+        case .pencil: return "GlyphPencil"
+        case .highlighter: return "GlyphHighlighter"
+        case .ballpoint, .brush: return nil
         }
     }
 }
