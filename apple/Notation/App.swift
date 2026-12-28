@@ -21,8 +21,16 @@ struct NotationApp: App {
         WindowGroup {
             OnlyWindow()
                 .modifier(AppFontsRoot())
+                .modifier(ThemeRoot())
                 .environmentObject(store)
                 .onAppear {
+                    store.onProtected = { id in
+                        LastPages.forget(id)
+                        Task { await PagePictures.shared.forget() }
+                    }
+                    #if PENCIL_DIAGNOSTICS
+                    NotebookSession.preparePencilCounts()
+                    #endif
                     store.start()
                     // What would hold up the first notebook, or a screen that asks for it.
                     Task.detached(priority: .utility) {
@@ -89,7 +97,8 @@ extension NotebookSession: Identifiable {}
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
-///   -showSettings <screen>  open the settings: main, library, secure, assistants, interfaceFont, folderFont or icon
+///   -showSettings <screen>  open the settings: main, library, secure, assistants, theme, interfaceFont, folderFont or icon
+///   -notation.theme <theme>  e.g. leonardo, gruvbox or tokyoNight
 ///   -font.interface <font>, -font.folders <font>  e.g. rounded, serif, "Avenir Next"
 ///   -showIcons YES   open the choice of the app icon
 ///   -testIcon <asset>  take that icon

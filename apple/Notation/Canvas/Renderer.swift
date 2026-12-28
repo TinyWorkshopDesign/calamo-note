@@ -79,21 +79,21 @@ fragment float4 mesh_fragment(VertexOut in [[stage_in]], texture2d<float> paper 
         // Graphite on paper. `paper` is the height of the paper's tooth with a
         // uniform distribution; the lead only touches the tooth above
         // 1 - coverage, so light pressure catches the peaks and firm pressure
-        // fills the valleys. Coverage thins out towards the stroke edges.
+        // fills the valleys. Under the grain lies an even film, that keeps the
+        // centre legible; both fade out to nothing at the edges.
         constexpr sampler s(address::repeat, filter::linear);
         float2 uv = in.page / (PAPER_TILE * in.texture_scale);
         float h = paper.sample(s, uv, level(0)).r;
-        float e = abs(in.edge);
-        // Graphite thins out steadily from the centre line, so the edges fade.
-        float coverage = c.a * (1.0 - 0.92 * smoothstep(0.0, 1.0, e));
+        float fade = 1.0 - smoothstep(0.0, 1.0, abs(in.edge));
+        float coverage = c.a * mix(0.5, 1.0, fade);
         float threshold = 1.0 - coverage;
-        float w = max(fwidth(h) * 0.75, 0.04);
+        // Soft: the tooth shades the line, it does not break it into dots.
+        float w = max(fwidth(h) * 0.75, 0.24);
         float grain = smoothstep(threshold - w, threshold + w, h);
         // Zoomed out the tooth is smaller than a pixel: show its average instead.
         float texelsPerPixel = length(fwidth(uv)) * float(paper.get_width());
-        float a = mix(grain, coverage, saturate((texelsPerPixel - 1.6) / 2.0));
-        a *= 1.0 - smoothstep(0.15, 1.0, e);
-        return float4(c.rgb, a * 0.92);
+        grain = mix(grain, coverage, saturate((texelsPerPixel - 1.6) / 2.0));
+        return float4(c.rgb, mix(grain, c.a, 0.35) * fade * 0.95);
     }
     return c;
 }

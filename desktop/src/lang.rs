@@ -30,18 +30,33 @@ pub fn tr(text: &str) -> String {
 
 /// With a number in the place of `%lld`.
 pub fn tr_count(text: &str, n: usize) -> String {
-    tr(text).replacen("%lld", &n.to_string(), 1)
+    tr_args(text, &[&n.to_string()])
 }
 
-/// With values in the places of `%@` and `%lld`, in order.
+/// The shared catalog may number arguments to change their order.
+/// Scan the format only, so a title containing a placeholder stays literal.
 pub fn tr_args(text: &str, values: &[&str]) -> String {
-    let mut out = tr(text);
-    for v in values {
-        let at = [out.find("%@"), out.find("%lld")].into_iter().flatten().min();
-        let Some(at) = at else { break };
-        let len = if out[at..].starts_with("%@") { 2 } else { 4 };
-        out.replace_range(at..at + len, v);
+    let format = tr(text);
+    let mut rest = format.as_str();
+    let mut out = String::new();
+    let mut next = 0;
+    while let Some((before, after)) = rest.split_once('%') {
+        out.push_str(before);
+        let numbered = after.split_once('$').and_then(|(n, tail)| Some((n.parse::<usize>().ok()?.checked_sub(1)?, tail)));
+        let (index, kind) = numbered.unwrap_or((next, after));
+        let tail = kind.strip_prefix('@').or_else(|| kind.strip_prefix("lld"));
+        if let (Some(tail), Some(value)) = (tail, values.get(index)) {
+            out.push_str(value);
+            rest = tail;
+            if numbered.is_none() {
+                next += 1;
+            }
+        } else {
+            out.push('%');
+            rest = after;
+        }
     }
+    out.push_str(rest);
     out
 }
 
@@ -54,7 +69,7 @@ mod tests {
     fn texts_are_translated() {
         let italian = read("it");
         let mut missing = Vec::new();
-        for source in [include_str!("ui.rs"), include_str!("app.rs"), include_str!("tools.rs"), include_str!("settings.rs"), include_str!("secure.rs"), include_str!("actions.rs"), include_str!("dialogs.rs"), include_str!("library_ui.rs"), include_str!("page_ui.rs"), include_str!("search_ui.rs")] {
+        for source in [include_str!("ui.rs"), include_str!("app.rs"), include_str!("tools.rs"), include_str!("settings.rs"), include_str!("secure.rs"), include_str!("actions.rs"), include_str!("dialogs.rs"), include_str!("library_ui.rs"), include_str!("page_ui.rs"), include_str!("search_ui.rs"), include_str!("desk.rs"), include_str!("home.rs")] {
             for call in ["tr(\"", "tr_count(\"", "tr_args(\""] {
                 for part in source.split(call).skip(1) {
                     let text = part.split("\")").next().unwrap().split("\",").next().unwrap().replace("\\\"", "\"");
@@ -72,7 +87,7 @@ mod tests {
         let lists = crate::dialogs::TEMPLATES.iter().map(|t| t.1).chain(crate::dialogs::LABELS.iter().map(|l| l.1)).chain(crate::dialogs::TABS.iter().map(|t| t.1));
         let lists = lists.chain(crate::folders::SYMBOLS.iter().map(|s| s.1)).chain(crate::folders::COLORS.iter().map(|c| c.1)).chain(crate::config::SORTS.iter().map(|s| s.1));
         let lists = lists.chain(crate::tools::TEXT_COLORS.iter().map(|c| c.1)).chain(crate::page_ui::NAMES.iter().copied()).chain(crate::fonts::KINDS);
-        let lists = lists.chain(crate::theme::APPEARANCES.iter().map(|a| a.1)).chain(crate::app_icon::DRAWINGS.iter().map(|d| d.1)).chain(crate::app_icon::LOOKS.iter().map(|l| l.1));
+        let lists = lists.chain(crate::config::EDGES.iter().map(|e| e.1)).chain(crate::theme::APPEARANCES.iter().map(|a| a.1)).chain(crate::app_icon::DRAWINGS.iter().map(|d| d.1)).chain(crate::app_icon::LOOKS.iter().map(|l| l.1));
         missing.extend(lists.filter(|n| !italian.contains_key(*n)).map(str::to_owned));
         missing.extend(crate::tools::PENS.iter().filter(|p| !italian.contains_key(p.1)).map(|p| p.1.to_owned()));
         assert!(missing.is_empty(), "not in the catalog: {missing:?}");
@@ -89,6 +104,9 @@ mod tests {
 
     #[test]
     fn values_take_their_places() {
+        let english = read("en");
+        assert_eq!(tr_args(&english["%lld of %@"], &["1", "3"]), "1 of 3");
+        assert_eq!(tr_args("%2$@ %1$lld", &["2", "A %@"]), "A %@ 2");
         assert_eq!(tr_args("Notebook %lld of %lld…", &["2", "5"]), "Notebook 2 of 5…");
         assert_eq!(tr_args("Use “%@”?", &["Notes"]), "Use “Notes”?");
     }

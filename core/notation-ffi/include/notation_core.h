@@ -275,6 +275,8 @@ bool nt_stroke_begin(NtNotebook *nb, const char *page, NtStyle style);
 void nt_stroke_add(NtNotebook *nb, const NtSample *samples, size_t count);
 void nt_stroke_predict(NtNotebook *nb, const NtSample *samples, size_t count);
 bool nt_stroke_end(NtNotebook *nb);
+// As nt_stroke_end, returning the committed path length in page points, or -1 on failure.
+double nt_stroke_end_measured(NtNotebook *nb);
 void nt_stroke_cancel(NtNotebook *nb);
 // Replaces the live stroke with the clean shape it resembles (line, ellipse,
 // polygon); later samples are ignored until nt_stroke_end. False if no shape.
@@ -320,6 +322,8 @@ bool nt_text_delete(NtNotebook *nb, const char *id);
 // JSON list of the ids of the selected ones: draw them with the live transform.
 char *nt_selection_texts(const NtNotebook *nb);
 
+// A stroke that belongs to no notebook, as it would be drawn on a page.
+NtMesh *nt_stroke_mesh(const NtSample *samples, size_t count, NtStyle style);
 NtMesh *nt_polyline_mesh(const float *xy, size_t count, float width, float dash, float gap, uint32_t color);
 
 #ifdef __cplusplus

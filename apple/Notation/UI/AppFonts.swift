@@ -84,30 +84,32 @@ extension View {
 
 private struct BarTitleFont: ViewModifier {
     @Environment(\.appFonts) private var fonts
+    @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     var role: AppFonts.Role
 
     func body(content: Content) -> some View {
-        content.background { BarTitleProbe(font: fonts[role], typeSize: typeSize).frame(width: 0, height: 0).accessibilityHidden(true) }
+        content.background { BarTitleProbe(font: palette.titleFont(fonts[role]), ink: UIColor(rgb: palette.ink), typeSize: typeSize).frame(width: 0, height: 0).accessibilityHidden(true) }
     }
 }
 
-/// SwiftUI has no font for bar titles: reaches the navigation item of the screen
+/// SwiftUI has no font or color for bar titles: reaches the navigation item of the screen
 /// it is in.
 private struct BarTitleProbe: UIViewControllerRepresentable {
     var font: AppFont
+    var ink: UIColor
     var typeSize: DynamicTypeSize
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ c: Controller, context: Context) {
-        c.font = font
+        (c.font, c.ink) = (font, ink)
         c.apply()
     }
 
     final class Controller: UIViewController {
         var font = AppFont.system
-        private var changed = false
+        var ink = UIColor.label
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
@@ -122,19 +124,14 @@ private struct BarTitleProbe: UIViewControllerRepresentable {
         func apply() {
             var screen: UIViewController? = parent
             while let up = screen?.parent, !(up is UINavigationController) { screen = up }
-            guard let screen, screen.parent is UINavigationController, changed || font != .system else { return }
-            changed = true
+            guard let screen, screen.parent is UINavigationController else { return }
             let item = screen.navigationItem
-            guard font != .system else {
-                item.standardAppearance = nil
-                item.scrollEdgeAppearance = nil
-                item.compactAppearance = nil
-                return
-            }
             let bar = UINavigationBarAppearance(), edge = UINavigationBarAppearance()
             bar.configureWithDefaultBackground()
             edge.configureWithTransparentBackground()
             for a in [bar, edge] {
+                a.titleTextAttributes[.foregroundColor] = ink
+                a.largeTitleTextAttributes[.foregroundColor] = ink
                 a.titleTextAttributes[.font] = font.font(.headline)
                 a.largeTitleTextAttributes[.font] = font.font(.largeTitle, weight: .bold)
             }

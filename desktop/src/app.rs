@@ -1,7 +1,7 @@
 //! The app without its window: what is open, what pointers and keys do, and each frame.
 
 use crate::canvas::{Canvas, Source, Touch};
-use crate::config::{Config, Fonts};
+use crate::config::{Config, Edge, Fonts};
 use crate::fonts::FontBook;
 use crate::secure::{self, Done};
 use crate::covers::Covers;
@@ -86,7 +86,7 @@ impl AfterUnlock {
 
 pub struct App {
     pub ctx: egui::Context,
-    renderer: egui_wgpu::Renderer,
+    pub renderer: egui_wgpu::Renderer,
     pub gfx: Gfx,
     pub config: Config,
     pub jobs: Sender<Job>,
@@ -106,6 +106,14 @@ pub struct App {
     pub pointer_at: Option<(f32, f32)>,
     /// Strokes and text boxes copied, as the core gives them.
     pub clipboard: Option<String>,
+    /// The pages of the open notebook, small.
+    pub thumbs: crate::thumbs::Thumbs,
+    /// Those at the side are open over the others, in a narrow window.
+    pub rail_over: bool,
+    /// How far the tools were dragged from their edge.
+    pub dock_drag: Option<egui::Vec2>,
+    /// The icon of the app, beside its name.
+    pub brand: Option<egui::TextureHandle>,
     /// All pages, small.
     pub pages_shown: bool,
     /// The paper of a page (by id) being chosen.
@@ -235,6 +243,10 @@ impl App {
             menu: None,
             pointer_at: None,
             clipboard: None,
+            thumbs: Default::default(),
+            rail_over: false,
+            dock_drag: None,
+            brand: None,
             pages_shown: false,
             paper_sheet: None,
             renaming: None,
@@ -482,6 +494,37 @@ impl App {
         }
     }
 
+    /// Opens the search of all notebooks, or goes to its field.
+    pub fn find(&mut self) {
+        // Secure ones do not stay unlocked behind it.
+        if matches!(self.place, Place::Secure | Place::Deleted) {
+            self.go(Place::Main);
+        }
+        self.selection = None;
+        self.finding.get_or_insert_with(Default::default);
+        self.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("library search")));
+    }
+
+    /// From the search of the open notebook to that of all of them, for the same words.
+    pub fn search_everywhere(&mut self) {
+        let query = self.canvas.as_ref().and_then(|c| c.search.as_ref()).map(|s| s.query.clone());
+        if !self.close() {
+            return;
+        }
+        self.find();
+        if let (Some(f), Some(query)) = (&mut self.finding, query.filter(|q| !q.is_empty())) {
+            f.query = query;
+        }
+    }
+
+    /// Opens a notebook at a page.
+    pub fn open_at(&mut self, dir: &Path, page: usize) {
+        self.open(dir);
+        if let Some(c) = &mut self.canvas {
+            c.go_to = Some(page);
+        }
+    }
+
     /// Opens a notebook found, at a result: its search shows it.
     pub fn open_found(&mut self, dir: &Path, page: Option<usize>) {
         let query = self.finding.as_ref().map(|f| f.asked.clone()).unwrap_or_default();
@@ -692,7 +735,7 @@ impl App {
             Place::Deleted => {}
             _ => {
                 let cover = self.next_cover();
-                self.dialog = Some(crate::dialogs::Dialog::NewNotebook { title: String::new(), template: notation_core::PageTemplate::Lined, cover, tab: "" });
+                self.dialog = Some(crate::dialogs::Dialog::NewNotebook { id: crate::config::uuid(), title: String::new(), template: notation_core::PageTemplate::Lined, cover, tab: "" });
             }
         }
     }
@@ -711,8 +754,15 @@ impl App {
                 }
             }
         }
+        if self.canvas.is_some() {
+            self.note_page();
+            self.dialog = None;
+            self.thumbs.clear(&mut self.renderer);
+        }
         self.menu = None;
         self.renaming = None;
+        self.rail_over = false;
+        self.dock_drag = None;
         self.routes.clear();
         self.pages_shown = false;
         self.paper_sheet = None;
@@ -838,11 +888,12 @@ impl App {
             crate::theme::wear(&self.ctx, palette);
             self.worn = Some(palette);
         }
+        self.config.settings.tools.sepia = palette.sepia;
         // The one it was installed with stays until another is chosen.
         let icon = look.icon;
         let wanted = (icon, if icon.look == crate::app_icon::Look::Theme { Some(palette) } else { None });
         if self.gives_icon && self.icon_given.as_ref() != Some(&wanted) {
-            if self.icon_given.is_some() || icon != Default::default() {
+            if self.icon_given.is_some() || icon != Default::default() || crate::app_icon::was_put() {
                 // Drawing it takes a moment: not while the window waits. One after the other.
                 let before = self.icon_giver.take();
                 self.icon_giver = Some(std::thread::spawn(move || {
@@ -961,7 +1012,7 @@ impl App {
     // MARK: - Keys
 
     pub fn key(&mut self, key: Key, pressed: bool, repeat: bool) {
-        if pressed && !self.ctx.egui_wants_keyboard_input() && self.shortcut(key) {
+        if pressed && (!self.ctx.egui_wants_keyboard_input() || crate::search_ui::shortcut(&self.ctx, self.modifiers, key)) && self.shortcut(key) {
             return;
         }
         self.events.push(Event::Key { key, physical_key: None, pressed, repeat, modifiers: self.modifiers });
@@ -991,9 +1042,12 @@ impl App {
             if key == Key::Escape && self.finding.take().is_some() {
                 return true;
             }
+            if key == Key::Escape && self.place != Place::Main && !self.has_popup() {
+                self.go(Place::Main);
+                return true;
+            }
             if ctrl && key == Key::F && self.config.settings.library.is_some() {
-                self.finding.get_or_insert_with(Default::default);
-                self.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("library search")));
+                self.find();
                 return true;
             }
             if ctrl && key == Key::N && self.config.settings.library.is_some() {
@@ -1005,6 +1059,13 @@ impl App {
         if key == Key::Escape && self.menu.take().is_some() {
             return true;
         }
+        if key == Key::Escape && self.dock_drag.take().is_some() {
+            return true;
+        }
+        if key == Key::Escape && matches!(self.dialog, Some(crate::dialogs::Dialog::Cover { .. })) && !self.has_popup() {
+            self.dialog = None;
+            return true;
+        }
         if self.paper_sheet.is_some() || self.dialog.is_some() {
             return false;
         }
@@ -1012,8 +1073,27 @@ impl App {
             self.pages_shown = key != Key::Escape;
             return key == Key::Escape;
         }
+        if ctrl && shift && key == Key::F {
+            self.search_everywhere();
+            return true;
+        }
         if ctrl && key == Key::F {
             crate::search_ui::open(self);
+            return true;
+        }
+        if key == Key::F9 {
+            crate::desk::toggle_rail(self);
+            return true;
+        }
+        let edge = match key {
+            Key::ArrowLeft => Some(Edge::Left),
+            Key::ArrowRight => Some(Edge::Right),
+            Key::ArrowUp => Some(Edge::Top),
+            Key::ArrowDown => Some(Edge::Bottom),
+            _ => None,
+        };
+        if let Some(edge) = edge.filter(|_| ctrl && shift) {
+            crate::desk::move_tools(self, edge);
             return true;
         }
         let Some(c) = &mut self.canvas else { return false };
@@ -1085,6 +1165,15 @@ impl App {
             (true, Key::Minus) => c.zoom_by(0.8, c.middle()),
             (true, Key::Num0) => c.show_whole_width(),
             (true, Key::W) => { self.close(); }
+            (false, Key::Escape) => {
+                // First what is open over the pages.
+                if self.has_popup() {
+                    return false;
+                }
+                if !std::mem::take(&mut self.rail_over) {
+                    self.close();
+                }
+            }
             (false, Key::ArrowDown) => c.pan(0.0, -60.0 * self.pixels),
             (false, Key::ArrowUp) => c.pan(0.0, 60.0 * self.pixels),
             (false, Key::ArrowLeft) => c.pan(60.0 * self.pixels, 0.0),
@@ -1110,7 +1199,7 @@ impl App {
                         library.lock();
                     }
                     let unlisted = std::mem::take(&mut library.unlisted);
-                    self.covers.keep(&library, ui::title, &mut self.renderer);
+                    self.covers.keep(&library, self.canvas.as_ref().map(|c| c.id.as_str()), ui::title, &mut self.renderer);
                     self.library = library;
                     self.loading = false;
                     self.remove_expired();
@@ -1214,7 +1303,8 @@ impl App {
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(pixels);
         if let Some(c) = &mut self.canvas {
-            c.set_top(self.bar_height * pixels);
+            c.set_around(crate::desk::around(screen, &self.config.settings.desk).map(|side| side * pixels));
+            c.set_covered(self.bar_height * pixels);
             c.drawing = self.config.settings.drawing.clone();
             c.resize((size.0 as f32, size.1 as f32), pixels);
             if let Some(w) = c.tick(time) {

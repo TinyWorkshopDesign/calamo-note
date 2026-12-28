@@ -14,7 +14,7 @@ struct LibraryLocationView: View {
     private static var device: String { StorageLocation.local.title }
 
     var body: some View {
-        Form {
+        ThemedForm {
             Section {
                 Button { if !isOwn { if store.movable > 0 { leaving = true } else { Task { await store.useOwnFolder(takes: false) } } } } label: {
                     row(isOwn ? store.location?.title ?? Self.device : Self.device, StorageLocation.local.symbol, isOwn)

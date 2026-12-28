@@ -24,7 +24,9 @@ Secure notebooks are searched by title only in the library.
 - Shows the notebooks of a folder, with their covers. The folder is chosen the first
   time, and can be the one other devices use, kept in sync by any service that syncs
   files, such as Syncthing. It is looked at every 2 seconds.
-- The sidebar: all notebooks (with the folders last used), Recents, Favorites, the
+- The library begins with the page to go on writing on: that of the notebook last used, as
+  it was left. Of a secure notebook only the cover is shown, with its padlock.
+- The sidebar: all notebooks (with the folders last used), Search, Recents, Favorites, the
   folders (two levels, each with its color and symbol, closed or open), Secure Notes and
   Recently Deleted. On a narrow window the same places are in a menu.
 - Notebooks: made with a title, a cover and a paper; renamed, given another cover, added
@@ -42,27 +44,40 @@ Secure notebooks are searched by title only in the library.
 - The lasso (L): chooses ink and text boxes by drawing around them, or one by touching
   it; what is chosen is moved, scaled from a corner, turned, recolored, cut, copied,
   duplicated, pasted or deleted, from the bar over it or the right button.
+- Beside the pages, the cover and then each page small: a click goes there, the right
+  button has the rest. The button near Back, or F9, hides them. In a window narrower than
+  720 points they open over the page.
+- The cover, first of them, is changed there: title, color, motif and how the title is
+  written. The same from the menu of a notebook in the list.
+- The tools are on one of the four edges of the window. The six dots drag them to another;
+  clicked, or with Tab and Enter, they ask for it, as ⋯ › Move Tools does. The edge is remembered.
 - All Pages: the pages small, to go to one, add, duplicate, turn, move or delete it.
 - Paper for each page (⋯ › Paper…): template, spacing, size, orientation and color,
   for that page or all of them.
-- Documents (PDF): imported as new notebooks (+ › Import PDF…), or put after the page
+- Documents (PDF): imported as new notebooks (⋯ › Import PDF…, in the list), or put after the page
   in sight (⋯ › Insert PDF…); their pages are drawn under the ink, as sharp as the zoom,
   and can be turned.
 - Export (⋯): the notebook as a PDF, where imported pages stay as they were and text
   boxes stay text, or the page in sight as a PNG.
 - Search (Ctrl+F, the magnifier): in a notebook, its text boxes, documents and
   handwriting, with the results marked on the pages and listed; in the list, titles and
-  contents of all notebooks (only titles of secure ones), each result opening its page.
+  contents of all notebooks, with a picture of each page found, which opens it. Of secure
+  ones only titles are searched, and only the cover is shown.
   Case and accents do not count.
   Handwriting and scans are read by a Mac, with Always Ready on in its settings, that has
   the same notebooks: the text comes with them. The bar says how many pages nobody has read yet.
-- Settings (the gear, or Ctrl+,): the folder of the notebooks, which can be copied to
+- Settings (at the bottom of the sidebar, or Ctrl+,): the folder of the notebooks, which can be copied to
   another one; the password of secure notes, the time after which they lock once the
-  window is left; the appearance and the icon of the app; the fonts of the interface and
+  window is left; the theme and the icon of the app; the fonts of the interface and
   of the folders.
-- Appearance: light, dark, or as the desktop. With Omarchy, the colors are made of those
-  of the theme in use, and change with it while the app is open; elsewhere it is light or
-  dark as `gsettings` says. Pages stay the color of their paper.
+- Themes: System, Apple Light and Dark, Gruvbox, Catppuccin, Nord, Tokyo Night, Everforest
+  and Leonardo. System is as the desktop: with Omarchy, the colors are made of those of the
+  theme in use, and change with it while the app is open; elsewhere it is light or dark as
+  `gsettings` says. With Leonardo, titles have serifs and pen and pencil start from sepia.
+  White paper looks warm on screen. Custom colors, documents, exports and existing
+  strokes stay unchanged. Only covers marked `automatic: true` show the winch in this
+  theme. The stored design and color stay the same. Older covers keep their original
+  appearance even when the file omits the color.
 - The icon: one of seven drawings, light, dark or in the colors of the theme.
 - Fonts: about twenty, of different kinds, each written in itself. Those installed are
   listed if they can write the languages of the app, one of each design; some that have
@@ -75,8 +90,8 @@ Secure notebooks are searched by title only in the library.
 - The menu of a notebook (⋯): shape recognition, the tip under the pointer, writing with
   one finger (two then scroll and zoom, and a second one soon after the first takes back
   what that one did), back to the last pen after erasing.
-- Narrow and short windows: under 500 points the tools have a line of their own, and lines
-  that do not fit scroll sideways; the list has what is used less in one menu; menus and
+- Narrow and short windows, as those side by side: colors and sizes go in the menu of the
+  tool, what does not fit scrolls, and what has no button is in ⋯; the list has what is used less in one menu; menus and
   sheets scroll, with their buttons always in sight. When the window changes size the page
   stays where it was, and the cursor of a text being written stays in sight.
 - Not yet: assistants, files
@@ -97,11 +112,13 @@ Secure notebooks are searched by title only in the library.
 | Ctrl+A | choose all of the page |
 | Delete, Backspace | delete what the lasso chose |
 | Ctrl+B, Ctrl+I, Ctrl+U | bold, italic, underlined, while writing text |
-| Ctrl+F | search, in the notebook or in the list |
+| Ctrl+F, Ctrl+Shift+F | search, in the notebook or in the list; in all notebooks |
+| Ctrl+Shift+arrows | the tools on that edge |
+| F9 | shows or hides the cover and the pages |
 | Enter, Shift+Enter, Ctrl+G | next or previous result |
 | Page Up, Page Down, Home, End, arrows | move |
 | Ctrl+N | new notebook, in the place shown |
-| Escape | stops writing text, choosing with the lasso, searching, or choosing several in the list |
+| Escape | stops writing text, choosing with the lasso, searching, or choosing several in the list; then back to the list, and to the library |
 | Ctrl+W | back to the list |
 | Ctrl+, | settings |
 
@@ -117,7 +134,7 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 | `window.rs` | the window, and pens, fingers and keys as the system tells them |
 | `app.rs` | what is open and where pointers go: the page or the interface; each frame |
 | `canvas.rs` | an open notebook: view, writing, erasing, the lasso, saving, what to draw |
-| `theme.rs` | the colors: light, dark, or of the theme of the desktop |
+| `theme.rs` | the colors: of the theme chosen, or of that of the desktop |
 | `app_icon.rs` | the icon among those of the other apps |
 | `fonts.rs`, `fonts/` | the fonts to choose from, and those that come with the app |
 | `texts.rs` | text boxes: letters with their looks, and laying them out |
@@ -135,8 +152,12 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 | `dialogs.rs` | sheets over the list: new notebook, cover, folder, questions |
 | `secure.rs` | the password of secure notes, unlocking and locking |
 | `settings.rs` | the window of the settings, and the questions it asks |
-| `covers.rs` | covers in the list, with their titles |
-| `ui.rs`, `icons.rs` | the interface |
+| `covers.rs` | covers in the list, with their titles, and pages for the search and to go on |
+| `cover_art.rs` | covers with a motif when small, and the winch of the theme Leonardo |
+| `home.rs` | the page to go on with, and the search of all notebooks |
+| `desk.rs` | around an open notebook: header, pages at the side, tools, keys |
+| `thumbs.rs` | the pages of the open notebook, small |
+| `ui.rs`, `icons.rs` | the interface; the icons are in `assets/calamo-v2`, shared with the Apple app |
 | `lang.rs` | texts, from the catalog in `apple/Localization` |
 | `picture.rs` | the app without a window, for tests |
 

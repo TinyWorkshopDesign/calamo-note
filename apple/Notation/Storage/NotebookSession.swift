@@ -20,6 +20,115 @@ protocol TextEditing: AnyObject {
 /// (sync) are merged when the file system reports them.
 @MainActor
 final class NotebookSession: NSObject, ObservableObject {
+    #if PENCIL_DIAGNOSTICS
+    struct PencilRecognizer: Codable {
+        let className: String
+        let scope: String
+        let category: String
+        let state: String
+        let cancelsTouchesInView: Bool
+        let pencilListed: Bool
+
+        var activeCanceller: Bool {
+            cancelsTouchesInView && (state == "began" || state == "changed" || state == "ended")
+        }
+
+        /// For `PencilTrace.labels`.
+        var label: String { "\(className)|\(scope)|\(category)|\(state)|\(cancelsTouchesInView)|\(pencilListed)" }
+    }
+
+    // Aggregate distances in page points. No locations, wall times or notebook identifiers.
+    struct PencilStroke: Codable {
+        let number: Int
+        let tool: String
+        let backgroundsAtStart: Int
+        var durationMS = 0, samples = 0, moves = 0, afterSnap = 0
+        var inputLength = 0.0
+        var committedLength: Double?
+        var flushed = false, cancelled = false, snapped = false
+        var directContact = false, zooming = false, dragging = false, hover = false
+        var inactiveAtEnd = false, detachedAtEnd = false, backgroundDuringStroke = false
+        var activeCancellers: [String] = []
+        // nil in older diagnostics. An empty array means the touch listed no recognizers.
+        var recognizersAtStart: [PencilRecognizer]?
+        var recognizersAtEnd: [PencilRecognizer]?
+    }
+
+    struct PencilCounts: Codable {
+        var began = 0, ink = 0, moves = 0, samples = 0, atMostTwoSamples = 0
+        var unmatchedMoveSamples = 0, delayedBatches = 0, snaps = 0, afterSnap = 0
+        var ended = 0, cancelled = 0, committed = 0, flushed = 0
+        var zeroForceBatches = 0, noMoveEnds = 0, unmatchedEndSamples = 0
+        var missingLiveMesh = 0, missingPageMesh = 0, hoverDuringContact = 0, undoTaps = 0
+
+        // Optional for summaries from the first diagnostic build.
+        var visit: Int?
+        var backgrounds: Int? = 0
+        var strokes: [PencilStroke]? = []
+
+        mutating func record(_ stroke: PencilStroke) {
+            if strokes?.count == 100 { strokes?.removeFirst() }
+            strokes?.append(stroke)
+        }
+
+        mutating func didFlush() {
+            flushed = committed
+            for i in 0..<(strokes?.count ?? 0) where strokes?[i].committedLength != nil {
+                strokes?[i].flushed = true
+            }
+        }
+
+        mutating func save(to url: URL) throws {
+            // A second visit may have saved since this one was backgrounded.
+            // Re-read before updating our entry. Never replace unreadable history.
+            var history: [PencilCounts] = []
+            if FileManager.default.fileExists(atPath: url.path) {
+                history = try JSONDecoder().decode([PencilCounts].self, from: Data(contentsOf: url))
+            }
+            var snapshot = self
+            if let visit {
+                // A late save must not displace a newer visit after eviction.
+                guard let index = history.firstIndex(where: { $0.visit == visit }) else { return }
+                history[index] = snapshot
+            } else {
+                snapshot.visit = (history.compactMap(\.visit).max() ?? 0) + 1
+                history.append(snapshot)
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(history.suffix(3)).write(to: url, options: [.atomic, .completeFileProtection])
+            visit = snapshot.visit
+        }
+    }
+    var pencilCounts = PencilCounts()
+    private static let countsURL = URL.cachesDirectory.appendingPathComponent("PencilCounts.json")
+
+    // For PencilTrace. A visit is counted at its first ink from the Pencil.
+    let openedAt = ProcessInfo.processInfo.systemUptime
+    lazy var traceVisit = PencilTraceRecorder.shared.opened()
+
+    private static var isPrepared = false
+
+    static func preparePencilCounts() {
+        guard !isPrepared else { return }
+        isPrepared = true
+        PencilTraceRecorder.shared.launched()
+        // Also without an open notebook: the app may not come back.
+        for name in [UIApplication.willTerminateNotification, UIApplication.didEnterBackgroundNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { PencilTraceRecorder.shared.save(waiting: true) }
+            }
+        }
+        if !FileManager.default.fileExists(atPath: countsURL.path) {
+            try? Data("[]".utf8).write(to: countsURL, options: [.atomic, .completeFileProtection])
+        }
+    }
+
+    private func savePencilCounts() {
+        guard isOpen, !isSecure, pencilCounts.began > 0 else { return }
+        try? pencilCounts.save(to: Self.countsURL)
+    }
+    #endif
     let url: URL
     let core: CoreNotebook
     @Published private(set) var info: NotebookInfo
@@ -96,6 +205,10 @@ final class NotebookSession: NSObject, ObservableObject {
         guard isOpen else { return true }
         textEditing?.finishText()
         flush()
+        #if PENCIL_DIAGNOSTICS
+        savePencilCounts()
+        PencilTraceRecorder.shared.save()
+        #endif
         if core.hasPending {
             guard locking && isSecure else { return false }
             // The screen must still lock even when the library is offline.
@@ -232,6 +345,22 @@ final class NotebookSession: NSObject, ObservableObject {
         didEdit()
     }
 
+    /// Cover and title, as one change for who looks at it. False if it could not be saved.
+    @discardableResult
+    func setCover(_ draft: CoverDraft, title: String) -> Bool {
+        textEditing?.finishText()
+        do {
+            if draft != CoverDraft(cover: info.cover) { core.setCover(try NotebookStore.store(draft, in: url)) }
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
+        if title != info.title { core.setTitle(title) }
+        didEdit()
+        flush()
+        return true
+    }
+
     // MARK: - Persistence
 
     private func scheduleFlush() {
@@ -245,8 +374,14 @@ final class NotebookSession: NSObject, ObservableObject {
 
     /// The app may not come back.
     @objc private func leaving() {
+        #if PENCIL_DIAGNOSTICS
+        pencilCounts.backgrounds? += 1
+        #endif
         textEditing?.saveText()
         flush()
+        #if PENCIL_DIAGNOSTICS
+        savePencilCounts()
+        #endif
     }
 
     /// Appends pending operations to this device's log (coordinated write).
@@ -254,7 +389,12 @@ final class NotebookSession: NSObject, ObservableObject {
         guard isOpen, core.hasPending else { return }
         var error: NSError?
         NSFileCoordinator(filePresenter: self).coordinate(writingItemAt: logURL, options: .forMerging, error: &error) { _ in
-            do { try core.flush() } catch { lastError = error.localizedDescription }
+            do {
+                try core.flush()
+                #if PENCIL_DIAGNOSTICS
+                pencilCounts.didFlush()
+                #endif
+            } catch { lastError = error.localizedDescription }
         }
         if let error { lastError = error.localizedDescription }
     }

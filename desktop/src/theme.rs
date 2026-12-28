@@ -1,6 +1,8 @@
-//! The colors of the interface: light, dark, or those of the desktop's theme. Omarchy
-//! keeps the theme in use as a list of colors; it is looked at while the app runs, so
-//! that the window changes with everything else.
+//! The colors of the interface: those of the desktop's theme, or of one chosen in the
+//! settings. Omarchy keeps the theme in use as a list of colors; it is looked at while the
+//! app runs, so that the window changes with everything else.
+//!
+//! Every palette is made the same way, from a background, a text and an accent.
 
 use crate::config;
 use egui::{Color32, Stroke, Visuals};
@@ -22,10 +24,31 @@ pub enum Appearance {
     Desktop,
     Light,
     Dark,
+    Gruvbox,
+    Catppuccin,
+    Nord,
+    TokyoNight,
+    Everforest,
+    /// Warm paper and sepia.
+    Leonardo,
 }
 
 /// With their names in the catalog of texts.
-pub const APPEARANCES: [(Appearance, &str); 3] = [(Appearance::Desktop, "As the Desktop"), (Appearance::Light, "Light"), (Appearance::Dark, "Dark")];
+pub const APPEARANCES: [(Appearance, &str); 9] = [
+    (Appearance::Desktop, "System"),
+    (Appearance::Light, "Apple Light"),
+    (Appearance::Dark, "Apple Dark"),
+    (Appearance::Leonardo, "Leonardo"),
+    (Appearance::Gruvbox, "Gruvbox"),
+    (Appearance::Catppuccin, "Catppuccin"),
+    (Appearance::Nord, "Nord"),
+    (Appearance::TokyoNight, "Tokyo Night"),
+    (Appearance::Everforest, "Everforest"),
+];
+
+/// Corners of buttons and fields, and of what floats over the rest.
+pub const CORNER: u8 = 5;
+pub const BIG_CORNER: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
@@ -49,74 +72,71 @@ pub struct Palette {
     pub accent: Color32,
     /// On the accent.
     pub on_accent: Color32,
+    /// Behind what is chosen, whose text is in the accent.
+    pub tint: Color32,
+    /// Titles with serifs, and sepia first among the inks.
+    pub sepia: bool,
 }
 
 const BLUE: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
 
-impl Palette {
-    pub const LIGHT: Palette = Palette {
-        dark: false,
-        back: Color32::from_rgb(230, 230, 235),
-        panel: Color32::from_gray(248),
-        sidebar: Color32::from_gray(240),
-        window: Color32::from_gray(248),
-        card: Color32::from_gray(239),
-        field: Color32::from_gray(255),
-        border: Color32::from_gray(205),
-        button: Color32::from_gray(230),
-        hover: Color32::from_gray(220),
-        active: Color32::from_gray(212),
-        text: Color32::from_gray(25),
-        weak: Color32::from_gray(110),
-        accent: BLUE,
-        on_accent: Color32::WHITE,
-    };
+const fn c(rgb: u32) -> Color32 {
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
 
-    pub const DARK: Palette = Palette {
-        dark: true,
-        back: Color32::from_rgb(18, 18, 20),
-        panel: Color32::from_rgb(28, 28, 30),
-        sidebar: Color32::from_rgb(36, 36, 39),
-        window: Color32::from_rgb(40, 40, 43),
-        card: Color32::from_rgb(52, 52, 56),
-        field: Color32::from_rgb(20, 20, 22),
-        border: Color32::from_rgb(66, 66, 70),
-        button: Color32::from_rgb(60, 60, 64),
-        hover: Color32::from_rgb(70, 70, 75),
-        active: Color32::from_rgb(84, 84, 90),
-        text: Color32::from_gray(235),
-        weak: Color32::from_gray(160),
-        accent: BLUE,
-        on_accent: Color32::WHITE,
-    };
+impl Palette {
+    pub fn light() -> Palette {
+        Palette { weak: c(0x535b65), ..Palette::of(c(0xfcfbf8), c(0x1e2833), c(0x00675e)) }
+    }
+
+    pub fn dark() -> Palette {
+        Palette { weak: c(0xb1bbd4), ..Palette::of(c(0x191c25), c(0xe0e6fc), c(0x94c5ff)) }
+    }
+
+    /// The theme chosen; None: that of the desktop.
+    fn named(which: Appearance) -> Option<Palette> {
+        let (back, text, accent) = match which {
+            Appearance::Desktop => return None,
+            Appearance::Light => return Some(Palette::light()),
+            Appearance::Dark => return Some(Palette::dark()),
+            Appearance::Gruvbox => (0x282828, 0xd4be98, 0x7daea3),
+            Appearance::Catppuccin => (0x1e1e2e, 0xcdd6f4, 0x89b4fa),
+            Appearance::Nord => (0x2e3440, 0xd8dee9, 0x81a1c1),
+            Appearance::TokyoNight => (0x1a1b26, 0xa9b1d6, 0x7aa2f7),
+            Appearance::Everforest => (0x2d353b, 0xd3c6aa, 0x7fbbb3),
+            Appearance::Leonardo => (0xf9efd8, 0x442810, 0x783714),
+        };
+        let p = Palette::of(c(back), c(text), c(accent));
+        Some(Palette { sepia: which == Appearance::Leonardo, ..p })
+    }
 
     /// Made of the background, the text and the accent of a theme: the shades between
     /// them are always there to be told apart, whatever else the theme has.
     fn of(back: Color32, text: Color32, accent: Color32) -> Palette {
         // The farthest of the two, for themes with little contrast.
         let end = if luminance(back) < 0.18 { Color32::WHITE } else { Color32::BLACK };
-        let text = readable(text, back, end, 7.0);
+        let text = readable(text, back, end, 6.5);
         let dark = luminance(back) < luminance(text);
+        let accent = readable(accent, back, text, 2.5);
         let shade = |t| mix(back, text, t);
         Palette {
             dark,
-            back: if dark { mix(back, Color32::BLACK, 0.3) } else { shade(0.08) },
+            back: shade(0.11),
             panel: back,
-            sidebar: shade(0.04),
-            window: if dark { shade(0.06) } else { back },
-            card: shade(if dark { 0.11 } else { 0.05 }),
-            field: if dark { mix(back, Color32::BLACK, 0.25) } else { mix(back, Color32::WHITE, 0.7) },
-            border: shade(0.2),
-            button: shade(0.12),
-            hover: shade(0.18),
-            active: shade(0.26),
+            sidebar: shade(0.06),
+            window: shade(0.04),
+            card: shade(0.08),
+            field: shade(0.06),
+            border: shade(0.19),
+            button: shade(0.09),
+            hover: shade(0.14),
+            active: shade(0.2),
             text,
-            weak: readable(shade(0.62), back, text, 4.0),
-            accent: readable(accent, back, text, 2.5),
-            on_accent: {
-                let accent = readable(accent, back, text, 2.5);
-                if contrast(Color32::WHITE, accent) >= 3.0 { Color32::WHITE } else { ink_on(accent) }
-            },
+            weak: readable(shade(0.68), back, text, 4.5),
+            accent,
+            on_accent: if contrast(back, accent) >= 4.0 { back } else { ink_on(accent) },
+            tint: mix(back, accent, 0.13),
+            sepia: false,
         }
     }
 
@@ -153,7 +173,7 @@ impl Palette {
             state.bg_stroke.color = self.border;
         }
         for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            state.corner_radius = 9.into();
+            state.corner_radius = CORNER.into();
             state.expansion = 0.0;
         }
         v
@@ -199,7 +219,7 @@ pub fn ink_on(back: Color32) -> Color32 {
 
 thread_local! {
     /// The interface is drawn by one thread.
-    static NOW: Cell<Palette> = const { Cell::new(Palette::LIGHT) };
+    static NOW: Cell<Palette> = Cell::new(Palette::light());
 }
 
 pub fn now() -> Palette {
@@ -234,11 +254,7 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn palette(&self, wanted: Appearance) -> Palette {
-        match wanted {
-            Appearance::Light => Palette::LIGHT,
-            Appearance::Dark => Palette::DARK,
-            Appearance::Desktop => self.theme.unwrap_or(if self.dark { Palette::DARK } else { Palette::LIGHT }),
-        }
+        Palette::named(wanted).or(self.theme).unwrap_or_else(|| if self.dark { Palette::dark() } else { Palette::light() })
     }
 }
 
@@ -309,7 +325,7 @@ mod tests {
         let p = Palette::read(NIGHT).unwrap();
         assert!(p.dark);
         assert_eq!((p.panel, p.accent), (Color32::from_rgb(0x1a, 0x1b, 0x26), Color32::from_rgb(0x7a, 0xa2, 0xf7)));
-        assert_eq!(p.on_accent, Color32::BLACK);
+        assert_eq!(p.on_accent, p.panel);
         // Half written, or something else.
         assert_eq!(Palette::read("background = \"#1a1b26\"\nforegr"), None);
         assert_eq!(Palette::read("background = \"red\"\nforeground = \"#zzzzzz\""), None);
@@ -319,7 +335,8 @@ mod tests {
     #[test]
     fn everything_can_be_read_in_any_theme() {
         let c = |t: &str| hex(t).unwrap();
-        let mut all = vec![Palette::LIGHT, Palette::DARK];
+        let mut all: Vec<Palette> = APPEARANCES.iter().filter_map(|a| Palette::named(a.0)).collect();
+        assert_eq!(all.len(), APPEARANCES.len() - 1);
         for (back, text, accent) in [
             ("#1a1b26", "#a9b1d6", "#7aa2f7"),
             ("#eff1f5", "#4c4f69", "#1e66f5"),
@@ -338,7 +355,30 @@ mod tests {
                 assert!(contrast(p.weak, back) > 2.5, "weak {p:?}");
             }
             assert!(contrast(p.accent, p.window) > 2.0, "accent {p:?}");
+            assert!(contrast(p.accent, p.tint) > 2.0, "chosen {p:?}");
             assert!(contrast(p.on_accent, p.accent) > 2.9, "on accent {p:?}");
+        }
+    }
+
+    #[test]
+    fn themes_keep_their_colors() {
+        for (which, back, text, accent) in [
+            (Appearance::Light, "#fcfbf8", "#1e2833", "#00675e"),
+            (Appearance::Dark, "#191c25", "#e0e6fc", "#94c5ff"),
+            (Appearance::Gruvbox, "#282828", "#d4be98", "#7daea3"),
+            (Appearance::Catppuccin, "#1e1e2e", "#cdd6f4", "#89b4fa"),
+            (Appearance::Nord, "#2e3440", "#d8dee9", "#81a1c1"),
+            (Appearance::TokyoNight, "#1a1b26", "#a9b1d6", "#7aa2f7"),
+            (Appearance::Everforest, "#2d353b", "#d3c6aa", "#7fbbb3"),
+            (Appearance::Leonardo, "#f9efd8", "#442810", "#783714"),
+        ] {
+            let p = Desktop { theme: Palette::read(NIGHT), dark: true }.palette(which);
+            assert_eq!((p.panel, p.text, p.accent), (hex(back).unwrap(), hex(text).unwrap(), hex(accent).unwrap()), "{which:?}");
+            assert_eq!(p.sepia, which == Appearance::Leonardo);
+        }
+        // As settings of earlier versions have them.
+        for (name, which) in [("desktop", Appearance::Desktop), ("light", Appearance::Light), ("dark", Appearance::Dark)] {
+            assert_eq!(serde_json::from_str::<Appearance>(&format!("\"{name}\"")).unwrap(), which);
         }
     }
 
@@ -368,8 +408,8 @@ mod tests {
         let theme = Palette::read(NIGHT);
         let d = Desktop { theme, dark: true };
         assert_eq!(d.palette(Appearance::Desktop), theme.unwrap());
-        assert_eq!(d.palette(Appearance::Light), Palette::LIGHT);
-        assert_eq!(Desktop { theme: None, dark: true }.palette(Appearance::Desktop), Palette::DARK);
-        assert_eq!(Desktop::default().palette(Appearance::Desktop), Palette::LIGHT);
+        assert_eq!(d.palette(Appearance::Light), Palette::light());
+        assert_eq!(Desktop { theme: None, dark: true }.palette(Appearance::Desktop), Palette::dark());
+        assert_eq!(Desktop::default().palette(Appearance::Desktop), Palette::light());
     }
 }

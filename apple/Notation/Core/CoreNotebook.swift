@@ -101,6 +101,14 @@ struct PageInfo: Decodable, Identifiable, Equatable {
     /// Whether there may be text to search.
     var hasSearchableText: Bool { background != nil || !texts.isEmpty || ink != 0 }
 
+    /// To be shown with white paper in another color (0xRRGGBB); never what is saved or exported.
+    func toned(_ paperTone: UInt32?) -> PageInfo {
+        guard let paperTone, background == nil, paper.color == 0xFFFFFFFF else { return self }
+        var out = self
+        out.paper.color = paperTone << 8 | 0xFF
+        return out
+    }
+
     private enum Keys: String, CodingKey { case id, template, revision, strokeCount, ink, paper, rotation, background, texts }
 
     init(from decoder: Decoder) throws {
@@ -191,12 +199,23 @@ enum InkTool: UInt32, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .pen: return "pencil.tip"
+        case .pen: return "scribble.variable"
         case .highlighter: return "highlighter"
         case .ballpoint: return "pencil.line"
-        case .fountain: return "signature"
+        case .fountain: return "pencil.tip"
         case .brush: return "paintbrush.pointed"
         case .pencil: return "pencil"
+        }
+    }
+
+    /// Drawn for the app; types of pen without a drawing of their own have a symbol of the system.
+    var glyph: String? {
+        switch self {
+        case .pen: return "GlyphFelt"
+        case .fountain: return "GlyphPen"
+        case .pencil: return "GlyphPencil"
+        case .highlighter: return "GlyphHighlighter"
+        case .ballpoint, .brush: return nil
         }
     }
 }
@@ -284,6 +303,11 @@ enum Core {
         return xy.withUnsafeBufferPointer {
             CoreMesh(nt_polyline_mesh($0.baseAddress, points.count, Float(width), Float(dash), Float(gap), color))
         }
+    }
+
+    /// A stroke that belongs to no notebook, as it would be drawn on a page.
+    static func strokeMesh(_ samples: [InkSample], style: InkStyle) -> CoreMesh {
+        samples.withUnsafeBufferPointer { CoreMesh(nt_stroke_mesh($0.baseAddress, $0.count, style.ffi)) }
     }
 
     static let selectionPadding = CGFloat(NT_SELECTION_PADDING)
@@ -460,6 +484,13 @@ final class CoreNotebook {
 
     @discardableResult
     func endStroke() -> Bool { nt_stroke_end(raw) }
+
+    #if PENCIL_DIAGNOSTICS
+    func endStrokeMeasured() -> Double? {
+        let length = nt_stroke_end_measured(raw)
+        return length >= 0 ? length : nil
+    }
+    #endif
 
     func cancelStroke() { nt_stroke_cancel(raw) }
 

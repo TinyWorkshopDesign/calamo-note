@@ -1,4 +1,4 @@
-// Draws the app icons and writes the asset catalog of the Apple app.
+// Draws the alternate app icons and writes the asset catalog of the Apple app.
 //
 //   swiftc -O scripts/render-app-icons.swift -o ~/.cache/build/notation/render-app-icons
 //   ~/.cache/build/notation/render-app-icons apple/Notation/Assets.xcassets [contact-sheet.png]
@@ -159,7 +159,7 @@ func placed(_ g: CGContext, at p: CGPoint, degrees: Double = 0, scale: Double = 
     g.restoreGState()
 }
 
-// MARK: - The nib, shared by several icons: tip at the origin, pointing down, 600 long
+// MARK: - A nib seen from above, shared by several icons: tip at the origin, pointing down, 600 long
 
 let nibPath = bezier([P(0, 0), P(34, -120), P(150, -210), P(150, -350), P(150, -450), P(104, -500), P(98, -600),
                       P(40, -572), P(-40, -572), P(-98, -600), P(-104, -500), P(-150, -450), P(-150, -350),
@@ -171,25 +171,6 @@ let nibPlace = (tip: P(392, 724), degrees: 42.0)
 let nibLine = [P(92, 836), P(146, 730), P(216, 712), P(244, 798), P(272, 888), P(346, 872), P(392, 724)]
 
 // MARK: - Icons
-
-func drawNib(_ g: CGContext, _ dark: Bool) {
-    gradient(g, dark ? [0x143834, 0x081513] : [0xFBF8F1, 0xE8DECB], from: P(300, 0), to: P(700, side))
-    let inkColor = dark ? 0x62D9BE : 0x14665B
-    ink(g, curve(nibLine), wide: 78, thin: 32, taper: (0.3, 0.22), least: 0.08) { _ in rgb(inkColor) }
-    placed(g, at: nibPlace.tip, degrees: nibPlace.degrees) {
-        layer(g, drop: 20, blur: 48, rgb(0x04201C, dark ? 0.5 : 0.32)) {
-            gradient(g, dark ? [0xD2FBEF, 0x8FE6D0] : [0x2A9A89, 0x1A7568], from: P(-150, 0), to: P(0, 0), in: nibPath)
-            g.saveGState()
-            g.clip(to: CGRect(x: 0, y: -700, width: 300, height: 800))
-            gradient(g, dark ? [0x5CC9B0, 0x37A08A] : [0x135B51, 0x0A3A34], from: P(0, 0), to: P(150, 0), in: nibPath)
-            g.restoreGState()
-            g.setBlendMode(.clear)
-            fill(g, circle(nibHole, 40), rgb(0))
-            fill(g, nibSlit, rgb(0))
-            g.setBlendMode(.normal)
-        }
-    }
-}
 
 func drawBlueprint(_ g: CGContext, _ dark: Bool) {
     gradient(g, dark ? [0x0D1B2E, 0x070D18] : [0x2C6BC4, 0x174A94], from: P(200, 0), to: P(800, side))
@@ -371,9 +352,9 @@ func drawDots(_ g: CGContext, _ dark: Bool) {
 
 // MARK: - Output
 
-/// Asset name (the first is the default icon) and drawing.
+/// Asset name and drawing. The default icon is one of the shared drawings (scripts/sync-apple-art.py).
 let icons: [(name: String, draw: (CGContext, Bool) -> Void)] = [
-    ("AppIcon", drawNib), ("IconBlueprint", drawBlueprint), ("IconAnime", drawAnime), ("IconTerminal", drawTerminal),
+    ("IconBlueprint", drawBlueprint), ("IconAnime", drawAnime), ("IconTerminal", drawTerminal),
     ("IconRibbon", drawRibbon), ("IconPage", drawPage), ("IconDots", drawDots),
 ]
 
