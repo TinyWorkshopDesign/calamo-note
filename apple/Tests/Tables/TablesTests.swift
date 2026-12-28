@@ -479,6 +479,9 @@ final class TablesTests: XCTestCase {
         pull("table.move", 30, 40)
         wait("the table did not move") { abs(cell.frame.minX - from.minX - 25) < 18 && abs(cell.frame.minY - from.minY - 35) < 18 }
         picture("ink moved")
+        // This one is now just over the other: what adds a row leaves the name of that alone.
+        let add = thing("table.addRow").frame, under = thing("Spese.A1").frame, scale = under.height / 24
+        XCTAssertFalse(CGRect(x: add.midX - 6, y: add.midY - 6, width: 18, height: 10).intersects(CGRect(x: under.minX, y: under.minY - 18 * scale, width: 34 * scale, height: 18 * scale)), "the plus is over a name")
         XCTAssertGreaterThan(ink(in: thing("Materiali.B3").frame), 30, "the ink is not on it")
         tapStill("table.done")
         button("Undo").tap()
