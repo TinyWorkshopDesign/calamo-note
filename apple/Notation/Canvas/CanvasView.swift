@@ -253,7 +253,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             PencilTrace.Stroke(tool: stroke.tool, durationMS: stroke.durationMS, samples: stroke.samples, moves: stroke.moves,
                                inputLength: hundredths(stroke.inputLength), committedLength: stroke.committedLength.map(hundredths),
                                earlyLength: hundredths(probe.earlyLength), hoverMS: hoverMS, cancelled: stroke.cancelled,
-                               snapped: stroke.snapped, direct: stroke.directContact),
+                               snapped: stroke.snapped, direct: stroke.directContact, stale: probe.stale),
             probe: probe, visit: session.traceVisit, began: touchBeganAt, ended: t.timestamp,
             recognizersAtEnd: (stroke.recognizersAtEnd ?? []).map(\.label), inactive: stroke.inactiveAtEnd, detached: stroke.detachedAtEnd)
     }
@@ -301,6 +301,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     private weak var activeTouch: UITouch?
     private var fingerShortcuts: [UIGestureRecognizer] = []
     private var touchBeganAt: TimeInterval = 0
+    private var contactSamples = ContactSamples()
     /// A second finger this soon after the first one means scrolling, not writing.
     private static let secondFingerDelay: TimeInterval = 0.3
     private var gesture: Gesture?
@@ -1608,6 +1609,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
         activeTouch = t
         touchBeganAt = t.timestamp
+        contactSamples = ContactSamples()
         // A resting palm or finger must not scroll the page while the Pencil is down.
         // After a finger, a second one still can for a moment (see `ingest`).
         if t.type == .pencil {
@@ -1861,6 +1863,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         if t.type == .direct, t.timestamp - touchBeganAt > Self.secondFingerDelay, scrollView.panGestureRecognizer.isEnabled { setScrolling(false) }
         var coalesced = event?.coalescedTouches(for: t) ?? []
         if coalesced.isEmpty { coalesced = [t] }
+        #if PENCIL_DIAGNOSTICS
+        let delivered = coalesced.count
+        #endif
+        coalesced = contactSamples.inOrder(coalesced, time: \.timestamp)
+        #if PENCIL_DIAGNOSTICS
+        pencilProbe?.stale += delivered - coalesced.count
+        #endif
         switch gesture {
         case .ink(let page):
             let received = CACurrentMediaTime()
