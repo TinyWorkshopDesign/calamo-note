@@ -928,3 +928,62 @@ fn pencil_looks_the_same_live_and_saved() {
     nb.flush().unwrap();
     same(&kept, &Notebook::open(&dir, "deviceA").unwrap().page_mesh(&page));
 }
+
+#[test]
+fn rapid_parallel_strokes_keep_both_ends_and_visible_meshes() {
+    let dir = temp_dir("parallel");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb", "Lines", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    let mut time = 10.0;
+    let mut expected = Vec::new();
+    for tool in [Tool::Pen, Tool::Pencil] {
+        for (length, count) in [(12.0, 2), (360.0, 97)] {
+            for i in 0..24 {
+                let y = 40.0 + expected.len() as f32 * 7.0;
+                let style = StrokeStyle::new(tool, PEN.color, 2.0);
+                assert!(nb.begin_stroke(&page, style));
+                let samples: Vec<_> = (0..count).map(|j| RawSample {
+                    x: 50.0 + length * j as f32 / (count - 1) as f32,
+                    y,
+                    pressure: if i % 2 == 0 || j == 0 || j == count - 1 { 0.0 } else { 0.12 },
+                    altitude: 1.1,
+                    azimuth: 0.3,
+                    timestamp: time + j as f64 / 240.0,
+                }).collect();
+                time = samples.last().unwrap().timestamp + 0.001;
+                nb.add_samples(&samples[..1]);
+                nb.set_predicted(&[RawSample { x: 500.0, ..samples[0] }]);
+                assert!(!nb.active_mesh().is_empty());
+                for batch in samples[1..].chunks(4) {
+                    nb.add_samples(batch);
+                }
+                nb.set_predicted(&[]);
+                let live = nb.active_mesh();
+                assert!(live.vertices.iter().any(|v| v.x >= 50.0 + length && v.color >> 24 > 0));
+                expected.push((nb.end_stroke().unwrap(), y, 50.0 + length));
+                if i % 8 == 7 {
+                    nb.flush().unwrap();
+                }
+            }
+        }
+    }
+    let check = |book: &mut Notebook| {
+        let doc = book.document();
+        let lines: Vec<_> = doc.page_strokes(doc.page(&page).unwrap()).collect();
+        assert_eq!(lines.len(), expected.len());
+        for (line, (id, y, end)) in lines.iter().zip(&expected) {
+            assert_eq!(&line.id, id);
+            let first = line.points.first().unwrap();
+            let last = line.points.last().unwrap();
+            assert_eq!((first.x, first.y, last.x, last.y), (50.0, *y, *end, *y));
+        }
+        let mesh = book.page_mesh(&page);
+        for (_, y, end) in &expected {
+            let mut row = mesh.indices.iter().map(|&i| mesh.vertices[i as usize])
+                .filter(|v| (v.y - y).abs() < 3.0 && v.color >> 24 > 0 && v.z < 1.0);
+            assert!(row.clone().any(|v| v.x <= 50.0) && row.any(|v| v.x >= *end));
+        }
+    };
+    check(&mut nb);
+    check(&mut Notebook::open(&dir, "deviceA").unwrap());
+}
