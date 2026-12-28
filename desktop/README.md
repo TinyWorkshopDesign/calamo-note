@@ -54,6 +54,10 @@ Secure notebooks are searched by title only in the library.
   what is selected. Tables under one that grows make room. Cells and tables are cut, copied and
   pasted also on another page, inside the app. Numbers and dates are written as the
   country of the system does (`LC_NUMERIC`, `LC_TIME`).
+  Not there yet: cells do not go to the clipboard of the system, nor come from it, and what
+  is written by hand does not become text in a cell. Tables were tried on Linux in a window
+  of X11 with software drawing on ARM; not yet on Wayland, on x86_64, on a graphics card, or
+  with a real pen and touch screen.
 - The lasso (L): chooses ink and text boxes by drawing around them, or one by touching
   it; what is chosen is moved, scaled from a corner, turned, recolored, cut, copied,
   duplicated, pasted or deleted, from the bar over it or the right button.
