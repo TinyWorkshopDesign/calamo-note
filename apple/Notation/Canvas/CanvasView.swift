@@ -215,14 +215,43 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     // Transient only, to include the segment between coalesced batches.
     private var previousPencilPoint: CGPoint?
 
-    private func activeCancellers(_ touch: UITouch) -> [String] {
-        (touch.gestureRecognizers ?? []).compactMap { g in
-            guard g.cancelsTouchesInView, [.began, .changed, .ended].contains(g.state) else { return nil }
-            if g === scrollView.panGestureRecognizer { return "pan" }
-            if g === scrollView.pinchGestureRecognizer { return "pinch" }
-            if fingerShortcuts.contains(g) { return "fingerShortcut" }
-            if g is UIHoverGestureRecognizer { return "hover" }
-            return "other"
+    // Inspect only the recognizers UIKit associates with this contact. Class names
+    // are diagnostic labels only. Never record instance descriptions or view text.
+    private func pencilRecognizers(_ touch: UITouch) -> [NotebookSession.PencilRecognizer] {
+        (touch.gestureRecognizers ?? []).map { g in
+            let category: String
+            if g === scrollView.panGestureRecognizer { category = "pan" }
+            else if g === scrollView.pinchGestureRecognizer { category = "pinch" }
+            else if fingerShortcuts.contains(g) { category = "fingerShortcut" }
+            else if g is UIHoverGestureRecognizer { category = "hover" }
+            else { category = "other" }
+
+            let scope: String
+            if let owner = g.view {
+                if owner === contentView { scope = "content" }
+                else if owner === ruler { scope = "ruler" }
+                else if owner === scrollView { scope = "scroll" }
+                else if owner === self { scope = "canvas" }
+                else if owner is UIWindow { scope = "window" }
+                else if self.isDescendant(of: owner) { scope = "ancestor" }
+                else if owner.isDescendant(of: self) { scope = "descendant" }
+                else { scope = "other" }
+            } else { scope = "detached" }
+
+            let state: String
+            switch g.state {
+            case .possible: state = "possible"
+            case .began: state = "began"
+            case .changed: state = "changed"
+            case .ended: state = "ended"
+            case .cancelled: state = "cancelled"
+            case .failed: state = "failed"
+            @unknown default: state = "unknown"
+            }
+            return NotebookSession.PencilRecognizer(
+                className: String(describing: type(of: g)), scope: scope, category: category, state: state,
+                cancelsTouchesInView: g.cancelsTouchesInView,
+                pencilListed: g.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.pencil.rawValue)))
         }
     }
     #endif
@@ -1626,6 +1655,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                 if let session, !session.isSecure {
                     pencilStroke = NotebookSession.PencilStroke(number: session.pencilCounts.began, tool: tool.kind.rawValue,
                                                                backgroundsAtStart: session.pencilCounts.backgrounds ?? 0)
+                    pencilStroke?.recognizersAtStart = pencilRecognizers(t)
                     pencilStroke?.zooming = scrollView.isZooming
                     pencilStroke?.dragging = scrollView.isDragging
                 }
@@ -1698,7 +1728,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                 stroke.detachedAtEnd = window == nil
                 stroke.inactiveAtEnd = window?.windowScene?.activationState != .foregroundActive
                 stroke.backgroundDuringStroke = stroke.backgroundsAtStart != session.pencilCounts.backgrounds
-                if cancelled { stroke.activeCancellers = activeCancellers(t) }
+                let recognizers = pencilRecognizers(t)
+                stroke.recognizersAtEnd = recognizers
+                stroke.activeCancellers = recognizers.filter(\.activeCanceller).map(\.category)
                 if stroke.moves == 0 { session.pencilCounts.noMoveEnds += 1 }
                 if stroke.samples <= 2 { session.pencilCounts.atMostTwoSamples += 1 }
                 if cancelled { session.pencilCounts.cancelled += 1 } else { session.pencilCounts.ended += 1 }

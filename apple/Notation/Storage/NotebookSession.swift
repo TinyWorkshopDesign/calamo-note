@@ -21,6 +21,19 @@ protocol TextEditing: AnyObject {
 @MainActor
 final class NotebookSession: NSObject, ObservableObject {
     #if PENCIL_DIAGNOSTICS
+    struct PencilRecognizer: Codable {
+        let className: String
+        let scope: String
+        let category: String
+        let state: String
+        let cancelsTouchesInView: Bool
+        let pencilListed: Bool
+
+        var activeCanceller: Bool {
+            cancelsTouchesInView && (state == "began" || state == "changed" || state == "ended")
+        }
+    }
+
     // Aggregate distances in page points. No locations, wall times or notebook identifiers.
     struct PencilStroke: Codable {
         let number: Int
@@ -33,6 +46,9 @@ final class NotebookSession: NSObject, ObservableObject {
         var directContact = false, zooming = false, dragging = false, hover = false
         var inactiveAtEnd = false, detachedAtEnd = false, backgroundDuringStroke = false
         var activeCancellers: [String] = []
+        // nil in older diagnostics. An empty array means the touch listed no recognizers.
+        var recognizersAtStart: [PencilRecognizer]?
+        var recognizersAtEnd: [PencilRecognizer]?
     }
 
     struct PencilCounts: Codable {
