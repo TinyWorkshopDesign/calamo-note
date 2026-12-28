@@ -2,8 +2,9 @@
 import Foundation
 
 /// Technical record of suspicious Pencil strokes over days of normal use. Every list
-/// and the file have a limit. Movement is kept only as a distance from where the
-/// contact began, so what was written cannot be drawn again from it.
+/// and the file have a limit. Of a contact only where it began is kept, for normal ones
+/// to the nearest 5 points, and movement as a distance from there: no line can be
+/// drawn again from it.
 struct PencilTrace: Codable {
     static let maxCancelled = 200, maxShort = 100, maxBytes = 512 * 1024
     static let maxSamples = 24, maxPrevious = 5, maxLabels = 256
@@ -100,6 +101,8 @@ struct PencilTrace: Codable {
         /// whenever they changed: proof that the request got there.
         var received: [Int] = []
         var normal = 0, cancelled = 0, short = 0, lost = 0
+        /// Contacts that began no ink, by `NoInk`.
+        var noInk: [String: Int]?
 
         mutating func count(_ reason: String?) {
             switch reason {
@@ -113,7 +116,36 @@ struct PencilTrace: Codable {
         var strokes: Int { normal + cancelled + short + lost }
     }
 
-    static let maxVisits = 300
+    /// What was around a contact. The same one is written once.
+    struct Place: Codable, Equatable {
+        /// `UIInterfaceOrientation`.
+        var orientation = 0
+        /// In points; the origin of the window is in the screen, as far as UIKit tells.
+        var window: [Int] = [], screen: [Int] = []
+        var fullScreen = false
+        /// The edges deferred by the view controller UIKit asks.
+        var deferred = 0
+    }
+
+    /// Why a Pencil contact on the canvas began no ink.
+    enum NoInk: String, CaseIterable {
+        /// Another contact was still going on: of the Pencil, or of something else.
+        case pencilBusy, otherBusy
+        /// Not taken by the canvas, such as with a secondary button.
+        case refused
+        /// In the text box being written.
+        case textBox
+        /// Beside the pages.
+        case outsidePage
+        /// The eraser, the lasso, text or the arrow: as intended.
+        case tool
+        /// The core did not begin the stroke.
+        case core
+    }
+
+    static let maxVisits = 300, maxPlaces = 64, maxContacts = 4000
+    /// Third number of a row of `contacts`; `NoInk` follows from 10 in its order.
+    static let outcomes = ["normal", "cancelled", "short", "lost"]
 
     var version = 1
     var launches = 0, visits = 0
@@ -125,6 +157,25 @@ struct PencilTrace: Codable {
     var dropped = 0
     /// The last visits. nil in records of earlier builds, which never deferred.
     var visitLog: [Visit]?
+    var places: [Place]?
+    /// The last contacts, without names to stay small: visit, contact in the visit, outcome,
+    /// x and y in the window, index in `places` (-1 when full), fingers or palms at most.
+    var contacts: [[Int]]?
+
+    mutating func place(_ place: Place) -> Int {
+        if let i = places?.firstIndex(of: place) { return i }
+        guard (places?.count ?? 0) < Self.maxPlaces else { return -1 }
+        places = (places ?? []) + [place]
+        return places!.count - 1
+    }
+
+    mutating func contact(visit: Int, number: Int, outcome: Int, edges: [Int], place: Place, direct: Int) {
+        let near = { (i: Int) in edges.indices.contains(i) ? Int((Double(edges[i]) / 5).rounded()) * 5 : -1 }
+        // In place: this is for each stroke.
+        if contacts == nil { contacts = [] }
+        contacts!.append([visit, number, outcome, near(0), near(1), self.place(place), direct])
+        if contacts!.count > Self.maxContacts { contacts!.removeFirst(Self.maxContacts / 10) }
+    }
 
     /// Every other visit defers. One without strokes does not take a turn.
     var nextDefers: Bool { !(visitLog?.last { $0.strokes > 0 }?.defers ?? false) }
@@ -176,8 +227,10 @@ struct PencilTrace: Codable {
         encoder.outputFormatting = .sortedKeys
         var copy = self
         var data = try encoder.encode(copy)
-        while data.count > limit, !(copy.short.isEmpty && copy.cancelled.isEmpty) {
-            if copy.short.isEmpty {
+        while data.count > limit, !(copy.short.isEmpty && copy.cancelled.isEmpty && copy.contacts?.isEmpty != false) {
+            if copy.short.isEmpty, let n = copy.contacts?.count, n > 0 {
+                copy.contacts!.removeFirst(max(1, n / 4))
+            } else if copy.short.isEmpty {
                 let n = max(1, copy.cancelled.count / 10)
                 copy.cancelled.removeFirst(n)
                 copy.dropped += n
@@ -197,6 +250,7 @@ struct PencilProbe {
     let start: PencilTrace.Start
     let recognizers: [String]
     var direct = PencilTrace.Direct()
+    var place = PencilTrace.Place()
     var stale = 0
     private(set) var firstSamples: [[Int]] = []
     private(set) var earlyLength = 0.0
@@ -267,8 +321,19 @@ final class PencilTraceRecorder {
         return trace.visits
     }
 
+    /// A contact that began no ink.
+    func noInk(_ reason: PencilTrace.NoInk, visit: Int, number: Int, edges: [Int], place: PencilTrace.Place, direct: Int) {
+        load()
+        guard isLoaded else { return }
+        trace.contact(visit: visit, number: number, outcome: 10 + PencilTrace.NoInk.allCases.firstIndex(of: reason)!,
+                      edges: edges, place: place, direct: direct)
+        trace.inVisit(visit) { $0.noInk = ($0.noInk ?? [:]).merging([reason.rawValue: 1], uniquingKeysWith: +) }
+        deferring(place.deferred, visit: visit)
+        isDirty = true
+    }
+
     /// The edges UIKit defers at a contact.
-    func deferring(_ edges: Int, visit: Int) {
+    private func deferring(_ edges: Int, visit: Int) {
         trace.inVisit(visit) { if $0.received.last != edges, $0.received.count < 8 { $0.received.append(edges) } }
     }
 
@@ -278,6 +343,9 @@ final class PencilTraceRecorder {
         guard isLoaded else { return }
         trace.count(stroke)
         trace.inVisit(visit) { $0.count(stroke.reason) }
+        deferring(probe.place.deferred, visit: visit)
+        trace.contact(visit: visit, number: probe.start.contact, outcome: PencilTrace.outcomes.firstIndex(of: stroke.reason ?? "normal") ?? 0,
+                      edges: probe.start.edges, place: probe.place, direct: max(probe.direct.most, probe.direct.atStart))
         isDirty = true
         if let reason = stroke.reason {
             let previous = recent.map {

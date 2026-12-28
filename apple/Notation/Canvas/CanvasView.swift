@@ -216,6 +216,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     private var previousPencilPoint: CGPoint?
     private var pencilProbe: PencilProbe?
     private var hoverMS: Int?
+    /// Why the contact that is beginning has no ink, if it ends up without.
+    private var noInk = PencilTrace.NoInk.refused
     /// The last finger or palm on the canvas. A scroll cancels its touches too.
     private var lastDirect: (time: TimeInterval, cancelled: Bool)?
 
@@ -228,12 +230,11 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
 
     private func beginProbe(_ t: UITouch, _ event: UIEvent?, session: NotebookSession) {
-        let p = t.preciseLocation(in: nil), area = t.window?.bounds ?? .zero
         let start = PencilTrace.Start(
             sinceLaunchMS: PencilTrace.ms(t.timestamp - PencilTraceRecorder.shared.launchedAt),
             sinceOpenMS: PencilTrace.ms(t.timestamp - session.openedAt),
             contact: session.pencilCounts.began, backgrounds: session.pencilCounts.backgrounds ?? 0,
-            edges: [p.x, p.y, area.width - p.x, area.height - p.y].map { PencilTrace.int(Double($0)) },
+            edges: edges(t),
             zoom: (Double(scrollView.zoomScale / max(fitZoom, 0.0001)) * 100).rounded() / 100,
             zooming: scrollView.isZooming, dragging: scrollView.isDragging)
         var probe = PencilProbe(start: start, recognizers: (pencilStroke?.recognizersAtStart ?? []).map(\.label))
@@ -242,8 +243,30 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             probe.direct.sinceLastMS = PencilTrace.ms(t.timestamp - lastDirect.time)
             probe.direct.lastWasCancelled = lastDirect.cancelled
         }
+        probe.place = place()
         pencilProbe = probe
-        PencilTraceRecorder.shared.deferring(deferredEdges(), visit: session.traceVisit)
+    }
+
+    /// From the left, top, right and bottom of the window.
+    private func edges(_ t: UITouch) -> [Int] {
+        let p = t.preciseLocation(in: nil), area = t.window?.bounds ?? .zero
+        return [p.x, p.y, area.width - p.x, area.height - p.y].map { PencilTrace.int(Double($0)) }
+    }
+
+    private func place() -> PencilTrace.Place {
+        guard let window, let scene = window.windowScene else { return .init() }
+        let frame = window.convert(window.bounds, to: scene.screen.coordinateSpace), screen = scene.screen.bounds.size
+        let whole = { (values: [CGFloat]) in values.map { PencilTrace.int(Double($0)) } }
+        return .init(orientation: scene.effectiveGeometry.interfaceOrientation.rawValue,
+                     window: whole([frame.minX, frame.minY, frame.width, frame.height]), screen: whole([screen.width, screen.height]),
+                     fullScreen: whole([frame.width, frame.height]) == whole([screen.width, screen.height]), deferred: deferredEdges())
+    }
+
+    /// After a Pencil contact was handled.
+    private func noteWithoutInk(_ t: UITouch, _ event: UIEvent?) {
+        guard let session, !session.isSecure, pencilProbe?.start.contact != session.pencilCounts.began else { return }
+        PencilTraceRecorder.shared.noInk(noInk, visit: session.traceVisit, number: session.pencilCounts.began,
+                                         edges: edges(t), place: place(), direct: directTouches(event).count)
     }
 
     /// Of the view controller UIKit asks: from the root of the window to what covers it,
@@ -1574,21 +1597,33 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         #endif
         // A batch can include the tip and multiple palm contacts in any order.
         let pencil = touches.first { $0.type == .pencil }
+        #if PENCIL_DIAGNOSTICS
+        defer { if let pencil { noteWithoutInk(pencil, event) } }
+        #endif
         if pencil != nil {
             #if PENCIL_DIAGNOSTICS
             session?.pencilCounts.began += 1
             #endif
             PencilSettings.pencilWasUsed()
             if activeTouch?.type == .direct { abandonGesture() }
+            #if PENCIL_DIAGNOSTICS
+            noInk = activeTouch.map { $0.type == .pencil ? .pencilBusy : .otherBusy } ?? .refused
+            #endif
         } else if touches.contains(where: { $0.type == .direct }), fingersDown(event) > 1 {
             if let t = activeTouch, t.type == .direct, (touches.first?.timestamp ?? 0) - touchBeganAt < Self.secondFingerDelay { abandonGesture() }
             return
         }
         guard activeTouch == nil, let session, let t = pencil ?? touches.first(where: accepts), event?.buttonMask.contains(.secondary) != true else { return }
+        #if PENCIL_DIAGNOSTICS
+        noInk = .textBox
+        #endif
         if let editor, t.view?.isDescendant(of: editor) == true { return }
         if isMac { becomeFirstResponder() }
         delegate?.canvasViewWasTouched(self)
         let tool = currentTool()
+        #if PENCIL_DIAGNOSTICS
+        noInk = inkStyle(tool) == nil ? .tool : .core
+        #endif
         let core = session.core
         let extends = event.map { !$0.modifierFlags.isDisjoint(with: [.shift, .command]) } ?? false
         click = nil
@@ -1607,6 +1642,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             // Ink on the ruler goes to its edge, which can be on another page.
             if inkStyle(tool) != nil, let edge = rulerGuide(at: t.preciseLocation(in: self), clearance: 0) { start = edge.project(start) }
             guard let page = pageIndex(at: start) else {
+                #if PENCIL_DIAGNOSTICS
+                noInk = .outsidePage
+                #endif
                 if tool.kind == .lasso || tool.kind == .select { clearSelection() }
                 if tool.kind == .text { finishText() }
                 return
