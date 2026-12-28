@@ -1026,8 +1026,14 @@ pub unsafe extern "C" fn nt_select_at(nb: *mut NtNotebook, page: *const c_char, 
 
 /// Selects a table, also one covered by something else.
 #[no_mangle]
-pub unsafe extern "C" fn nt_select_table(nb: *mut NtNotebook, table: *const c_char) -> bool {
-    str_arg(table).is_some_and(|t| (*nb).nb.select_table(t))
+pub unsafe extern "C" fn nt_select_table(nb: *mut NtNotebook, table: *const c_char, itself: bool, ink: bool) -> bool {
+    let nb = &mut (*nb).nb;
+    str_arg(table).is_some_and(|t| match (itself, ink) {
+        (true, false) => nb.select_table(t),
+        (true, true) => nb.select_table_with_ink(t),
+        (false, true) => nb.select_ink_of_table(t),
+        (false, false) => false,
+    })
 }
 
 #[no_mangle]
@@ -1229,6 +1235,17 @@ pub unsafe extern "C" fn nt_table_set_line_size(nb: *mut NtNotebook, table: *con
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nt_table_set_line_sizes(nb: *mut NtNotebook, table: *const c_char, columns: bool, sizes: *const c_char) -> bool {
+    let (Some(table), Some(sizes)) = (str_arg(table), json_arg::<Vec<(String, i32)>>(sizes)) else { return false };
+    (*nb).nb.set_line_sizes(table, axis_of(columns), &sizes.iter().map(|(l, s)| (&**l, *s)).collect::<Vec<_>>())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_room(nb: *const NtNotebook, table: *const c_char) -> f32 {
+    str_arg(table).map_or(0.0, |t| (*nb).nb.table_room(t))
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nt_table_set_sections(nb: *mut NtNotebook, table: *const c_char, columns: bool, headers: usize, footers: usize) -> bool {
     str_arg(table).is_some_and(|t| (*nb).nb.set_sections(t, axis_of(columns), headers, footers))
 }
@@ -1393,7 +1410,8 @@ mod tests {
             let look = take(nt_table_look(nb, sum.as_ptr(), c"0".as_ptr(), c"0".as_ptr(), c"='Spese varie'!A2*2".as_ptr(), it));
             assert!(look.contains("\"result\":\"3\"") && look.contains("\"start\":1,\"length\":16"), "{look}");
             assert!(take(nt_table_functions(it)).starts_with("[[\"SUM\",\"SOMMA\"]"));
-            assert!(nt_select_table(nb, costs.as_ptr()) && !nt_select_table(nb, c"x".as_ptr()));
+            assert!(nt_select_table(nb, costs.as_ptr(), true, true) && !nt_select_table(nb, c"x".as_ptr(), true, false));
+            assert!(nt_table_room(nb, costs.as_ptr()) > 0.0);
             assert!(nt_table_fill(nb, costs.as_ptr(), c"[\"1\",\"0\"]".as_ptr(), c"[[\"1\",\"1\"]]".as_ptr()));
             let cells = take(nt_table_copy(nb, costs.as_ptr(), c"[\"1\"]".as_ptr(), c"[\"1\"]".as_ptr()));
             assert!(!nt_table_paste(nb, costs.as_ptr(), c"[\"1\",\"1\"]".as_ptr(), c(cells).as_ptr(), false));
@@ -1403,10 +1421,11 @@ mod tests {
             assert!(nt_table_move(nb, costs.as_ptr(), false, c(new[0].clone()).as_ptr(), 1));
             assert!(nt_table_set_sections(nb, costs.as_ptr(), false, 1, 1) && nt_table_set_size(nb, costs.as_ptr(), 1000));
             assert!(nt_table_set_line_size(nb, costs.as_ptr(), true, c"0".as_ptr(), 5000));
+            assert!(nt_table_set_line_sizes(nb, costs.as_ptr(), true, c"[[\"0\",6000],[\"1\",6000]]".as_ptr()));
             assert!(nt_table_remove(nb, costs.as_ptr(), false, c(format!("[\"{}\"]", new[0])).as_ptr()));
             assert_eq!(nt_table_readers(nb, c(format!("[{:?}]", costs.to_str().unwrap())).as_ptr()), 1);
             let json: serde_json::Value = serde_json::from_str(&take(nt_tables_json(nb, page.as_ptr(), it))).unwrap();
-            assert_eq!((&json[0]["name"], &json[0]["columns"][0]["size"], &json[0]["rows"][2]["role"]), (&"Spese varie".into(), &5000.into(), &"footer".into()));
+            assert_eq!((&json[0]["name"], &json[0]["columns"][0]["size"], &json[0]["rows"][2]["role"]), (&"Spese varie".into(), &6000.into(), &"footer".into()));
             assert_eq!(json[0]["cells"][1], serde_json::json!({ "row": 1, "column": 1, "text": "150%", "align": "right", "bold": true }));
             // The last row is a total now, not one of what is added up.
             assert_eq!(json[1]["cells"][0]["text"], "1,50\u{a0}€");

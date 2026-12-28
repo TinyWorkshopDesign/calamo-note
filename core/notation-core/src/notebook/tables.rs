@@ -9,12 +9,30 @@ use crate::ops::{Change, OpId};
 use crate::placement::Placement;
 use crate::sheet::look::CellLook;
 use crate::sheet::{CopiedCells, TableView};
+use crate::model::Stroke;
 use crate::table::*;
 use crate::text::{TextFrame, FULL_TURN};
 use std::collections::{HashMap, HashSet};
 
 /// Row and column of a cell.
 pub type CellId<'a> = (&'a str, &'a str);
+
+/// Of the name over a table, for the letters of its size: page points.
+const TITLE: f32 = 22.0;
+/// Between a table that grows and the one under it, unless they were closer: what adds a row fits there.
+const ROOM: f32 = 30.0;
+
+/// A table that others can push down, or that pushes them.
+struct Block {
+    id: String,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    /// What is drawn on it, and how low that goes with it.
+    ink: Vec<String>,
+    lowest: f32,
+}
 
 const SCALES: std::ops::RangeInclusive<i32> = 100..=20_000;
 
@@ -156,11 +174,149 @@ impl Notebook {
         self.doc.tables.get(table).is_some() && self.perform_tables(vec![TableChange::SetTableVisible { table: table.into(), visible: false }])
     }
 
+    // MARK: - What is around a table
+
+    /// A page and the space a table takes on it with its name, as shown.
+    fn table_area(&self, table: &str) -> Option<(&str, TextFrame)> {
+        let t = self.doc.tables.get(table).filter(|t| t.is_shown())?;
+        let mut f = self.placement(&t.page).show_text(t.outline());
+        let title = TITLE * t.frame.value.scale as f32 / 1000.0;
+        let (sin, cos) = (f.angle as f32 / 100.0).to_radians().sin_cos();
+        (f.x, f.y, f.height) = (f.x + centi(title * sin), f.y - centi(title * cos), f.height + centi(title));
+        Some((&t.page, f))
+    }
+
+    /// The strokes drawn on a table: those that are in it, or on its name, for more than half of their length.
+    pub(super) fn ink_on_table(&self, table: &str) -> Vec<String> {
+        let Some((page, area)) = self.table_area(table) else { return Vec::new() };
+        let Some(page) = self.doc.page(page) else { return Vec::new() };
+        let is_on = |s: &&Stroke| {
+            if let [p] = s.points.as_slice() {
+                return area.contains((p.x, p.y), 0.0);
+            }
+            let (mut whole, mut inside, mut touches) = (0.0, 0.0, false);
+            for w in s.points.windows(2) {
+                let length = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
+                whole += length;
+                if area.contains(((w[0].x + w[1].x) * 0.5, (w[0].y + w[1].y) * 0.5), 0.0) {
+                    inside += length;
+                    touches = true;
+                }
+            }
+            touches && inside * 2.0 >= whole
+        };
+        self.doc.page_strokes(page).filter(is_on).map(|s| s.id.clone()).collect()
+    }
+
+    /// The table first, then those under it that it can push, from the top. None if it is turned.
+    fn blocks(&self, table: &str) -> Option<(Vec<Block>, f32)> {
+        let (page, area) = self.table_area(table).filter(|(_, f)| f.angle == 0)?;
+        let height = self.doc.page(page)?.shown_paper().height;
+        let block = |id: String, f: TextFrame, ink: Vec<String>| {
+            let [(left, top), _, (right, bottom), _] = f.corners();
+            let lowest = ink.iter().filter_map(|i| self.doc.strokes.get(i)).map(|e| e.stroke.bounds().max_y).fold(bottom, f32::max);
+            Block { id, left, right, top, bottom, ink, lowest }
+        };
+        // What is on two tables goes with the one that grows, which stays.
+        let mut taken: HashSet<String> = self.ink_on_table(table).into_iter().collect();
+        let first = block(table.into(), area, Vec::new());
+        let mut others: Vec<(String, TextFrame)> = self.doc.tables.shown().filter(|t| t.page == page && t.id != table).map(|t| t.id.clone()).filter_map(|id| Some((id.clone(), self.table_area(&id)?.1))).collect();
+        others.retain(|(_, f)| f.angle == 0 && f.y as f32 / 100.0 >= first.bottom - 1.0);
+        others.sort_by(|a, b| (a.1.y, &a.0).cmp(&(b.1.y, &b.0)));
+        let mut out = vec![first];
+        for (id, f) in others {
+            let ink = self.ink_on_table(&id).into_iter().filter(|i| taken.insert(i.clone())).collect();
+            out.push(block(id, f, ink));
+        }
+        Some((out, height))
+    }
+
+    /// How far each block goes down when the first gets higher by `by`; None if something would leave the page.
+    /// What is out of it already does not count.
+    fn pushes(blocks: &[Block], height: f32, by: f32) -> Option<Vec<f32>> {
+        let leaves = |lowest: f32, by: f32| lowest <= height && lowest + by > height + 0.01;
+        if leaves(blocks[0].bottom, by) {
+            return None;
+        }
+        let mut out: Vec<f32> = vec![by];
+        for (i, b) in blocks.iter().enumerate().skip(1) {
+            let mut down = 0.0_f32;
+            for (above, moved) in blocks[..i].iter().zip(&out) {
+                let gap = b.top - above.bottom;
+                if *moved > 0.0 && gap >= -1.0 && above.left < b.right && b.left < above.right {
+                    down = down.max(moved - gap + gap.clamp(0.0, ROOM));
+                }
+            }
+            if down > 0.0 && leaves(b.lowest, down) {
+                return None;
+            }
+            out.push(down);
+        }
+        Some(out)
+    }
+
+    /// How much higher a table can get, in page points, with nothing leaving the page.
+    pub fn table_room(&self, table: &str) -> f32 {
+        const MOST: i32 = 10_000_000;
+        let Some((blocks, height)) = self.blocks(table) else { return MOST as f32 / 100.0 };
+        let fits = |by: i32| Self::pushes(&blocks, height, by as f32 / 100.0).is_some();
+        if fits(MOST) {
+            return MOST as f32 / 100.0;
+        }
+        let (mut low, mut high) = (0, MOST);
+        while high - low > 1 {
+            let middle = (low + high) / 2;
+            if fits(middle) { low = middle } else { high = middle }
+        }
+        low as f32 / 100.0
+    }
+
+    /// Before a table gets higher by `by`: those under it go down as needed, one after the other, with
+    /// what is drawn on them. False, with nothing changed, if there is no room on the page.
+    fn make_room(&mut self, table: &str, by: f32) -> bool {
+        if by <= 0.0 {
+            return true;
+        }
+        let Some((blocks, height)) = self.blocks(table) else { return true };
+        let Some(pushes) = Self::pushes(&blocks, height, by) else { return false };
+        let page = self.doc.tables.get(table).map(|t| t.page.clone()).unwrap_or_default();
+        let placement = self.placement(&page);
+        let next = self.next_id();
+        let (mut changes, mut n) = (Vec::new(), 0);
+        for (b, down) in blocks.iter().zip(pushes).skip(1).filter(|(_, d)| *d > 0.0) {
+            let by = Affine::translation(0.0, down);
+            let (moved, new) = self.transformed_strokes(&b.ink, by, placement, &next, n);
+            n += new.len();
+            changes.extend(moved);
+            let Some(t) = self.doc.tables.get(&b.id) else { continue };
+            let f = placement.show_text(corner(t.frame.value));
+            let frame = at_corner(placement.store_text(TextFrame { y: f.y + centi(down), ..f }), t.frame.value.scale);
+            changes.push(Change::Table(TableChange::SetTableFrame { table: b.id.clone(), frame }));
+        }
+        if n > 0 {
+            // They have other ids now.
+            self.selection = None;
+        }
+        self.perform(changes);
+        true
+    }
+
+    /// Lengths of a table on its page.
+    fn on_page(&self, table: &str, size: i64) -> f32 {
+        let scale = self.doc.tables.get(table).map_or(1000, |t| t.frame.value.scale);
+        size as f32 / 100.0 * scale as f32 / 1000.0
+    }
+
     // MARK: - Rows and columns
 
     /// Adds rows or columns beside another one, or (None) after the last that is not a
     /// footer. A row gets the formulas of its neighbours, if they are the same in both.
+    /// Tables under it make room for rows; without room on the page there are no new ones.
     pub fn insert_lines(&mut self, table: &str, axis: AxisKind, beside: Option<(&str, bool)>, count: usize) -> Vec<String> {
+        self.as_one(|nb| nb.new_lines(table, axis, beside, count))
+    }
+
+    fn new_lines(&mut self, table: &str, axis: AxisKind, beside: Option<(&str, bool)>, count: usize) -> Vec<String> {
         let Some(t) = self.doc.tables.get(table) else { return Vec::new() };
         let lines = t.axis(axis);
         let body = lines.body();
@@ -185,6 +341,10 @@ impl Notebook {
         } else {
             Role::Body
         };
+        if axis == AxisKind::Row && !self.make_room(table, self.on_page(table, size as i64 * count as i64)) {
+            return Vec::new();
+        }
+        let Some(lines) = self.doc.tables.get(table).map(|t| t.axis(axis)) else { return Vec::new() };
         let formulas = if axis == AxisKind::Row { self.row_formulas(table, place) } else { Vec::new() };
         let next = self.next_id();
         let ids: Vec<String> = (0..count).map(|n| next.entity(n)).collect();
@@ -199,18 +359,16 @@ impl Notebook {
             let line = LineRecord { id: id.clone(), at, size, role, style: CellStyle::default() };
             changes.push(TableChange::AddLine { table: table.into(), axis, line });
         }
-        self.as_one(|nb| {
-            nb.perform_tables(changes);
-            let mut cells = Vec::new();
-            for row in &ids {
-                for (from, column) in &formulas {
-                    if let Some(content) = nb.doc.tables.content_for(table, (from, column), (row, column)) {
-                        cells.push(TableChange::SetCell { table: table.into(), row: row.clone(), column: column.clone(), content });
-                    }
+        self.perform_tables(changes);
+        let mut cells = Vec::new();
+        for row in &ids {
+            for (from, column) in &formulas {
+                if let Some(content) = self.doc.tables.content_for(table, (from, column), (row, column)) {
+                    cells.push(TableChange::SetCell { table: table.into(), row: row.clone(), column: column.clone(), content });
                 }
             }
-            nb.perform_tables(cells);
-        });
+        }
+        self.perform_tables(cells);
         ids
     }
 
@@ -274,9 +432,20 @@ impl Notebook {
 
     /// Height of a row or width of a column, in 1/100 point.
     pub fn set_line_size(&mut self, table: &str, axis: AxisKind, line: &str, size: i32) -> bool {
-        let size = size.clamp(*LINE_SIZES.start(), *LINE_SIZES.end());
-        let is_new = self.doc.tables.get(table).and_then(|t| t.axis(axis).line(line)).is_some_and(|l| l.size.value != size);
-        is_new && self.perform_tables(vec![TableChange::SetLineSize { table: table.into(), axis, line: line.into(), size }])
+        self.set_line_sizes(table, axis, &[(line, size)])
+    }
+
+    /// The same for more of them, in one undo step. Tables under this one make room; false if there is none.
+    pub fn set_line_sizes(&mut self, table: &str, axis: AxisKind, sizes: &[(&str, i32)]) -> bool {
+        let Some(t) = self.doc.tables.get(table) else { return false };
+        let (mut changes, mut more) = (Vec::new(), 0);
+        for (line, size) in sizes {
+            let size = (*size).clamp(*LINE_SIZES.start(), *LINE_SIZES.end());
+            let Some(old) = t.axis(axis).line(line).map(|l| l.size.value).filter(|old| *old != size) else { continue };
+            more += (size - old) as i64;
+            changes.push(TableChange::SetLineSize { table: table.into(), axis, line: line.to_string(), size });
+        }
+        self.as_one(|nb| (axis == AxisKind::Column || nb.make_room(table, nb.on_page(table, more))) && nb.perform_tables(changes))
     }
 
     /// How many rows or columns are headers, and how many totals.
@@ -377,7 +546,7 @@ impl Notebook {
     }
 
     /// Puts copied cells in a table, the first of them in `at`, with more rows and columns if
-    /// they are needed. References move along as in `fill_cells`; `is_cut`: they stay, and what
+    /// they are needed (without room on the page for them nothing is pasted). References move along as in `fill_cells`; `is_cut`: they stay, and what
     /// reads the cells that were cut reads the new ones. One undo step.
     pub fn paste_cells(&mut self, table: &str, at: CellId, json: &str, is_cut: bool) -> bool {
         let Ok(copied) = serde_json::from_str::<CopiedCells>(json) else { return false };
@@ -393,7 +562,9 @@ impl Notebook {
         self.as_one(|nb| {
             for (axis, more) in [(AxisKind::Row, rows.saturating_sub(height)), (AxisKind::Column, columns.saturating_sub(width))] {
                 let last = nb.doc.tables.get(table).and_then(|t| t.axis(axis).visible().last().map(|l| l.id.clone()));
-                nb.insert_lines(table, axis, last.as_deref().map(|l| (l, true)), more);
+                if nb.insert_lines(table, axis, last.as_deref().map(|l| (l, true)), more).len() < more {
+                    return false;
+                }
             }
             let tables = &nb.doc.tables;
             let Some(t) = tables.get(table) else { return false };

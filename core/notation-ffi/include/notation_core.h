@@ -297,8 +297,9 @@ NtMesh *nt_ring_mesh(float cx, float cy, float radius, float width, uint32_t col
 #define NT_ROTATE_HANDLE_OFFSET 28.0f
 size_t nt_select_lasso(NtNotebook *nb, const char *page, const float *xy, size_t count, bool extend);
 bool nt_select_at(NtNotebook *nb, const char *page, float x, float y, float radius, bool extend);
-// A table, also one covered by something else.
-bool nt_select_table(NtNotebook *nb, const char *table);
+// A table, also one covered by something else, and what is drawn on it (more than half of a stroke, name
+// included). False if there is none.
+bool nt_select_table(NtNotebook *nb, const char *table, bool itself, bool ink);
 void nt_selection_clear(NtNotebook *nb);
 size_t nt_selection_count(const NtNotebook *nb);
 char *nt_selection_page(const NtNotebook *nb);
@@ -344,11 +345,16 @@ bool nt_table_set_size(NtNotebook *nb, const char *table, int32_t size);
 size_t nt_table_readers(const NtNotebook *nb, const char *tables);
 bool nt_table_delete(NtNotebook *nb, const char *table);
 // Adds rows or columns before or after `beside`, or (NULL) after the last one that is not a
-// total. Returns their ids as a JSON list, empty if it could not.
+// total. Returns their ids as a JSON list, empty if it could not. Rows, and larger ones, push down the
+// tables under them; without room for all on the page they are refused.
 char *nt_table_insert(NtNotebook *nb, const char *table, bool columns, const char *beside, bool after, size_t count);
 bool nt_table_remove(NtNotebook *nb, const char *table, bool columns, const char *lines_json);
 bool nt_table_move(NtNotebook *nb, const char *table, bool columns, const char *line, size_t to);
 bool nt_table_set_line_size(NtNotebook *nb, const char *table, bool columns, const char *line, int32_t size);
+// The same for more lines in one step: [[id, size], …].
+bool nt_table_set_line_sizes(NtNotebook *nb, const char *table, bool columns, const char *sizes_json);
+// How much higher it can get, in page points, with nothing leaving the page.
+float nt_table_room(const NtNotebook *nb, const char *table);
 bool nt_table_set_sections(NtNotebook *nb, const char *table, bool columns, size_t headers, size_t footers);
 // Writes [["row","column","text"],…] as typed or written by hand: numbers, dates, text, formulas
 // after "=". One undo step. False if nothing changed.

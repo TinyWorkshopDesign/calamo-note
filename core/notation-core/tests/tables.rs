@@ -784,6 +784,145 @@ fn a_table_cut_and_pasted_on_another_page_is_still_read() {
     assert_eq!(all(&Notebook::open(&temp.0.join("n"), "bbbb").unwrap()), all(&nb));
 }
 
+/// A line from a point to another, as shown on the page.
+fn draw(nb: &mut Notebook, page: &str, from: (f32, f32), to: (f32, f32)) {
+    assert!(nb.begin_stroke(page, StrokeStyle::new(Tool::Pen, notation_core::Color(0xff), 2.0)));
+    for i in 0..=20 {
+        let k = i as f32 / 20.0;
+        nb.add_samples(&[RawSample { x: from.0 + (to.0 - from.0) * k, y: from.1 + (to.1 - from.1) * k, pressure: 0.4, altitude: 1.0, azimuth: 0.0, timestamp: i as f64 * 0.01 }]);
+    }
+    nb.end_stroke();
+}
+
+/// The strokes that are seen, by where they start, from the top.
+fn starts(nb: &Notebook) -> Vec<(i32, i32)> {
+    let d = nb.document();
+    let mut out: Vec<(i32, i32)> = d.visible_pages().flat_map(|p| d.page_strokes(p)).map(|s| (s.points[0].x.round() as i32, s.points[0].y.round() as i32)).collect();
+    out.sort_by_key(|p| (p.1, p.0));
+    out
+}
+
+fn corner_of(nb: &Notebook, table: &str) -> (i32, i32) {
+    let t = nb.tables(None, &Locale::default()).into_iter().find(|t| t.id == table).unwrap();
+    (t.frame.x, t.frame.y)
+}
+
+#[test]
+fn ink_on_a_table_goes_with_it() {
+    let temp = Temp::new("ink");
+    let mut nb = temp.notebook("n", "aaaa");
+    let page = nb.page_ids()[0].clone();
+    // 400 wide and 96 high, from (40, 60).
+    let t = add(&mut nb, &page, 4, 4, "Costi");
+    assert!(!nb.select_ink_of_table(&t));
+    draw(&mut nb, &page, (60.0, 100.0), (200.0, 110.0)); // on it
+    draw(&mut nb, &page, (50.0, 50.0), (90.0, 50.0)); // on its name
+    draw(&mut nb, &page, (400.0, 120.0), (600.0, 120.0)); // only starts there
+    draw(&mut nb, &page, (100.0, 158.0), (300.0, 158.0)); // under it
+    let before = starts(&nb);
+    let steps = |nb: &mut Notebook| {
+        let mut n = 0;
+        while nb.undo() {
+            n += 1;
+        }
+        for _ in 0..n {
+            nb.redo();
+        }
+        n
+    };
+    let n = steps(&mut nb);
+    assert!(nb.select_table_with_ink(&t));
+    nb.set_selection_transform(Affine::translation(10.0, 200.0));
+    assert!(nb.commit_selection_transform());
+    assert_eq!((starts(&nb), corner_of(&nb, &t)), (vec![(400, 120), (100, 158), (60, 250), (70, 300)], (5000, 26000)));
+    assert_eq!(steps(&mut nb), n + 1);
+    assert!(nb.undo());
+    assert_eq!((starts(&nb), corner_of(&nb, &t)), (before, (4000, 6000)));
+
+    // Cut and pasted on another page it takes them along.
+    let second = nb.add_page(PageTemplate::Blank);
+    assert!(nb.select_table_with_ink(&t));
+    let json = nb.selection_json().unwrap();
+    assert!(nb.delete_selection());
+    assert_eq!(starts(&nb).len(), 2);
+    assert_eq!(nb.paste_json(&second, &json, (300.0, 300.0)), 3);
+    let on = |nb: &Notebook, p: &str| { let d = nb.document(); d.page_strokes(d.page(p).unwrap()).count() };
+    assert_eq!((on(&nb, &page), on(&nb, &second)), (2, 2));
+}
+
+#[test]
+fn tables_under_one_that_grows_make_room() {
+    let temp = Temp::new("room");
+    let mut nb = temp.notebook("n", "aaaa");
+    let page = nb.page_ids()[0].clone();
+    let at = |nb: &mut Notebook, x: f32, y: f32, width: f32, name: &str| nb.add_table(&page, (x, y), width, 3, 2, name).unwrap();
+    // 72 high each, with 22 for the name.
+    let a = at(&mut nb, 40.0, 60.0, 200.0, "A"); // to 132
+    let b = at(&mut nb, 100.0, 194.0, 200.0, "B"); // 40 under A
+    let c = at(&mut nb, 260.0, 300.0, 100.0, "C"); // 12 under B, not under A
+    let side = at(&mut nb, 400.0, 150.0, 100.0, "D");
+    let over = at(&mut nb, 60.0, 100.0, 100.0, "E"); // put over A by hand
+    draw(&mut nb, &page, (110.0, 220.0), (180.0, 225.0));
+    let see = |nb: &Notebook| [&b, &c, &side, &over].map(|t| corner_of(nb, t).1 / 100);
+    let start = all(&nb);
+    // What is far enough stays; then it keeps some distance, or the one it had if that is less.
+    assert_eq!(nb.insert_lines(&a, AxisKind::Row, None, 1).len(), 1);
+    assert_eq!((see(&nb), starts(&nb)), ([208, 314, 150, 100], vec![(110, 234)]));
+    assert!(nb.set_line_sizes(&a, AxisKind::Row, &[("1", 3400), ("2", 3400)]));
+    assert_eq!((see(&nb), starts(&nb)), ([228, 334, 150, 100], vec![(110, 254)]));
+    // Smaller again, nothing comes back up.
+    assert!(nb.set_line_sizes(&a, AxisKind::Row, &[("1", 2400), ("2", 2400)]));
+    assert_eq!(see(&nb), [228, 334, 150, 100]);
+    // One step each.
+    for _ in 0..3 {
+        assert!(nb.undo());
+    }
+    assert_eq!((all(&nb), starts(&nb)), (start, vec![(110, 220)]));
+    // Wider ones push nothing, and neither do those moved by hand.
+    assert!(nb.set_line_size(&a, AxisKind::Column, "0", 30000));
+    assert!(nb.select_table(&a));
+    nb.set_selection_transform(Affine::translation(0.0, 100.0));
+    assert!(nb.commit_selection_transform());
+    assert_eq!(see(&nb), [194, 300, 150, 100]);
+    assert!(nb.undo() && nb.undo());
+
+    // To the end of the page and not out of it.
+    let height = nb.document().page(&page).unwrap().shown_paper().height;
+    let room = nb.table_room(&a);
+    assert!((room - (height - 372.0 + 10.0)).abs() < 0.05, "{room} {height}");
+    let state = all(&nb);
+    let many = (room / 24.0) as usize;
+    assert!(nb.insert_lines(&a, AxisKind::Row, None, many + 1).is_empty());
+    assert!(!nb.set_line_size(&a, AxisKind::Row, "1", 2400 + (room * 100.0) as i32 + 5));
+    assert_eq!(all(&nb), state);
+    assert_eq!(nb.insert_lines(&a, AxisKind::Row, None, many).len(), many);
+    let lowest = nb.tables(Some(&page), &Locale::default()).iter().map(|t| t.frame.y as f32 / 100.0 + t.rows.iter().map(|r| r.size as f32 / 100.0).sum::<f32>()).fold(0.0, f32::max);
+    assert!(lowest <= height + 0.01, "{lowest}");
+}
+
+#[test]
+fn two_devices_agree_on_tables_that_made_room() {
+    let temp = Temp::new("room-two");
+    let mut one = temp.notebook("n", "aaaa");
+    let page = one.page_ids()[0].clone();
+    let a = one.add_table(&page, (40.0, 60.0), 200.0, 3, 2, "A").unwrap();
+    let b = one.add_table(&page, (40.0, 160.0), 200.0, 3, 2, "B").unwrap();
+    draw(&mut one, &page, (50.0, 180.0), (120.0, 190.0));
+    one.flush().unwrap();
+    let mut two = Notebook::open(&temp.0.join("n"), "bbbb").unwrap();
+    // Rows on one; on the other a cell of the table under it, and rows too.
+    one.insert_lines(&a, AxisKind::Row, None, 2);
+    put(&mut two, &b, "A2", "5");
+    two.insert_lines(&a, AxisKind::Row, None, 1);
+    one.flush().unwrap();
+    two.flush().unwrap();
+    one.reload().unwrap();
+    two.reload().unwrap();
+    assert_eq!(all(&one), all(&two));
+    assert_eq!(starts(&one), starts(&two));
+    assert_eq!(shown(&one, &b, "A2"), "5");
+}
+
 #[test]
 fn cells_are_copied_and_cut() {
     let temp = Temp::new("cells");
