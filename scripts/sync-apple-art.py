@@ -12,7 +12,7 @@ CATALOG = ROOT / "apple/Notation/Assets.xcassets"
 
 # Asset name in the app: file of the shared icons.
 GLYPHS = {
-    "Pen": "pen", "Felt": "felt", "Pencil": "pencil", "Highlighter": "highlighter", "Eraser": "eraser", "Lasso": "lasso", "Text": "text",
+    "Pen": "pen", "Felt": "felt", "Pencil": "pencil", "Highlighter": "highlighter", "Eraser": "eraser", "Lasso": "lasso", "Text": "text", "Table": "table",
     "Select": "select", "Ruler": "ruler", "Undo": "undo", "Redo": "redo", "Search": "search", "Pages": "sidebar",
     "Grid": "thumbnails", "AddPage": "add-page", "Back": "back", "Customize": "customize", "Grip": "grip", "Cover": "cover",
     "Folder": "folder", "FolderOpen": "folder-open", "FolderSelected": "folder-selected", "FolderFull": "folder-full",
