@@ -39,8 +39,20 @@ final class TableEditor: ObservableObject {
     /// Page of the table, and the one in view: while a formula takes cells of others.
     @Published private(set) var homePage = 0
     @Published var shownPage = 0
-    /// Keyboard of the iPhone for numbers and formulas, or the one of the system.
-    @Published var usesKeypad = true
+    /// Numbers and formulas are more likely than letters.
+    var usesKeypad = true
+    /// Something to type with was asked for, and is on the screen if it can be. See `pad`.
+    var showsKeys = false
+    /// The system keeps its keyboard off the screen, for the one connected or for the Pencil.
+    var systemHides = false
+    /// A keyboard is on the screen, of the system or of the app.
+    @Published var areKeysUp = false
+    var keysCheck: DispatchWorkItem?
+    /// Of the app, for both the fields.
+    var keypad: TableKeypad?
+    var letters: TableLetters?
+    /// A field takes the keyboard by itself, and not for a touch in it.
+    private(set) var isTaking = false
     /// The table fills the screen: what moves it is in the bar.
     @Published private(set) var hasHandleInBar = false
     private var wantsHandleInBar = false
@@ -58,6 +70,8 @@ final class TableEditor: ObservableObject {
     weak var cellField: CellField?
 
     private var core: CoreNotebook? { canvas?.session?.core }
+
+    init() { watchKeys() }
 
     var isOpen: Bool { table != nil }
     var isFormula: Bool { draft.hasPrefix("=") }
@@ -94,7 +108,8 @@ final class TableEditor: ObservableObject {
 
     // MARK: - Choosing a cell
 
-    func open(_ t: TableInfo, at p: TablePlace, types: Bool = true, byHand: Bool = false) {
+    /// `asks`: for something to type with on the screen, and not only for the keys there are.
+    func open(_ t: TableInfo, at p: TablePlace, types: Bool = true, asks: Bool = true, byHand: Bool = false) {
         commit()
         guard let core, let now = canvas?.table(t.id), let id = now.id(TablePlace(row: min(p.row, now.rows.count - 1), column: min(p.column, now.columns.count - 1))) else { return }
         let wasOpen = isOpen
@@ -107,7 +122,7 @@ final class TableEditor: ObservableObject {
         usesKeypad = !isTextual(p, in: now)
         canvas?.tableChanged(opened: !wasOpen)
         // What went wrong comes before the keyboard.
-        if types, !byHand, look?.error == nil { startTyping() } else { stopTyping() }
+        if types, !byHand, look?.error == nil { startTyping(asks: asks) } else { stopTyping() }
     }
 
     private func leaveModes() {
@@ -219,8 +234,9 @@ final class TableEditor: ObservableObject {
 
     // MARK: - Keyboard
 
-    /// `edits`: in what is there, from its end; else what is typed takes its place.
-    func startTyping(edits: Bool = false) {
+    /// `edits`: in what is there, from its end; else what is typed takes its place. `asks`: for something
+    /// to type with on the screen; `chosen`: from its button.
+    func startTyping(edits: Bool = false, asks: Bool = true, chosen: Bool = false) {
         guard isOpen else { return }
         isByHand = false
         if isWhole { (end, isWhole) = (nil, false) }
@@ -230,9 +246,15 @@ final class TableEditor: ObservableObject {
             caret = NSRange(location: (draft as NSString).length, length: 0)
             showDraft()
         }
-        let field = barField ?? cellField
-        if let field { _ = field.becomeFirstResponder() } else { wantsKeyboard = true }
+        if asks || !Self.hasKeys { askForKeys(chosen: chosen) }
+        if let field = barField ?? cellField { take(field) } else { wantsKeyboard = true }
         canvas?.tableChanged()
+    }
+
+    func take(_ field: CellField) {
+        isTaking = true
+        _ = field.becomeFirstResponder()
+        isTaking = false
     }
 
     /// The bar is not on screen yet.
@@ -246,6 +268,7 @@ final class TableEditor: ObservableObject {
     func began(_ field: CellField) {
         wantsKeyboard = false
         if !isTyping { isTyping = true }
+        lookForKeys()
         canvas?.tableTypingChanged()
     }
 
@@ -254,6 +277,9 @@ final class TableEditor: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self, isTyping, barField?.isFirstResponder != true, cellField?.isFirstResponder != true else { return }
             isTyping = false
+            showsKeys = false
+            keysCheck?.cancel()
+            if !Self.hasKeys { systemHides = false }
             canvas?.tableTypingChanged()
         }
     }
@@ -311,6 +337,11 @@ final class TableEditor: ObservableObject {
         let r = at.length > 0 ? at : now.rangeOfComposedCharacterSequence(at: at.location - 1)
         picked = nil
         set(now.replacingCharacters(in: r, with: ""), caret: NSRange(location: r.location, length: 0))
+    }
+
+    /// All that is before the cursor.
+    func deleteToStart() {
+        while !isFresh, !draft.isEmpty, caret.location > 0 || caret.length > 0 { deleteBackward() }
     }
 
     /// A function, by its English name, with the cursor between the parentheses. In an empty cell
@@ -442,7 +473,7 @@ final class TableEditor: ObservableObject {
             if !isFresh, let core {
                 // Back from what is in the cell to the cell.
                 load(core)
-            } else if isTyping, !Self.hasKeys { stopTyping() } else { close() }
+            } else if isTyping, areKeysUp || !Self.hasKeys { restKeys() } else { close() }
         }
         canvas?.tableChanged()
     }
@@ -453,7 +484,7 @@ final class TableEditor: ObservableObject {
         if let core { load(core) }
         isByHand = false
         // With keys the cell waits for the next ones.
-        if !Self.hasKeys || isWhole { stopTyping() }
+        if isWhole { stopTyping() } else { restKeys() }
         canvas?.tableChanged()
         if isAwayFromHome { goHome() }
     }
@@ -777,7 +808,7 @@ final class TableEditor: ObservableObject {
         canvas?.tableEdited()
         guard let now = self.table, let row = now.rows.firstIndex(where: { $0.id == id }) else { return }
         go(to: TablePlace(row: row, column: 0), in: now)
-        if Self.hasKeys { startTyping() }
+        if Self.hasKeys { startTyping(asks: false) }
     }
 
     func addColumn() {
@@ -897,7 +928,7 @@ final class TableEditor: ObservableObject {
 
 /// A field for what is in a cell, in the bar or on the page: both show the same text, with the cells
 /// of a formula in their colors. With the Pencil the system writes in it by hand.
-final class CellField: UITextField, UITextFieldDelegate {
+final class CellField: UITextField, UITextFieldDelegate, UIGestureRecognizerDelegate, UIScribbleInteractionDelegate {
     private weak var tables: TableEditor?
     let isInBar: Bool
     /// Not while it only waits over the cell for the keyboard.
@@ -924,7 +955,36 @@ final class CellField: UITextField, UITextFieldDelegate {
         returnKeyType = .next
         accessibilityIdentifier = inBar ? "table.formula" : "table.cell"
         addTarget(self, action: #selector(changed), for: .editingChanged)
+        if !isMac {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+            (tap.delegate, tap.cancelsTouchesInView, tap.delaysTouchesEnded) = (self, false, false)
+            addGestureRecognizer(tap)
+            touches = tap
+            addInteraction(scribble)
+        }
         show()
+    }
+
+    // MARK: Touches in it
+
+    private weak var touches: UITapGestureRecognizer?
+    private lazy var scribble = UIScribbleInteraction(delegate: self)
+    private var isPencil = false
+
+    func scribbleInteractionWillBeginWriting(_ interaction: UIScribbleInteraction) { tables?.writesByHand() }
+
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { g === touches || super.gestureRecognizerShouldBegin(g) }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        isPencil = touch.type == .pencil
+        return true
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { g === touches }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        guard let tables, !scribble.isHandlingWriting else { return }
+        if isInBar { tables.askForKeys() } else { tables.canvas?.cellTapped(at: g.location(in: tables.canvas), byHand: isPencil) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -972,6 +1032,8 @@ final class CellField: UITextField, UITextFieldDelegate {
     override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { takesTouches && super.point(inside: p, with: event) }
 
     override func becomeFirstResponder() -> Bool {
+        // Before the system chooses what to show. On an iPad the cell itself can be for the Pencil.
+        if let tables, !tables.isTaking, !isFirstResponder, isPhone || isInBar, !scribble.isHandlingWriting { tables.askForKeys() }
         isBeginning = true
         defer {
             DispatchQueue.main.async { [weak self] in
@@ -1003,21 +1065,26 @@ final class CellField: UITextField, UITextFieldDelegate {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, isInBar, tables?.wantsKeyboard == true { DispatchQueue.main.async { [weak self] in _ = self?.becomeFirstResponder() } }
+        if window != nil, isInBar, tables?.wantsKeyboard == true { DispatchQueue.main.async { [weak self] in if let self { tables?.take(self) } } }
     }
 
-    // MARK: Keyboard of the iPhone
+    // MARK: Keyboards of the app
 
-    private lazy var keypad = TableKeypad(tables: tables)
     private lazy var signs = TableSigns(tables: tables)
 
     override var inputView: UIView? {
-        get { isPhone && tables?.usesKeypad == true ? keypad : nil }
+        get {
+            switch tables?.pad {
+            case .numbers: tables?.keypad
+            case .letters: tables?.letters
+            case nil: nil
+            }
+        }
         set {}
     }
 
     override var inputAccessoryView: UIView? {
-        get { isPhone && tables?.usesKeypad == false ? signs : nil }
+        get { isPhone && tables?.showsKeys == true && tables?.pad == nil ? signs : nil }
         set {}
     }
 

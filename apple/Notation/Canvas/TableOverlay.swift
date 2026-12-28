@@ -309,7 +309,7 @@ final class TableGrips: UIView, UIGestureRecognizerDelegate {
             return
         }
         tables.select(area)
-        if !TableEditor.hasKeys { tables.stopTyping() }
+        tables.restKeys()
     }
 
     /// Selects the line at a point, if it is not among those selected.
@@ -449,7 +449,8 @@ final class TableSigns: UIInputView {
     }
 }
 
-/// Numbers, and what else amounts and formulas need: the keyboard for a cell on an iPhone.
+/// Numbers, and what else amounts and formulas need: the keyboard for a cell on an iPhone, and on an iPad
+/// where the system keeps its own off the screen.
 final class TableKeypad: UIInputView, UIInputViewAudioFeedback {
     private weak var tables: TableEditor?
     var enableInputClicksWhenVisible: Bool { true }
@@ -470,19 +471,24 @@ final class TableKeypad: UIInputView, UIInputViewAudioFeedback {
             (line.spacing, line.distribution) = (7, .fillEqually)
             keys.addArrangedSubview(line)
         }
+        // Shorter where the display is on its side.
+        Self.lay(signs, keys, in: self, height: UIScreen.main.bounds.height < 500 ? 152 : 222, width: 520)
+    }
+
+    /// The signs over the keys, in the middle and not wider than `width`.
+    static func lay(_ signs: UIView, _ keys: UIView, in view: UIView, height: CGFloat, width: CGFloat) {
         for v in [signs, keys] {
             v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
+            view.addSubview(v)
         }
-        let room = safeAreaLayoutGuide
-        // Shorter where the display is on its side.
-        let height = keys.heightAnchor.constraint(equalToConstant: UIScreen.main.bounds.height < 500 ? 152 : 222)
-        height.priority = .defaultHigh
+        let room = view.safeAreaLayoutGuide
+        let high = keys.heightAnchor.constraint(equalToConstant: height), wide = keys.widthAnchor.constraint(equalTo: room.widthAnchor, constant: -14)
+        (high.priority, wide.priority) = (.defaultHigh, .defaultHigh)
         NSLayoutConstraint.activate([
-            signs.topAnchor.constraint(equalTo: topAnchor), signs.heightAnchor.constraint(equalToConstant: TableSigns.height),
-            signs.leadingAnchor.constraint(equalTo: room.leadingAnchor, constant: 6), signs.trailingAnchor.constraint(equalTo: room.trailingAnchor, constant: -6),
-            keys.topAnchor.constraint(equalTo: signs.bottomAnchor, constant: 6), keys.leadingAnchor.constraint(equalTo: room.leadingAnchor, constant: 7),
-            keys.trailingAnchor.constraint(equalTo: room.trailingAnchor, constant: -7), keys.bottomAnchor.constraint(equalTo: room.bottomAnchor, constant: -7), height,
+            signs.topAnchor.constraint(equalTo: view.topAnchor), signs.heightAnchor.constraint(equalToConstant: TableSigns.height),
+            signs.leadingAnchor.constraint(equalTo: keys.leadingAnchor, constant: -1), signs.trailingAnchor.constraint(equalTo: keys.trailingAnchor, constant: 1),
+            keys.topAnchor.constraint(equalTo: signs.bottomAnchor, constant: 6), keys.centerXAnchor.constraint(equalTo: room.centerXAnchor),
+            keys.widthAnchor.constraint(lessThanOrEqualToConstant: width), keys.bottomAnchor.constraint(equalTo: room.bottomAnchor, constant: -7), high, wide,
         ])
     }
 
@@ -490,26 +496,33 @@ final class TableKeypad: UIInputView, UIInputViewAudioFeedback {
 
     private func key(_ k: String) -> UIView {
         let isGray = ["⌫", "ABC", "Done"].contains(k)
+        let b = Self.button(k, title: k == "Done" ? loc("Done") : nil, symbol: k == "⌫" ? "delete.left" : nil,
+                            label: k == "⌫" ? loc("Delete") : k == "Done" ? loc("Done") : k == "ABC" ? loc("Letters") : k, isGray: isGray)
+        b.addAction(UIAction { [weak self] _ in self?.pressed(k) }, for: .touchDown)
+        if k == "⌫" { b.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(cleared(_:)))) }
+        return b
+    }
+
+    /// `k`: its name, and what it shows without a `title` or a `symbol`.
+    static func button(_ k: String, title: String? = nil, symbol: String? = nil, label: String, isGray: Bool) -> UIButton {
         var c = UIButton.Configuration.filled()
-        c.baseBackgroundColor = isGray ? Self.gray : Self.plain
+        c.baseBackgroundColor = isGray ? gray : plain
         c.baseForegroundColor = .label
         c.background.cornerRadius = 6
         c.contentInsets = .zero
-        if k == "⌫" {
-            c.image = UIImage(systemName: "delete.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18))
-        } else {
-            let font = UIFont.systemFont(ofSize: isGray ? 16 : 23)
-            c.attributedTitle = AttributedString(k == "Done" ? loc("Done") : k, attributes: AttributeContainer([.font: font]))
-        }
+        if let symbol { c.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18)) }
         let b = UIButton(configuration: c)
-        b.accessibilityLabel = k == "⌫" ? loc("Delete") : k == "Done" ? loc("Done") : k == "ABC" ? loc("Letters") : k
+        if symbol == nil { Self.title(title ?? k, of: b, size: isGray ? 16 : 23) }
+        b.accessibilityLabel = label
         b.accessibilityIdentifier = "key.\(k)"
         b.accessibilityTraits = .keyboardKey
         b.layer.shadowColor = UIColor.black.cgColor
         (b.layer.shadowOpacity, b.layer.shadowRadius, b.layer.shadowOffset) = (0.3, 0, CGSize(width: 0, height: 1))
-        b.addAction(UIAction { [weak self] _ in self?.pressed(k) }, for: .touchDown)
-        if k == "⌫" { b.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(cleared(_:)))) }
         return b
+    }
+
+    static func title(_ s: String, of b: UIButton, size: CGFloat = 23) {
+        b.configuration?.attributedTitle = AttributedString(s, attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: size)]))
     }
 
     private func pressed(_ k: String) {
@@ -527,14 +540,6 @@ final class TableKeypad: UIInputView, UIInputViewAudioFeedback {
 
     /// Held: all of it.
     @objc private func cleared(_ g: UILongPressGestureRecognizer) {
-        guard g.state == .began, let tables, !tables.isFresh else { return }
-        while !tables.draft.isEmpty, tables.caret.location > 0 { tables.deleteBackward() }
-    }
-}
-
-extension TableEditor {
-    func useKeypad(_ on: Bool) {
-        usesKeypad = on
-        for field in [barField, cellField] where field?.isFirstResponder == true { field?.reloadInputViews() }
+        if g.state == .began { tables?.deleteToStart() }
     }
 }

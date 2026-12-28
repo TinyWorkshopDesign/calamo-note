@@ -553,6 +553,188 @@ final class TablesTests: XCTestCase {
         wait("the table did not move") { abs(cell.frame.minX - from.minX) > 15 }
     }
 
+    // MARK: Keys on the screen
+
+    /// Touches of the Pencil, and a keyboard connected: see Tests/PencilInput/Stand.m. `known`: the app is told of it.
+    private func launchKeys(connected: Bool = false, known: Bool = true, pencil: Bool = false, kept: Bool = false) throws {
+        app?.terminate()
+        let library = try XCTUnwrap(ProcessInfo.processInfo.environment["STAND_LIBRARY"], "scripts/test-tables.sh builds it")
+        try "finger".write(toFile: touch, atomically: true, encoding: .utf8)
+        app = XCUIApplication()
+        app.launchEnvironment = ["DYLD_INSERT_LIBRARIES": library, "STAND": "none", "STAND_TOUCH": touch]
+        if connected { app.launchEnvironment["STAND_KEYS"] = "1" }
+        app.launchArguments = ["-testLibrary", self.library, "-openFirst", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-notation.dock.regular", "top", "-notation.dock.compact", "bottom",
+                               "-testTables", "all", "-testCell", "Materiali!B2", "-testKeyboard", "NO"]
+        if !connected || !known { app.launchArguments.append("-noKeys") }
+        // What was closed before, by another test.
+        if !kept { app.launchArguments += ["-notation.table.keysClosed", "NO"] }
+        app.launch()
+        XCTAssert(thing("table.formula").waitForExistence(timeout: 12))
+        XCTAssert(thing("Materiali.B3").waitForExistence(timeout: 5))
+        sleep(1)
+        try readPlaces()
+        if pencil { try usePencil() }
+    }
+
+    /// Where the cells of the table are, read once: while one is written it is only a field.
+    private var places: [String: CGRect] = [:]
+
+    private func cell(_ name: String) -> XCUICoordinate {
+        let r = places[name] ?? .zero
+        XCTAssertGreaterThan(r.width, 0, "\(name) is not in view")
+        return app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: r.midX, dy: r.midY))
+    }
+
+    private func readPlaces() throws {
+        func read(_ e: XCUIElementSnapshot) {
+            if e.identifier.hasPrefix("Materiali.") { places[String(e.identifier.dropFirst(10))] = e.frame }
+            e.children.forEach(read)
+        }
+        try read(app.snapshot())
+    }
+
+    private var touch: String { NSTemporaryDirectory() + "touch-\(library)" }
+    private func usePencil() throws { try "pencil".write(toFile: touch, atomically: true, encoding: .utf8) }
+    private func useFinger() throws { try "finger".write(toFile: touch, atomically: true, encoding: .utf8) }
+
+    /// The keyboards on the screen, all read at once: while one comes the other goes. What a person sees, not what has the focus.
+    private var shown: (pad: Set<String>, system: Bool) {
+        guard let all = try? app.snapshot() else { return ([], false) }
+        var pad: Set<String> = [], system = false
+        func read(_ e: XCUIElementSnapshot) {
+            let seen = e.frame.intersection(all.frame).height
+            if ["key.7", "key.q"].contains(e.identifier), seen > 20 { pad.insert(e.identifier) }
+            if e.elementType == .keyboard, seen > 120 { system = true }
+            e.children.forEach(read)
+        }
+        read(all)
+        return (pad, system)
+    }
+    /// Of the app: numbers or letters.
+    private var hasPad: Bool { !shown.pad.isEmpty }
+    private var hasKeys: Bool { let now = shown; return now.system || !now.pad.isEmpty }
+
+    private func keys(_ what: String, _ are: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
+        if are { wait("\(what): nothing to type with", 5, file: file, line: line) { hasKeys } } else {
+            sleep(1)
+            if hasKeys { picture("failed") }
+            XCTAssertFalse(hasKeys, "\(what): keys on the screen", file: file, line: line)
+        }
+        picture(what)
+    }
+
+    func testKeysWithAKeyboardConnected() throws {
+        for known in [true, false] {
+            try launchKeys(connected: true, known: known)
+            cell("B3").tap()
+            keys("one tap, known \(known)", false)
+            cell("B3").doubleTap()
+            keys("two taps, known \(known)")
+            XCTAssert(hasPad)
+            tapStill("table.done")
+            keys("done, known \(known)", false)
+            thing("table.formula").tap()
+            keys("the bar, known \(known)")
+        }
+    }
+
+    func testWritingWithTheKeysOfTheApp() throws {
+        try launchKeys(connected: true)
+        cell("B3").doubleTap()
+        keys("numbers")
+        tapStill("key.⌫"); tapStill("key.⌫"); tapStill("key.5")
+        // One tap goes to another cell, and the keys stay.
+        cell("C3").tap()
+        expect("Materiali.B3", "5")
+        for key in ["=", "7", "×", "6"] { tapStill("key.\(key)") }
+        tapStill("key.ABC")
+        wait("no letters", 5) { shown.pad.contains("key.q") }
+        picture("letters")
+        tapStill("key.⌫")
+        tapStill("key.8")
+        tapStill("key.Done")
+        // The cell itself waits for the keys connected.
+        expect("Materiali.D3", "€280.00")
+        cell("A3").doubleTap()
+        wait("no letters for a text", 5) { shown.pad.contains("key.q") }
+        let was = plain(thing("table.formula").value as? String ?? "")
+        for key in ["space", "⇧", "m", "a", "-", "x"] { tapStill("key.\(key)") }
+        tapStill("key.Done")
+        cell("B4").tap()
+        expect("Materiali.A3", was + " Ma-x")
+    }
+
+    func testKeyboardButton() throws {
+        try launchKeys(connected: true, kept: true)
+        // As it was left by an earlier test: open.
+        if !hasKeys { tapStill("table.keyboard") }
+        keys("open")
+        tapStill("table.keyboard")
+        keys("closed", false)
+        // The keys connected go on writing.
+        app.typeText("12")
+        XCTAssertEqual(thing("table.formula").value as? String, "12")
+        cell("B3").doubleTap()
+        keys("closed: two taps", false)
+        try launchKeys(connected: true, kept: true)
+        cell("B3").doubleTap()
+        keys("closed: opened again", false)
+        tapStill("table.keyboard")
+        keys("from the button")
+        app.typeText("3")
+        tapStill("key.4")
+        XCTAssert((thing("table.formula").value as? String ?? "").hasSuffix("34"))
+        tapStill("table.done")
+        cell("B4").doubleTap()
+        keys("open: two taps")
+    }
+
+    func testKeysWithoutAKeyboard() throws {
+        try launchKeys()
+        cell("B3").tap()
+        keys("one tap", false)
+        cell("B3").doubleTap()
+        keys("two taps")
+        // The app has its own only on an iPhone.
+        XCTAssertEqual(hasPad, isPhone)
+        tapStill("table.keyboard")
+        keys("closed", false)
+        thing("table.formula").tap()
+        keys("the bar")
+        tapStill("table.keyboard")
+        keys("closed again", false)
+        tapStill("table.keyboard")
+        keys("from the button")
+        cell("B4").tap()
+        keys("another cell")
+        XCTAssertEqual(hasPad, isPhone)
+    }
+
+    func testKeysForThePencil() throws {
+        for connected in [false, true] {
+            try launchKeys(connected: connected, pencil: true)
+            cell("B3").tap()
+            keys("one tap of the Pencil, \(connected)", false)
+            XCTAssert(app.staticTexts["Write by Hand"].exists || isPhone)
+            tapStill("table.keyboard")
+            keys("the button after writing by hand, \(connected)")
+            tapStill("table.done")
+            cell("B4").doubleTap()
+            keys("two taps of the Pencil, \(connected)")
+            tapStill("table.done")
+            cell("B5").tap()
+            sleep(1)
+            thing("table.formula").tap()
+            keys("the Pencil in the bar, \(connected)")
+            tapStill("table.done")
+            cell("B3").tap()
+            sleep(1)
+            try useFinger()
+            cell("B3").doubleTap()
+            keys("two taps of a finger after writing by hand, \(connected)")
+        }
+    }
+
     func testHandleWhenZoomedIn() {
         launch(["-testTables", "all", "-testCell", "Materiali!B2", "-testKeyboard", "NO", "-testZoom", "3"])
         let handle = thing("table.move")

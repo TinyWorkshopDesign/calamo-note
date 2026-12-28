@@ -168,6 +168,15 @@ struct TableBar: View {
             } else if !tables.isWhole {
                 result
             }
+            if !isMac, !tables.isWhole {
+                let isUp = tables.isTyping && tables.areKeysUp
+                Button { tables.toggleKeys() } label: {
+                    Image(systemName: isUp ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 17, weight: .medium)).foregroundStyle(.theme(\.accent))
+                        .frame(width: isPhone ? 32 : 38, height: 38).contentShape(Rectangle())
+                }
+                .accessibilityLabel(isUp ? "Hide Keyboard" : "Show Keyboard")
+                .accessibilityIdentifier("table.keyboard")
+            }
             if !isPhone {
                 Button { tables.cancel() } label: {
                     Image(systemName: "xmark").font(.system(size: 16, weight: .medium)).frame(width: 34, height: 38).contentShape(Rectangle())
