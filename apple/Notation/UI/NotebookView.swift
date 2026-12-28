@@ -420,7 +420,7 @@ struct NotebookView: View {
                 if d.integer(forKey: "testTextMenu") > 0 { canvas.canvas?.simulateTextMenu(d.integer(forKey: "testTextMenu")) }
                 // `-testTables all|error|large` adds tables with invented data (once); `-testCell <Table!B2>`
                 // takes a cell, `-testDraft <text>` types in it, `-testKeyboard NO` without the keyboard;
-                // `-testTableSteps YES` writes in tables of its own, and what went wrong in tables.txt, in the caches folder.
+                // `-testTableSteps YES` writes in tables of its own, and says what went wrong, also in tables.txt in the caches folder.
                 if let which = d.string(forKey: "testTables") { canvas.canvas?.addSampleTables(which) }
                 if let cell = d.string(forKey: "testCell") {
                     try? await Task.sleep(for: .seconds(0.5))
@@ -429,9 +429,14 @@ struct NotebookView: View {
                 if d.bool(forKey: "testTableSteps") {
                     try? await Task.sleep(for: .seconds(0.5))
                     let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("tables.txt")
-                    try? await canvas.canvas?.tableSteps().write(to: file, atomically: true, encoding: .utf8)
+                    let result = await canvas.canvas?.tableSteps() ?? "no canvas"
+                    try? result.write(to: file, atomically: true, encoding: .utf8)
+                    // For who started the app and reads what it says.
+                    print("tables: \(result)\ntables: end")
+                    fflush(stdout)
                 }
-                if d.bool(forKey: "showInsert") { inserting = true }
+                // `-showInsert YES` opens the list of the plus, `-showInsert size` the choice of the size from the menu.
+                if d.string(forKey: "showInsert") == "size" { sizingTable = true } else if d.bool(forKey: "showInsert") { inserting = true }
                 // `-testSearch <text>` searches the documents and the text boxes.
                 if let q = d.string(forKey: "testSearch") {
                     try? await Task.sleep(for: .seconds(1))

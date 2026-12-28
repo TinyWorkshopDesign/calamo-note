@@ -1160,6 +1160,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Content smaller than the view can be moved anywhere inside it, and stays there.
     private func updateInsets() {
         placeTitle()
+        defer { placeHandle() }
         let free = freeSpace
         // A long column of pages does not drift sideways while scrolling.
         scrollView.isDirectionalLockEnabled = free.width > 0 && free.height == 0
@@ -1214,6 +1215,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         placeTitle()
         renderInput()
         reportSelectionFrame()
+        placeHandle()
         reportCellFrame()
         reportShownPage()
     }
@@ -2289,7 +2291,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         selectedTexts = index == nil ? [] : session.core.selectedTexts
         selectedTables = index == nil ? [] : session.core.selectedTables
         selectionTransform = .identity
+        selectsOneTable = selectedTables.count == 1 && selectsOnlyTables
         selectionDirty = true
+        placeHandle()
         reportSelectionFrame()
         reportLook()
         setNeedsRender()
@@ -2597,8 +2601,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
     private var tableOverlay: TableOverlay?
     private weak var cellPan: UIPanGestureRecognizer?
-    /// Moved by its name, where it is now.
+    /// Being moved, where it is now.
     private var draggedTable: TableInfo?
+    /// `by`: how far it went; `handle`: where the handle was.
+    private var tableMove: (table: TableInfo, page: Int, isSelection: Bool, by: CGPoint, handle: CGPoint)?
+    private var tableHandle: TableHandle?
+    /// Known when the selection changes: it is asked at every scroll.
+    private var selectsOneTable = false
     /// Where a new one would go.
     private var tableGhost: TableInfo? { didSet { if tableGhost != oldValue { setNeedsRender() } } }
     /// Before which line the one being dragged would go.
@@ -2713,6 +2722,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         guard let tables, let table = tables.table, let i = pageOf(table.id) else {
             tableOverlay?.removeFromSuperview()
             tableOverlay = nil
+            placeHandle()
             return
         }
         let overlay: TableOverlay
@@ -2729,6 +2739,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
         overlay.zoom = scrollView.zoomScale
         overlay.update(t, pageOrigin: pageOrigin(i), ink: colors.ink, paper: paper, accent: accent(on: colors), faint: colors.faint)
+        placeHandle()
         reportCellFrame()
     }
 
@@ -2892,36 +2903,145 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
     }
 
-    /// The name of the table in use moves all of it.
+    // MARK: Moving one
+
+    /// The table that can be moved by its handle: the one in use, or the only thing selected.
+    private var movable: (table: TableInfo, page: Int, isSelection: Bool)? {
+        if let table = tables?.table { return pageOf(table.id).map { (self.table(table.id) ?? table, $0, false) } }
+        guard selectsOneTable, let i = selectionPage, pages.indices.contains(i), let table = pages[i].tables.first(where: { selectedTables.contains($0.id) }) else { return nil }
+        return (table, i, true)
+    }
+
+    /// Puts the handle beside the table, wherever it can be seen.
+    private func placeHandle() {
+        // Under the finger it goes with the table.
+        guard tableMove == nil else { return }
+        guard let (stored, i, _) = movable else { tableHandle?.isHidden = true; return }
+        let t = shown(stored), o = pageOrigin(i), heads = hasHeads(t)
+        func seen(_ r: CGRect) -> CGRect { convert(r.applying(t.toPage).offsetBy(dx: o.x, dy: o.y), from: contentView) }
+        // Selected, it has a frame around it.
+        let around = seen(TableDrawing.outline(t, heads: heads)).insetBy(dx: heads ? 0 : -Core.selectionPadding, dy: heads ? 0 : -Core.selectionPadding)
+        let room = CGRect(x: sides.left, y: topInset, width: bounds.width - sides.left - sides.right, height: bounds.height - topInset - bottomInset)
+        let first = seen(t.rect(TablePlace(row: 0, column: 0)))
+        guard let place = TableHandle.place(table: around, top: first.minY, below: heads ? 34 : 0, room: room) else { tableHandle?.isHidden = true; return }
+        let handle = tableHandle ?? TableHandle(self)
+        if tableHandle == nil {
+            tableHandle = handle
+            insertSubview(handle, aboveSubview: scrollView)
+        }
+        let colors = tableColors(pages[i])
+        handle.colors = (accent(on: colors), colors.paper, colors.line)
+        handle.accessibilityValue = t.name
+        handle.isHidden = false
+        handle.center = place
+    }
+
+    /// By its handle or by its name.
     func dragTable(_ g: UIPanGestureRecognizer) {
-        guard let tables, let table = tables.table, let i = pageOf(table.id) else { return }
         switch g.state {
-        case .began, .changed:
-            let d = g.translation(in: contentView), size = pageSize(i)
-            var t = tables.shown(table)
-            t.origin = CGPoint(x: t.origin.x + d.x, y: t.origin.y + d.y)
-            // Some of it stays on the page.
-            t.origin.x = min(max(t.origin.x, 30 - t.size.width), size.width - 30)
-            t.origin.y = min(max(t.origin.y, 0), size.height - 30)
+        case .began:
+            guard beginMovingTable() else { return }
+            moveTable(by: g.translation(in: contentView))
+        case .changed: moveTable(by: g.translation(in: contentView))
+        case .ended:
+            moveTable(by: g.translation(in: contentView))
+            endMovingTable()
+        case .cancelled, .failed: endMovingTable(cancelled: true)
+        default: break
+        }
+    }
+
+    @discardableResult
+    func beginMovingTable() -> Bool {
+        guard tableMove == nil, gesture == nil, let (table, i, isSelection) = movable else { return false }
+        tableMove = (table, i, isSelection, .zero, tableHandle?.center ?? .zero)
+        if isSelection {
+            selectionDragging = true
+            delegate?.canvasView(self, selectionFrameChanged: nil)
+        }
+        return true
+    }
+
+    /// `d`: from where it was, in points of the page.
+    func moveTable(by d: CGPoint) {
+        guard var move = tableMove else { return }
+        // Deleted meanwhile on another device.
+        guard let now = table(move.table.id), let i = pageOf(now.id) else { _ = endMovingTable(cancelled: true); return }
+        let outline = TableDrawing.outline(move.table).applying(move.table.toPage)
+        move.by = TableHandle.kept(d, table: outline, page: pageSize(i))
+        tableMove = move
+        if move.isSelection {
+            selectionTransform = CGAffineTransform(translationX: move.by.x, y: move.by.y)
+            session?.core.setSelectionTransform(selectionTransform)
+            selectionDirty = true
+        } else {
+            // With what may be changing in its cells.
+            var t = tables?.shown(now) ?? now
+            t.origin = CGPoint(x: move.table.origin.x + move.by.x, y: move.table.origin.y + move.by.y)
             draggedTable = t
             updateTable()
-            setNeedsRender()
-        case .ended:
-            guard let moved = draggedTable, let core = session?.core else { return }
-            draggedTable = nil
-            tables.commit()
-            if core.selectTable(table.id) {
-                core.setSelectionTransform(CGAffineTransform(translationX: moved.origin.x - table.origin.x, y: moved.origin.y - table.origin.y))
+        }
+        tableHandle?.center = CGPoint(x: move.handle.x + move.by.x * scrollView.zoomScale, y: move.handle.y + move.by.y * scrollView.zoomScale)
+        setNeedsRender()
+    }
+
+    /// One step to undo; cancelled, the table is where it was.
+    @discardableResult
+    func endMovingTable(cancelled: Bool = false) -> Bool {
+        guard let move = tableMove else { return false }
+        (tableMove, draggedTable) = (nil, nil)
+        let isMoved = !cancelled && hypot(move.by.x, move.by.y) > 0.01
+        if move.isSelection {
+            selectionDragging = false
+            if isMoved { commitSelectionTransform() } else {
+                selectionTransform = .identity
+                session?.core.setSelectionTransform(.identity)
+            }
+            if isMoved { selectionEdited() } else { refreshSelection() }
+        } else if isMoved, let core = session?.core {
+            // What is typed is a step of its own.
+            tables?.commit()
+            if core.selectTable(move.table.id) {
+                core.setSelectionTransform(CGAffineTransform(translationX: move.by.x, y: move.by.y))
                 core.commitSelection()
                 core.clearSelection()
             }
             tableEdited()
             refreshSelection()
-        default:
-            draggedTable = nil
+        } else {
             updateTable()
-            setNeedsRender()
         }
+        placeHandle()
+        setNeedsRender()
+        return isMoved
+    }
+
+    /// Without dragging: with the keys, or with VoiceOver. In points of the page.
+    @discardableResult
+    func nudgeTable(_ d: CGPoint) -> Bool {
+        guard beginMovingTable() else { return false }
+        moveTable(by: d)
+        return endMovingTable()
+    }
+
+    static let nudges: [(key: String, by: CGPoint)] = [(UIKeyCommand.inputLeftArrow, CGPoint(x: -1, y: 0)), (UIKeyCommand.inputRightArrow, CGPoint(x: 1, y: 0)),
+                                                       (UIKeyCommand.inputUpArrow, CGPoint(x: 0, y: -1)), (UIKeyCommand.inputDownArrow, CGPoint(x: 0, y: 1))]
+
+    /// Option, Command and an arrow move the table by 10 points; with Shift by 1.
+    static func nudgeKeys(_ action: Selector) -> [UIKeyCommand] {
+        nudges.flatMap { nudge in
+            [UIKeyModifierFlags.shift, []].map { flags in
+                let command = UIKeyCommand(input: nudge.key, modifierFlags: flags.union([.command, .alternate]), action: action)
+                command.wantsPriorityOverSystemBehavior = true
+                return command
+            }
+        }
+    }
+
+    @objc func nudged(_ key: UIKeyCommand) {
+        guard let by = Self.nudges.first(where: { $0.key == key.input })?.by else { return }
+        let step: CGFloat = key.modifierFlags.contains(.shift) ? 1 : 10
+        nudgeTable(CGPoint(x: by.x * step, y: by.y * step))
     }
 
     // MARK: New ones
@@ -3231,11 +3351,11 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     override var keyCommands: [UIKeyCommand]? {
         if let tables, tables.isOpen, !tables.isTyping {
             return [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputEscape,
-                    UIKeyCommand.inputDelete, "\r", "\t"].map { UIKeyCommand(input: $0, modifierFlags: [], action: #selector(tableKey(_:))) }
+                    UIKeyCommand.inputDelete, "\r", "\t"].map { UIKeyCommand(input: $0, modifierFlags: [], action: #selector(tableKey(_:))) } + Self.nudgeKeys(#selector(nudged(_:)))
         }
         guard selectionPage != nil else { return nil }
         return [UIKeyCommand(input: UIKeyCommand.inputDelete, modifierFlags: [], action: #selector(delete(_:))),
-                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(deselect))]
+                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(deselect))] + (selectsOneTable ? Self.nudgeKeys(#selector(nudged(_:))) : [])
     }
 
     @objc private func deselect() { clearSelection() }

@@ -302,6 +302,12 @@ fn a_format_changes_what_is_seen_and_not_the_value() {
         assert_eq!(nb.document().tables.value(&t, &r, &c), Some(&Value::Number(1234.5678)));
     }
     assert_eq!(shown(&nb, &t, "B2"), "2469,1356");
+    // A share is shown with two decimals at most.
+    let b = cell(&nb, &t, "B1").1;
+    put(&mut nb, &t, "B3", "=1/3");
+    let r3 = row(&nb, &t, 3);
+    assert!(nb.set_cell_style(&t, &[(&r3, &b)], style(Format::Percent, None)));
+    assert_eq!(shown(&nb, &t, "B3"), "33,33%");
     // A column gives its look to the rows that come after, and to what is made of it.
     assert!(nb.set_column_style(&t, &c, style(Format::Currency, None).unwrap()));
     nb.insert_lines(&t, AxisKind::Row, None, 1);
@@ -585,6 +591,40 @@ fn two_devices_write_in_the_same_table() {
     let sum = add(&mut nbs[0], &pages[0], 1, 1, "Somma");
     put(&mut nbs[0], &sum, "A1", "=Nota!A1*10+'nota (2)'!A1");
     assert_eq!(shown(&nbs[0], &sum, "A1"), "12");
+}
+
+#[test]
+fn a_table_is_moved_while_another_device_writes_in_it() {
+    let temp = Temp::new("moved");
+    let (mut list, mut sum) = (String::new(), String::new());
+    let mut nbs = two(&temp, |nb| {
+        list = materials(nb);
+        let page = nb.add_page(PageTemplate::Blank);
+        sum = add(nb, &page, 1, 1, "Conti");
+        put(nb, &sum, "A1", "=Materiali!D5*2");
+    });
+    let [a, b] = &mut nbs;
+    let frame = |nb: &Notebook, t: &str| nb.tables(None, &Locale::default()).into_iter().find(|v| v.id == t).unwrap().frame;
+    let (from, page) = (frame(a, &list), a.page_ids()[0].clone());
+    assert!(a.select_table(&list));
+    a.set_selection_transform(Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 25.0, ty: -10.0 });
+    assert!(a.commit_selection_transform());
+    assert_eq!(shown(a, &sum, "A1"), "66,12 €");
+    put(b, &list, "B2", "5");
+    sync(&temp, &mut nbs);
+    let [a, b] = &mut nbs;
+    for nb in [&*a, &*b] {
+        let to = frame(nb, &list);
+        assert_eq!((to.x, to.y, to.width, to.height), (from.x + 2500, from.y - 1000, from.width, from.height));
+        // 5 × 7.35 + 3.36 + 0.30, twice.
+        assert_eq!(shown(nb, &sum, "A1"), "80,82 €");
+    }
+    assert_eq!(all(a), all(b));
+    // Only the place goes back.
+    assert!(a.undo());
+    sync(&temp, &mut nbs);
+    assert_eq!((frame(&nbs[1], &list), shown(&nbs[1], &sum, "A1")), (from, "80,82 €".into()));
+    assert_eq!(nbs[1].tables(Some(&page), &Locale::default()).len(), 1);
 }
 
 /// The same numbers at every run.

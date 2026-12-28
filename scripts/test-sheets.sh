@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Checks that the settings and the sheet for a new notebook show what is in them, by reading a
+# Checks that the settings, the sheet for a new notebook and those of tables show what is in them, by reading a
 # picture of the window. Release builds, as people have them.
 #   test-sheets.sh mac [app]               a copy with an identifier and data of its own, never in
 #                                          front, one at a time, and always closed at the end
@@ -38,8 +38,13 @@ typeset -A words=(
   settings "Settings|Done|Secure Notes|Assistants|Theme"
   theme "Theme|Apple Light|Apple Dark"
   new "New Notebook|Cancel|Create"
+  insert "Insert PDF|Table|4 columns|4 rows"
+  size "New Table|Cancel|4 columns|4 rows"
+  error "Division by Zero|Go to B3|Edit Formula"
 )
-typeset -A opens=(settings "-showSettings main" theme "-showSettings theme" new "-showNew YES")
+typeset -A opens=(settings "-showSettings main" theme "-showSettings theme" new "-showNew YES"
+  insert "-openFirst YES -showInsert YES" size "-openFirst YES -showInsert size" error "-openFirst YES -testTables error -testCell 'Calcoli tecnici!B2' -testKeyboard NO")
+sheets=(settings theme new insert size error)
 common=(-testLibrary sheets -AppleLanguages "(en)" -AppleLocale en_US)
 
 if [[ $where == mac ]]; then
@@ -63,24 +68,27 @@ if [[ $where == mac ]]; then
   plutil -remove CFBundleDocumentTypes $copy/Contents/Info.plist >/dev/null || true
   codesign -f -s - --entitlements $root/apple/Notation/Notation-Mac.entitlements $copy/Contents/MacOS/NotationSearch $copy 2>/dev/null
   picture() { screencapture -x -o -l$($see window $(running)) $1 }
-  for sheet in settings theme new; do
-    # With the search field of the toolbar, that the system shows in the same way.
-    open -g -n $copy --args $common ${=opens[$sheet]}
-    read_it mac-$sheet ${(s:|:)words[$sheet]} "Titles and contents"
+  for sheet in $sheets; do
+    open -g -n $copy --args $common ${(Q)${(z)opens[$sheet]}}
+    # Over the notebooks, with the search field of the toolbar, that the system shows in the same way.
+    [[ $opens[$sheet] == *openFirst* ]] && behind=Sample || behind="Titles and contents"
+    read_it mac-$sheet ${(s:|:)words[$sheet]} $behind
     if [[ $sheet == settings ]]; then
       if size=$($see size $(running) 500 400); then read_it mac-$sheet-$size Settings Done; else echo "skipped mac-$sheet small"; fi
     fi
     close
   done
 else
+  # The bar at the side of an iPhone Duo has the plus in its menu.
+  [[ -z ${SCREEN:-} ]] || sheets=(${sheets:#insert})
   [[ -n $app ]] || build "id=$where" iphonesimulator
   id=design.tinyworkshop.notation
   xcrun simctl bootstatus $where -b >/dev/null
   xcrun simctl install $where $app
   trap "xcrun simctl terminate $where $id 2>/dev/null || true" EXIT; trap 'exit 1' INT TERM HUP
   picture() { xcrun simctl io $where screenshot ${SCREEN:+--display=$SCREEN} $1 >/dev/null }
-  for sheet in settings theme new; do
-    xcrun simctl launch --terminate-running-process $where $id $common ${=opens[$sheet]} ${SIZE:+-testSize} ${SIZE:-} >/dev/null
+  for sheet in $sheets; do
+    xcrun simctl launch --terminate-running-process $where $id $common ${(Q)${(z)opens[$sheet]}} ${SIZE:+-testSize} ${SIZE:-} >/dev/null
     # The window takes its size a while after the start.
     [[ -z ${SIZE:-} ]] || sleep 3
     read_it ${where:0:8}-$sheet${SIZE:+-$SIZE}${SCREEN:+-screen$SCREEN} ${(s:|:)words[$sheet]}

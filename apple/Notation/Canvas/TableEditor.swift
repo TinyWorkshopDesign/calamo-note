@@ -724,6 +724,13 @@ final class CellField: UITextField, UITextFieldDelegate {
 
     func textFieldDidEndEditing(_ textField: UITextField) { tables?.ended(self) }
 
+    /// The Tab of the keyboard on the screen of an iPad is a character, not a key.
+    func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+        guard string == "\t" else { return true }
+        tables?.step(.tab)
+        return false
+    }
+
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         tables?.step(.enter)
         return false
@@ -772,8 +779,10 @@ final class CellField: UITextField, UITextFieldDelegate {
             let command = UIKeyCommand(input: key, modifierFlags: flags, action: #selector(pressed(_:)))
             command.wantsPriorityOverSystemBehavior = true
             return command
-        }
+        } + CanvasView.nudgeKeys(#selector(nudged(_:)))
     }
+
+    @objc private func nudged(_ key: UIKeyCommand) { tables?.canvas?.nudged(key) }
 
     @objc private func pressed(_ key: UIKeyCommand) {
         guard let tables else { return }
