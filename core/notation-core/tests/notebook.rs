@@ -990,3 +990,50 @@ fn check_parallel_lines(tool: Tool, length: f32, count: usize) {
     check(&mut nb);
     check(&mut Notebook::open(&dir, "deviceA").unwrap());
 }
+
+#[test]
+fn pencil_to_pen_keeps_only_the_received_part_of_an_interrupted_line() {
+    // The canvas commits the real prefix on UIKit cancellation, just as on lift.
+    // Run the same batches continuously, across a flush, and after reopening.
+    for transition in ["continuous", "flush", "reopen"] {
+        let dir = temp_dir(&format!("interrupted-{transition}"));
+        let mut nb = Notebook::create(&dir, "deviceA", "nb", "Test", PageTemplate::Blank).unwrap();
+        let page = nb.page_ids()[0].clone();
+        for i in 0..30 {
+            if i == 20 && transition != "continuous" {
+                nb.flush().unwrap();
+                if transition == "reopen" {
+                    nb = Notebook::open(&dir, "deviceA").unwrap();
+                }
+            }
+            let tool = if i < 20 { Tool::Pencil } else { Tool::Pen };
+            assert!(nb.begin_stroke(&page, StrokeStyle::new(tool, PEN.color, 2.0)));
+            let samples: Vec<_> = (0..=48).map(|j| RawSample {
+                x: 30.0 + i as f32 * 8.0,
+                y: 50.0 + j as f32 * 2.0,
+                pressure: 0.1,
+                altitude: 1.1,
+                azimuth: 0.3,
+                timestamp: 0.201 * i as f64 + j as f64 / 240.0,
+            }).collect();
+            nb.add_samples(&samples[..25]);
+            nb.set_predicted(&samples[25..29]);
+            assert!(!nb.active_mesh().is_empty());
+            if i != 24 {
+                nb.add_samples(&samples[25..]);
+            }
+            nb.set_predicted(&[]);
+            assert!(nb.end_stroke().is_some());
+        }
+        nb.flush().unwrap();
+        let again = Notebook::open(&dir, "deviceA").unwrap();
+        let doc = again.document();
+        let strokes: Vec<_> = doc.page_strokes(doc.page(&page).unwrap()).collect();
+        assert_eq!(strokes.len(), 30);
+        for (i, s) in strokes.iter().enumerate() {
+            assert_eq!(s.style.tool, if i < 20 { Tool::Pencil } else { Tool::Pen });
+            assert_eq!(s.points.first().unwrap().y, 50.0);
+            assert_eq!(s.points.last().unwrap().y, if i == 24 { 98.0 } else { 146.0 });
+        }
+    }
+}
