@@ -111,7 +111,10 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
         for reason in ["cancelled", "short"] {
             full.add(PencilTrace.Incident(reason: reason, launch: 1, visit: i, start: probe().start, stroke: stroke(), direct: .init(),
                 recognizersAtStart: Array(repeating: 255, count: 40), recognizersAtEnd: Array(repeating: 255, count: 40),
-                firstSamples: Array(repeating: [100_000, 100_000, 1000], count: 24), previous: previous))
+                firstSamples: Array(repeating: [100_000, 100_000, 1000], count: 24), previous: previous,
+                witness: Dictionary(uniqueKeysWithValues: ["content", "window"].map {
+                    ($0, .init(before: 10_000, after: 10_000, afterMS: 100_000, afterLength: 10_000.25, end: "cancelled", endMS: -100_000))
+                })))
         }
     }
     full.visits = 10_000
@@ -120,7 +123,7 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
               lost: 10_000, noInk: Dictionary(uniqueKeysWithValues: PencilTrace.NoInk.allCases.map { ($0.rawValue, 10_000) }))
     }
     for i in 0..<5000 {
-        full.contact(visit: 10_000, number: i, outcome: 16, edges: [10_000, 10_000], place: .init(orientation: i % 100, window: [1000, 1000, 1000, 1000], screen: [1000, 1000]), direct: 10)
+        full.contact(visit: 10_000, number: i, outcome: 16, edges: [10_000, 10_000], place: .init(orientation: i % 100, window: [1000, 1000, 1000, 1000], screen: [1000, 1000]), direct: 10, gap: .init(previousMS: 10_000_000, distance: 10_000, directMS: 10_000_000))
     }
     let data = try full.encoded()
     let small = try JSONDecoder().decode(PencilTrace.self, from: data)
@@ -134,7 +137,7 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
         let r = PencilTraceRecorder(url: turns)
         r.launched()
         let visit = r.opened(defers: mode)
-        for n in 1...2 { r.noInk(.outsidePage, visit: visit, number: n, edges: [3, 4, 5, 6], place: .init(deferred: mode ? 15 : 0), direct: 1) }
+        for n in 1...2 { r.noInk(.outsidePage, visit: visit, number: n, edges: [3, 4, 5, 6], place: .init(deferred: mode ? 15 : 0), direct: 1, gap: .init(previousMS: 120, distance: 41)) }
         if day != 1 { add(r, stroke(cancelled: day == 0), visit: visit, at: 1) }
         r.save(waiting: true)
     }
@@ -145,14 +148,45 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
 
     // Where each contact began, in short.
     var where_ = try JSONDecoder().decode(PencilTrace.self, from: Data(contentsOf: turns))
-    check(where_.contacts?.prefix(3) == [[1, 1, 14, 5, 5, 0, 1], [1, 2, 14, 5, 5, 0, 1], [1, 3, 1, 100, 200, 0, 0]], "contacts \(where_.contacts ?? [])")
+    check(where_.contacts?.prefix(3) == [[1, 1, 14, 5, 5, 0, 1, 120, 40, -1], [1, 2, 14, 5, 5, 0, 1, 120, 40, -1], [1, 3, 1, 100, 200, 0, 0, -1, -1, -1]], "contacts \(where_.contacts ?? [])")
     check(where_.contacts?.count == 11 && where_.places?.map(\.deferred) == [15, 0], "places written once")
     let raw = String(decoding: try Data(contentsOf: turns), as: UTF8.self)
-    check(PencilTrace.NoInk.allCases.map(\.rawValue) == ["pencilBusy", "otherBusy", "refused", "textBox", "outsidePage", "tool", "core"] && raw.contains("[1,3,1,100,200,0,0]"), "codes as in the README")
+    check(PencilTrace.NoInk.allCases.map(\.rawValue) == ["pencilBusy", "otherBusy", "refused", "textBox", "outsidePage", "tool", "core"] && raw.contains("[1,3,1,100,200,0,0,-1,-1,-1]"), "codes as in the README")
     for i in 0..<10_000 {
         where_.contact(visit: 1000 + i, number: 100_000, outcome: 16, edges: [10_000, 10_000], place: .init(orientation: i % 100), direct: 10)
     }
     check(where_.contacts!.count <= PencilTrace.maxContacts && where_.contacts?.last?[0] == 10_999 && where_.places?.count == PencilTrace.maxPlaces, "contacts limited")
+
+    // A passive recognizer: what comes after the canvas lost the contact.
+    var goesOn = PencilWatch()
+    for i in 0..<5 { goesOn.add(x: Double(i), y: 0, time: 10 + Double(i) / 100) }
+    goesOn.lost(at: 10.04)
+    goesOn.add(x: 90, y: 90, time: 3)
+    goesOn.add(x: 4, y: 0, time: 10.04)
+    for i in 5..<15 { goesOn.add(x: Double(i), y: 0, time: 10 + Double(i) / 100) }
+    check(goesOn.result.end == nil, "goes on")
+    goesOn.end("ended", at: 10.15)
+    goesOn.end("reset", at: 11)
+    check(goesOn.result == .init(before: 5, after: 10, afterMS: 100, afterLength: 10, end: "ended", endMS: 110), "goes on: \(goesOn.result)")
+    var together = PencilWatch()
+    together.add(x: 0, y: 0, time: 10)
+    together.end("cancelled", at: 10.02)
+    together.lost(at: 10.03)
+    check(together.result == .init(before: 1, end: "cancelled", endMS: -10), "cancelled first: \(together.result)")
+    let watched = PencilTraceRecorder(url: folder.appendingPathComponent("watched.json"))
+    let day = watched.opened()
+    add(watched, stroke(), visit: day, at: 1)
+    watched.witnessed(.init(before: 9, end: "ended"), at: "window", visit: day, contact: 3, lost: false)
+    watched.witnessed(nil, at: "content", visit: day, contact: 3, lost: false)
+    add(watched, stroke(cancelled: true), visit: day, at: 2)
+    watched.witnessed(.init(before: 5), at: "window", visit: day, contact: 3, lost: true)
+    check(watched.trace.cancelled[0].witness?["window"]?.end == nil && watched.trace.visitLog?[0].witness?.count == 2, "waits for the end")
+    watched.witnessed(goesOn.result, at: "window", visit: day, contact: 3, lost: true)
+    watched.witnessed(together.result, at: "content", visit: day, contact: 3, lost: true)
+    watched.save(waiting: true)
+    let reread = try JSONDecoder().decode(PencilTrace.self, from: Data(contentsOf: folder.appendingPathComponent("watched.json")))
+    check(reread.cancelled[0].witness == ["window": goesOn.result, "content": together.result], "written with the stroke")
+    check(reread.visitLog?[0].witness == ["window ended": 1, "content missed": 1, "window ended after cancel": 1, "content cancelled after cancel": 1], "how contacts ended")
 
     // Records of earlier builds are continued with all they had.
     var old = try JSONSerialization.jsonObject(with: Data(contentsOf: turns)) as! [String: Any]
