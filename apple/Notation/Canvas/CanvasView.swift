@@ -78,14 +78,29 @@ private final class MetalLayerView: UIView {
     }
 }
 
-/// Zoomed content of the scroll view, in document points. It receives the
-/// Pencil touches (the scroll view's gestures only take finger touches).
+/// Zoomed content of the scroll view, in document points. It receives the touches
+/// of the mouse and of fingers that draw; those of the Pencil come from `PencilInput`.
 private final class InkInputView: UIView {
     weak var canvas: CanvasView?
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputBegan(touches, event) }
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputMoved(touches, event) }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputEnded(touches, event, cancelled: false) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputEnded(touches, event, cancelled: true) }
+
+    private func others(_ touches: Set<UITouch>) -> Set<UITouch>? {
+        let others = touches.filter { $0.type != .pencil }
+        return others.isEmpty ? nil : others
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = others(touches) { canvas?.inputBegan(t, event) }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = others(touches) { canvas?.inputMoved(t, event) }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = others(touches) { canvas?.inputEnded(t, event, cancelled: false) }
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = others(touches) { canvas?.inputEnded(t, event, cancelled: true) }
+        canvas?.pencilTaken(touches)
+    }
 }
 
 private final class WeakDisplayLinkTarget: NSObject {
@@ -216,6 +231,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     private var previousPencilPoint: CGPoint?
     private var pencilProbe: PencilProbe?
     private var hoverMS: Int?
+    /// When the system took the Pencil from the view, the path until then and the recognizers there.
+    private var taken: (ms: Int, length: Double, recognizers: [NotebookSession.PencilRecognizer])?
+
+    private func pencilTakenFromView(_ t: UITouch) {
+        guard let pencilStroke, taken == nil else { return }
+        taken = (PencilTrace.ms(t.timestamp - touchBeganAt), pencilStroke.inputLength, pencilRecognizers(t))
+    }
     /// Why the contact that is beginning has no ink, if it ends up without.
     private var noInk = PencilTrace.NoInk.refused
     /// The last finger or palm on the canvas. A scroll cancels its touches too.
@@ -317,7 +339,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             PencilTrace.Stroke(tool: stroke.tool, durationMS: stroke.durationMS, samples: stroke.samples, moves: stroke.moves,
                                inputLength: hundredths(stroke.inputLength), committedLength: stroke.committedLength.map(hundredths),
                                earlyLength: hundredths(probe.earlyLength), hoverMS: hoverMS, cancelled: stroke.cancelled,
-                               snapped: stroke.snapped, direct: stroke.directContact, stale: probe.stale),
+                               snapped: stroke.snapped, direct: stroke.directContact, stale: probe.stale,
+                               takenMS: taken?.ms, takenLength: taken.map { hundredths($0.length) }),
             probe: probe, visit: session.traceVisit, began: touchBeganAt, ended: t.timestamp,
             recognizersAtEnd: (stroke.recognizersAtEnd ?? []).map(\.label), inactive: stroke.inactiveAtEnd, detached: stroke.detachedAtEnd)
         askWitnesses(t, cancelled: stroke.cancelled, contact: probe.start.contact, visit: session.traceVisit)
@@ -421,6 +444,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         contentView.canvas = self
         contentView.backgroundColor = .clear
         contentView.isMultipleTouchEnabled = true
+        contentView.addGestureRecognizer(pencilInput())
         scrollView.addSubview(contentView)
 
         titleButton.addAction(UIAction { [weak self] _ in
@@ -480,6 +504,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         setUpRuler()
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved(_:)),
                                                name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneLeft(_:)),
+                                               name: UIScene.willDeactivateNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -858,13 +884,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     private func setUpRuler() {
         ruler.isHidden = true
-        ruler.onPencil = { [weak self] touches, event, phase in
-            switch phase {
-            case .began: self?.inputBegan(touches, event)
-            case .moved: self?.inputMoved(touches, event)
-            default: self?.inputEnded(touches, event, cancelled: phase == .cancelled)
-            }
-        }
+        ruler.addGestureRecognizer(pencilInput())
+        ruler.onTaken = { [weak self] in self?.pencilTaken($0) }
         ruler.onGrab = { [weak self] in
             guard let self else { return }
             delegate?.canvasViewWasTouched(self)
@@ -1598,6 +1619,41 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     // MARK: - Pencil input
 
+    private func pencilInput() -> PencilInput {
+        PencilInput { [weak self] touches, event, phase in
+            switch phase {
+            case .began: self?.inputBegan(touches, event)
+            case .moved: self?.inputMoved(touches, event)
+            default: self?.inputEnded(touches, event, cancelled: phase == .cancelled)
+            }
+        } onLost: { [weak self] in self?.leavePencil() }
+    }
+
+    /// A Pencil contact that began this near an edge of the window (points) and is taken away
+    /// was a gesture of the system, such as the ones from the corners.
+    private static let systemEdge: CGFloat = 30
+    private var beganAtEdge = false
+
+    /// The system took the Pencil from the view. The line goes on, with what `PencilInput` gets.
+    fileprivate func pencilTaken(_ touches: Set<UITouch>) {
+        guard let t = activeTouch, t.type == .pencil, touches.contains(t) else { return }
+        #if PENCIL_DIAGNOSTICS
+        pencilTakenFromView(t)
+        #endif
+        if beganAtEdge { leavePencil() }
+    }
+
+    /// Ends what the Pencil is doing, and keeps it, without waiting for it to be lifted.
+    private func leavePencil() {
+        guard let t = activeTouch, t.type == .pencil else { return }
+        inputEnded([t], nil, cancelled: true)
+    }
+
+    /// The app is being left, for a gesture of the system or something over it.
+    @objc private func sceneLeft(_ note: Notification) {
+        if let scene = window?.windowScene, note.object as? UIScene === scene { leavePencil() }
+    }
+
     private func accepts(_ t: UITouch) -> Bool {
         #if targetEnvironment(macCatalyst)
         // The mouse draws; the trackpad scrolls and zooms with events of its own.
@@ -1691,6 +1747,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             guard gesture != nil else { return }
         }
         activeTouch = t
+        beganAtEdge = window.map { !$0.bounds.insetBy(dx: Self.systemEdge, dy: Self.systemEdge).contains(t.location(in: nil)) } ?? false
         touchBeganAt = t.timestamp
         contactSamples = ContactSamples()
         // A resting palm or finger must not scroll the page while the Pencil is down.
@@ -1718,6 +1775,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         previousPencilPoint = nil
         pencilProbe = nil
         hoverMS = nil
+        taken = nil
         #endif
         gesture = nil
         activeTouch = nil
@@ -1871,7 +1929,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                 stroke.detachedAtEnd = window == nil
                 stroke.inactiveAtEnd = window?.windowScene?.activationState != .foregroundActive
                 stroke.backgroundDuringStroke = stroke.backgroundsAtStart != session.pencilCounts.backgrounds
-                let recognizers = pencilRecognizers(t)
+                let recognizers = taken?.recognizers ?? pencilRecognizers(t)
                 stroke.recognizersAtEnd = recognizers
                 stroke.activeCancellers = recognizers.filter(\.activeCanceller).map(\.category)
                 if stroke.moves == 0 { session.pencilCounts.noMoveEnds += 1 }

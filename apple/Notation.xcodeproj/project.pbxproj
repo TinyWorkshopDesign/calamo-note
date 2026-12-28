@@ -170,6 +170,7 @@
 		FD94726C9D85E87A64B5346F /* LeavingWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BE409FE899D327134473C9F /* LeavingWatch.swift */; };
 		FE134AEFF1FFE49F9281F8F3 /* ContactSamples.swift in Sources */ = {isa = PBXBuildFile; fileRef = 235FC2F60D10847A4CA6632B /* ContactSamples.swift */; };
 		FE4576525DA15612D2862708 /* PdfAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327C07274A4E78950812FDB0 /* PdfAssets.swift */; };
+		FE8C6FE6C72FF753F958E48D /* PencilInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CC7A35FA2C8A6F0DE40BA7A /* PencilInput.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -307,6 +308,7 @@
 		832D32DF0857F2B9A32D55E9 /* LibraryLocationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryLocationView.swift; sourceTree = "<group>"; };
 		85E00B6D0C87B3A2A52A1E9F /* NotationSearch */ = {isa = PBXFileReference; includeInIndex = 0; path = NotationSearch; sourceTree = BUILT_PRODUCTS_DIR; };
 		89D1246E1F391226E8B35C5F /* ToolPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolPicker.swift; sourceTree = "<group>"; };
+		8CC7A35FA2C8A6F0DE40BA7A /* PencilInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilInput.swift; sourceTree = "<group>"; };
 		8FCBA249C5077FF7F6F7522F /* NotebookSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookSession.swift; sourceTree = "<group>"; };
 		94ACDEED4A0DA5568D2EA478 /* RecentlyDeletedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentlyDeletedView.swift; sourceTree = "<group>"; };
 		95E38AEC54F2EAE5F38E1F8A /* FolderLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderLibrary.swift; sourceTree = "<group>"; };
@@ -371,6 +373,7 @@
 				38931A5D4BF324735E12D52F /* Exporter.swift */,
 				B4102C6B259231C3E51C3D8C /* OverviewView.swift */,
 				EBEF7F845010D03EEB1AE02C /* PaperTexture.swift */,
+				8CC7A35FA2C8A6F0DE40BA7A /* PencilInput.swift */,
 				269AF7DBDD28734597E6EAAA /* PencilTrace.swift */,
 				B941A0EF2152FCF0FAACCB65 /* PencilWitness.swift */,
 				61A2D064E9D00406CE8FE5B9 /* Renderer.swift */,
@@ -797,6 +800,7 @@
 				5AF6F2FE6A4E4E48B48DE7AF /* PagesView.swift in Sources */,
 				75100506D56EE54453C1D5EC /* PaperTexture.swift in Sources */,
 				9B08517A7AB5955037B4AF16 /* PdfAssets.swift in Sources */,
+				FE8C6FE6C72FF753F958E48D /* PencilInput.swift in Sources */,
 				B9FF8AEB41E9846BFE4E9C10 /* PencilSettings.swift in Sources */,
 				C24792F146EE9BA28CF277C0 /* PencilTrace.swift in Sources */,
 				1FECFB15E0328021AC75001C /* PencilWitness.swift in Sources */,

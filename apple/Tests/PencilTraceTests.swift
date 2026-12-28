@@ -45,6 +45,21 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
     snapped.snapped = true
     check(snapped.reason == nil, "a shape replaces the path")
 
+    // Taken from the view and gone on, or lost all the same.
+    var rescued = stroke()
+    rescued.takenMS = 29
+    rescued.takenLength = 1.35
+    check(rescued.reason == "rescued", "went on")
+    rescued.cancelled = true
+    check(rescued.reason == "cancelled", "taken from the recognizer too")
+    rescued.cancelled = false
+    let saved = PencilTraceRecorder(url: folder.appendingPathComponent("rescued.json"))
+    let first = saved.opened()
+    add(saved, stroke(), visit: first, at: 1)
+    add(saved, rescued, visit: first, at: 2)
+    check(saved.trace.visitLog?[0].rescued == 1 && saved.trace.visitLog?[0].strokes == 2 && saved.trace.totals["pen"]?.rescued == 1, "rescued counted")
+    check(saved.trace.cancelled.map(\.reason) == ["rescued"] && saved.trace.contacts?.last?[2] == 4, "rescued kept in full")
+
     // First samples: relative, limited, with the path of the first 84 ms.
     var p = probe()
     check(p.firstSamples.count == PencilTrace.maxSamples && p.firstSamples[0] == [0, 0, 100], "first samples")

@@ -25,12 +25,16 @@ struct PencilTrace: Codable {
         var cancelled = false, snapped = false, direct = false
         /// Samples of earlier contacts that came with it and were not drawn. nil in older records.
         var stale: Int?
+        /// When the system took the Pencil from the view, and the path until then. Earlier builds ended
+        /// the stroke there; later ones go on. nil when it did not.
+        var takenMS: Int?, takenLength: Double?
 
         /// Why it is kept in full; nil for a normal stroke.
         var reason: String? {
             if cancelled { return "cancelled" }
             guard let committedLength else { return "lost" }
             if !snapped, inputLength > PencilTrace.shortLength, committedLength < inputLength * 0.7 { return "lost" }
+            if takenMS != nil { return "rescued" }
             if samples <= 2 || (durationMS < PencilTrace.shortMS && inputLength < PencilTrace.shortLength) { return "short" }
             return nil
         }
@@ -115,6 +119,8 @@ struct PencilTrace: Codable {
         var direct = 0, hover = 0
         /// Normal strokes that began as still as the cancelled ones and went on.
         var stillStart = 0
+        /// Whole strokes that went on after the system took the Pencil from the view.
+        var rescued: Int?
     }
 
     /// One opening of a notebook with Pencil contacts.
@@ -129,6 +135,8 @@ struct PencilTrace: Codable {
         var normal = 0, cancelled = 0, short = 0, lost = 0
         /// Contacts that began no ink, by `NoInk`.
         var noInk: [String: Int]?
+        /// nil in builds that did not go on.
+        var rescued: Int?
         /// How contacts ended for the passive recognizers, as "window ended", or
         /// "window ended after cancel" when the canvas had lost them. nil without recognizers.
         var witness: [String: Int]?
@@ -138,11 +146,12 @@ struct PencilTrace: Codable {
             case "cancelled": cancelled += 1
             case "lost": lost += 1
             case "short": short += 1
+            case "rescued": rescued = (rescued ?? 0) + 1
             default: normal += 1
             }
         }
 
-        var strokes: Int { normal + cancelled + short + lost }
+        var strokes: Int { normal + cancelled + short + lost + (rescued ?? 0) }
     }
 
     /// What was around a contact. The same one is written once.
@@ -174,7 +183,7 @@ struct PencilTrace: Codable {
 
     static let maxVisits = 300, maxPlaces = 64, maxContacts = 4000
     /// Third number of a row of `contacts`; `NoInk` follows from 10 in its order.
-    static let outcomes = ["normal", "cancelled", "short", "lost"]
+    static let outcomes = ["normal", "cancelled", "short", "lost", "rescued"]
 
     var version = 1
     var launches = 0, visits = 0
@@ -227,6 +236,7 @@ struct PencilTrace: Codable {
         case "cancelled": t.cancelled += 1
         case "lost": t.lost += 1
         case "short": t.short += 1
+        case "rescued": t.rescued = (t.rescued ?? 0) + 1
         default:
             t.normal += 1
             t.durationMS += s.durationMS
