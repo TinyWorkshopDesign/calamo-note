@@ -7,7 +7,7 @@ final class PencilInputTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "design.tinyworkshop.notation")
         // Without it touches stay those of fingers.
         app.launchEnvironment = stand.isEmpty ? [:] : ["STAND": stand, "DYLD_INSERT_LIBRARIES": ProcessInfo.processInfo.environment["STAND_LIBRARY"]!]
-        app.launchArguments = ["-testLibrary", "pencil-\(name)", "-openFirst", "YES", "-testTool", tool, "-ink.shapes", "NO", "-writingHand", "right"] + extra
+        app.launchArguments = ["-testLibrary", "\(ProcessInfo.processInfo.environment["RUN"]!)-\(name)", "-openFirst", "YES", "-testTool", tool, "-ink.shapes", "NO", "-writingHand", "right"] + extra
         app.launch()
         sleep(3)
         for (a, b) in lines {
