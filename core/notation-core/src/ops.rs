@@ -2,9 +2,11 @@
 
 use crate::cover::Cover;
 use crate::model::{Background, InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
+use crate::table::TableChange;
 use crate::text::{TextBox, TextContent, TextFrame};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -120,6 +122,9 @@ pub enum Change {
     SetTextFrame { text: String, frame: TextFrame },
     SetTextContent { text: String, content: TextContent },
     SetTextVisible { text: String, visible: bool },
+    /// Written in `Op::tables`, never among the others.
+    #[serde(skip)]
+    Table(TableChange),
 }
 
 impl Change {
@@ -128,15 +133,16 @@ impl Change {
     pub const LISTED: [&'static str; 5] = ["setTitle", "setFolder", "setDeleted", "setFavorite", "setCover"];
 
     /// The register it sets (which one, of what); None for creations.
-    fn register(&self) -> Option<(u8, &str)> {
-        Some(match self {
+    fn register(&self) -> Option<(u8, Cow<'_, str>)> {
+        let (n, id): (u8, &str) = match self {
+            Change::Table(t) => return t.register(),
             Change::AddPage { .. } | Change::AddStroke { .. } | Change::AddText { .. } => return None,
             Change::SetTitle { .. } => (0, ""),
             Change::SetFolder { .. } => (1, ""),
             Change::SetDeleted { .. } => (2, ""),
             Change::SetFavorite { .. } => (3, ""),
             Change::SetCover { .. } => (4, ""),
-            Change::SetPagePosition { page, .. } => (5, page),
+            Change::SetPagePosition { page, .. } => (5, &**page),
             Change::SetPagePaper { page, .. } => (6, page),
             Change::SetPageRotation { page, .. } => (7, page),
             Change::SetPageTemplate { page, .. } => (8, page),
@@ -145,7 +151,8 @@ impl Change {
             Change::SetTextFrame { text, .. } => (11, text),
             Change::SetTextContent { text, .. } => (12, text),
             Change::SetTextVisible { text, .. } => (13, text),
-        })
+        };
+        Some((n, id.into()))
     }
 }
 
@@ -171,6 +178,10 @@ pub struct Op<C = Change> {
     #[serde(default)]
     pub time: u64,
     pub changes: Vec<C>,
+    /// Applied after the others, with them. Versions without tables skip an operation with
+    /// a change they do not know, but not one with a field they do not know.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<TableChange>,
 }
 
 impl<C> Op<C> {
@@ -234,6 +245,7 @@ mod tests {
                 Change::AddStroke { stroke: StrokeRecord::from(&stroke) },
                 Change::SetPageTemplate { page: "d-0-0".into(), template: PageTemplate::Grid },
             ],
+            tables: Vec::new(),
         };
         let line = op.to_line();
         assert!(line.contains("\"type\":\"addStroke\""));
@@ -248,7 +260,7 @@ mod tests {
 
     #[test]
     fn torn_and_unknown_lines_are_skipped() {
-        let op = Op { lamport: 1, device: "a".into(), time: 0, changes: vec![Change::SetTitle { title: "x".into() }] };
+        let op = Op { lamport: 1, device: "a".into(), time: 0, changes: vec![Change::SetTitle { title: "x".into() }], tables: Vec::new() };
         let text = format!("{}{{\"lamport\":2,\"device\":\"a\",\"changes\":[{{\"type\":\"fromTheFuture\"}}]}}\n{}{{\"lamport\":3,", op.to_line(), op.to_line());
         assert_eq!(parse_log::<Change>(&text).len(), 2);
     }

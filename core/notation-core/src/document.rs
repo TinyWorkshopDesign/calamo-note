@@ -8,6 +8,8 @@ use crate::cover::Cover;
 use crate::model::{Background, PageTemplate, Paper, Stroke};
 use crate::ops::{Change, Op, OpId};
 use crate::placement::{turned_paper, Placement};
+use crate::sheet::{Table, Tables};
+use crate::table::TableChange;
 use crate::text::{TextBox, TextContent, TextFrame};
 use std::collections::HashMap;
 
@@ -18,10 +20,10 @@ pub struct Register<T> {
 }
 
 impl<T> Register<T> {
-    fn new(value: T, stamp: OpId) -> Self {
+    pub(crate) fn new(value: T, stamp: OpId) -> Self {
         Register { value, stamp }
     }
-    fn set(&mut self, value: T, stamp: &OpId) -> bool {
+    pub(crate) fn set(&mut self, value: T, stamp: &OpId) -> bool {
         if *stamp > self.stamp {
             self.value = value;
             self.stamp = stamp.clone();
@@ -102,6 +104,7 @@ pub struct Document {
     page_index: HashMap<String, usize>,
     pub strokes: HashMap<String, StrokeEntry>,
     pub texts: HashMap<String, TextEntry>,
+    pub tables: Tables,
     revision_counter: u64,
 }
 
@@ -117,6 +120,7 @@ impl Default for Document {
             page_index: HashMap::new(),
             strokes: HashMap::new(),
             texts: HashMap::new(),
+            tables: Tables::default(),
             revision_counter: 0,
         }
     }
@@ -127,8 +131,9 @@ impl Document {
     pub fn from_sorted_ops(ops: &[Op], revision_start: u64) -> Document {
         let mut d = Document { revision_counter: revision_start, ..Default::default() };
         for op in ops {
-            d.apply(op);
+            d.apply_changes(op);
         }
+        d.settle();
         d
     }
 
@@ -206,7 +211,24 @@ impl Document {
         page.texts.iter().filter_map(|id| self.text(id))
     }
 
+    /// Visible tables of a page in creation order, under its text boxes.
+    pub fn page_tables<'a>(&'a self, page: &'a Page) -> impl Iterator<Item = &'a Table> + 'a {
+        self.tables.shown().filter(|t| t.page == page.id)
+    }
+
     pub fn apply(&mut self, op: &Op) {
+        self.apply_changes(op);
+        self.settle();
+    }
+
+    /// Calculates the tables again, where they changed.
+    fn settle(&mut self) {
+        for page in self.tables.settle() {
+            self.touch_page(&page);
+        }
+    }
+
+    fn apply_changes(&mut self, op: &Op) {
         let id = op.id();
         let mut hidden = None;
         for change in &op.changes {
@@ -221,8 +243,17 @@ impl Document {
         if let Some(i) = hidden {
             if self.pages[i].visible.stamp == id && !self.pages.iter().any(|p| p.visible.value) {
                 self.pages[i].visible.value = true;
+                self.tables.set_page_visible(&self.pages[i].id, true);
             }
         }
+        for change in &op.tables {
+            self.apply_table(change, &id);
+        }
+    }
+
+    fn apply_table(&mut self, change: &TableChange, id: &OpId) {
+        let (pages, index) = (&self.pages, &self.page_index);
+        self.tables.apply(change, id, |page| index.get(page).is_some_and(|i| pages[*i].visible.value));
     }
 
     fn apply_change(&mut self, change: &Change, id: &OpId) {
@@ -305,6 +336,7 @@ impl Document {
             Change::SetPageVisible { page, visible } => {
                 if let Some(&i) = self.page_index.get(page) {
                     if self.pages[i].visible.set(*visible, id) {
+                        self.tables.set_page_visible(page, *visible);
                         self.touch_page(page);
                     }
                 }
@@ -359,6 +391,7 @@ impl Document {
             Change::SetTextFrame { text, frame } => self.set_text(text, |e| e.frame.set(*frame, id)),
             Change::SetTextContent { text, content } => self.set_text(text, |e| e.content.set(content.clone(), id)),
             Change::SetTextVisible { text, visible } => self.set_text(text, |e| e.visible.set(*visible, id)),
+            Change::Table(change) => self.apply_table(change, id),
         }
     }
 
@@ -379,6 +412,7 @@ impl Document {
         let mut out: Vec<Change> = changes
             .iter()
             .filter_map(|c| match c {
+                Change::Table(t) => self.tables.inverse(t).map(Change::Table),
                 Change::SetTitle { .. } => Some(Change::SetTitle { title: self.title.value.clone() }),
                 Change::SetFolder { .. } => Some(Change::SetFolder { folder: self.folder.value.clone() }),
                 Change::SetDeleted { .. } => Some(Change::SetDeleted { deleted: self.deleted.value }),
@@ -429,6 +463,7 @@ pub fn redo_form(changes: &[Change]) -> Vec<Change> {
     changes
         .iter()
         .map(|c| match c {
+            Change::Table(t) => Change::Table(t.redo_form()),
             Change::AddPage { page, .. } => Change::SetPageVisible { page: page.clone(), visible: true },
             Change::AddStroke { stroke } => Change::SetStrokeVisible { stroke: stroke.id.clone(), visible: true },
             Change::AddText { text } => Change::SetTextVisible { text: text.id.clone(), visible: true },

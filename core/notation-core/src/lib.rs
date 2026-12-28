@@ -20,6 +20,7 @@ pub mod ops;
 pub mod placement;
 pub mod recognized;
 pub mod shapes;
+pub mod sheet;
 pub mod store;
 pub mod table;
 pub mod text;

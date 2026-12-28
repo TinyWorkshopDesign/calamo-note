@@ -320,7 +320,7 @@ fn new_entry(id: &str, title: &str, template: PageTemplate) -> Entry {
     let paper = notation_core::Paper::default();
     entry.info.pages.push(notation_core::notebook::PageInfo {
         id: String::new(), template, paper, revision: 0, stroke_count: 0, ink: 0,
-        rotation: 0, background: None, texts: Vec::new(),
+        rotation: 0, background: None, texts: Vec::new(), tables: Vec::new(),
     });
     entry
 }
