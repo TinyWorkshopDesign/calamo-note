@@ -95,7 +95,8 @@ struct PencilTrace: Codable {
     /// One opening of a notebook with Pencil contacts.
     struct Visit: Codable, Equatable {
         var number: Int, launch: Int
-        /// Whether the notebook asked the system to defer its gestures at the edges of the screen.
+        /// Whether the notebook asked the system to defer its gestures at the edges of the screen,
+        /// as every other visit of one earlier build did.
         var defers: Bool
         /// The edges (`UIRectEdge`) of the view controller UIKit asks, at the first contact and
         /// whenever they changed: proof that the request got there.
@@ -176,9 +177,6 @@ struct PencilTrace: Codable {
         contacts!.append([visit, number, outcome, near(0), near(1), self.place(place), direct])
         if contacts!.count > Self.maxContacts { contacts!.removeFirst(Self.maxContacts / 10) }
     }
-
-    /// Every other visit defers. One without strokes does not take a turn.
-    var nextDefers: Bool { !(visitLog?.last { $0.strokes > 0 }?.defers ?? false) }
 
     mutating func inVisit(_ number: Int, _ change: (inout Visit) -> Void) {
         guard let i = visitLog?.lastIndex(where: { $0.number == number }) else { return }
@@ -303,12 +301,6 @@ final class PencilTraceRecorder {
         trace.launches += 1
         isDirty = true
         save()
-    }
-
-    /// For a notebook being opened. False when the record cannot be read: nothing would tell.
-    func nextDefers() -> Bool {
-        load()
-        return isLoaded && trace.nextDefers
     }
 
     /// The number of the new visit.
