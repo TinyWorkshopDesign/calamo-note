@@ -322,6 +322,48 @@ bool nt_text_delete(NtNotebook *nb, const char *id);
 // JSON list of the ids of the selected ones: draw them with the live transform.
 char *nt_selection_texts(const NtNotebook *nb);
 
+// Tables (docs/tables.md). `locale` is {"language":"it","decimal":",","group":".","date":"d/m/y"}
+// (NULL: English): how numbers, dates and formulas are written; files are the same in all.
+// Rows and columns are named by id, a cell in JSON is ["row","column"]. Sizes are in 1/100 point.
+// As drawn, in order, under the text boxes: [{"id","page","name","x","y","width","height","angle",
+// "scale":1000,"size":1200,"rows":[{"id","size","role":"header|body|footer"}],"columns":[…],
+// "cells":[{"row":0,"column":1,"text":"…","error":"division","formula":true,"align":"right",
+// "bold":true}]}]. x, y and angle as for text boxes; line and letter sizes are to be multiplied
+// by scale / 1000. A cell can change without its table: look at the revision of the page.
+char *nt_tables_json(const NtNotebook *nb, const char *page, const char *locale);
+// The first row is a header. Returns the id, or NULL: too many rows, columns or tables.
+char *nt_table_add(NtNotebook *nb, const char *page, float x, float y, float width, size_t rows, size_t columns, const char *name);
+// Returns the name it got, with a number if there is another one with the same.
+char *nt_table_rename(NtNotebook *nb, const char *table, const char *name);
+// Size of the letters.
+bool nt_table_set_size(NtNotebook *nb, const char *table, int32_t size);
+// How many formulas of other tables read it: to say so before deleting it.
+size_t nt_table_readers(const NtNotebook *nb, const char *table);
+bool nt_table_delete(NtNotebook *nb, const char *table);
+// Adds rows or columns before or after `beside`, or (NULL) after the last one that is not a
+// total. Returns their ids as a JSON list, empty if it could not.
+char *nt_table_insert(NtNotebook *nb, const char *table, bool columns, const char *beside, bool after, size_t count);
+bool nt_table_remove(NtNotebook *nb, const char *table, bool columns, const char *lines_json);
+bool nt_table_move(NtNotebook *nb, const char *table, bool columns, const char *line, size_t to);
+bool nt_table_set_line_size(NtNotebook *nb, const char *table, bool columns, const char *line, int32_t size);
+bool nt_table_set_sections(NtNotebook *nb, const char *table, bool columns, size_t headers, size_t footers);
+// Writes [["row","column","text"],…] as typed or written by hand: numbers, dates, text, formulas
+// after "=". One undo step. False if nothing changed.
+bool nt_table_write(NtNotebook *nb, const char *table, const char *cells_json, const char *locale);
+// What is written in a cell, to edit it.
+char *nt_table_input(const NtNotebook *nb, const char *table, const char *row, const char *column, const char *locale);
+// How a cell, or an area by two corners ([["r","c"],["r","c"]]), is written in a formula of the
+// table `from`.
+char *nt_table_reference(const NtNotebook *nb, const char *from, const char *table, const char *corners_json);
+// Copies a cell to others of its table; references move along, but for those with $.
+bool nt_table_fill(NtNotebook *nb, const char *table, const char *from_json, const char *to_json);
+// {"format":"auto|number|currency|percent|date|text","decimals":2,"align":"center","bold":true};
+// NULL: as the column.
+bool nt_table_set_style(NtNotebook *nb, const char *table, const char *cells_json, const char *style_json);
+bool nt_table_set_column_style(NtNotebook *nb, const char *table, const char *column, const char *style_json);
+// JSON list of the ids of the selected ones: draw them with the live transform.
+char *nt_selection_tables(const NtNotebook *nb);
+
 // A stroke that belongs to no notebook, as it would be drawn on a page.
 NtMesh *nt_stroke_mesh(const NtSample *samples, size_t count, NtStyle style);
 NtMesh *nt_polyline_mesh(const float *xy, size_t count, float width, float dash, float gap, uint32_t color);
