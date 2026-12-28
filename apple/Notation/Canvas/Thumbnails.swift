@@ -88,7 +88,7 @@ final class Thumbnails: @unchecked Sendable {
         return ctx.makeImage()
     }
 
-    /// The page's text and ink with the canvas renderer: on its paper, or on a
+    /// The page's tables, text and ink with the canvas renderer: on its paper, or on a
     /// transparent background (premultiplied alpha) to lay over a document.
     func renderInk(_ nb: CoreNotebook, page: PageInfo, pixelWidth w: Int, transparent: Bool, texts: Bool = true) -> CGImage? {
         render(page, ink: nb.pageMesh(page.id), pixelWidth: w, transparent: transparent, texts: texts)
@@ -135,9 +135,12 @@ final class Thumbnails: @unchecked Sendable {
             if !transparent, let t = backgrounds[key] {
                 frame.draw(t, scale: scale, offset: .zero, ink: false)
             }
-            if texts, !page.texts.isEmpty {
+            if texts, !page.texts.isEmpty || !page.tables.isEmpty {
                 let rect = CGRect(origin: .zero, size: paper.size)
-                let texture = TextDrawing.texture(region: rect, width: w, height: h, device: device) { TextDrawing.draw(page.texts, in: $0) }
+                let texture = TextDrawing.texture(region: rect, width: w, height: h, device: device) {
+                    TableDrawing.draw(page.tables, paper: page.paper.color, in: $0)
+                    TextDrawing.draw(page.texts, in: $0)
+                }
                 if let texture { frame.drawTexture(texture, rect: rect, at: PagePlacement(scale: scale, offset: .zero), overlay: true) }
             }
             if let ink, let ink = GPUMesh(ink, device: device) {

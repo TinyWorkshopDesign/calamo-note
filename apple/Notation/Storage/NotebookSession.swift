@@ -13,6 +13,8 @@ protocol TextEditing: AnyObject {
     func saveText()
     func undoTyping() -> Bool
     func redoTyping() -> Bool
+    /// Deletes tables, after asking if formulas of others use them.
+    func askToLose(_ tables: Set<String>, then delete: @escaping () -> Void)
 }
 
 /// An open notebook: the core notebook plus file coordination. Local edits are
@@ -336,7 +338,13 @@ final class NotebookSession: NSObject, ObservableObject {
 
     func deletePage(_ page: String) {
         textEditing?.finishText()
-        if core.deletePage(page) { didEdit(); onExternalChange?() }
+        let tables = info.pages.first { $0.id == page }?.tables.map(\.id) ?? []
+        let delete = { [weak self] in
+            guard let self, core.deletePage(page) else { return }
+            didEdit()
+            onExternalChange?()
+        }
+        if let textEditing, !tables.isEmpty { textEditing.askToLose(Set(tables), then: delete) } else { delete() }
     }
 
     func setTitle(_ title: String) {

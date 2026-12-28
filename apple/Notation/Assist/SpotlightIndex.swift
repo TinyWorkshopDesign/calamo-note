@@ -127,7 +127,7 @@ final class SpotlightIndex {
     private func knownText(of nb: NotebookSummary) async -> String {
         var parts: [String] = []
         for page in nb.info.pages {
-            parts += page.texts.map(\.text)
+            parts += page.tables.map(\.plainText) + page.texts.map(\.text)
             if page.ink != 0, let writing = await HandwritingReader.shared.known(page, of: nb.info.id) { parts += writing.lines.compactMap { $0.readings.first?.text } }
             if let bg = page.background, let text = await DocumentIndex.shared.pageText(package: nb.url, background: bg, recognizing: false) { parts.append(text) }
             if parts.reduce(0, { $0 + $1.utf8.count }) > 200_000 { break }
