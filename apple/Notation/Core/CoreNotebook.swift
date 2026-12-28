@@ -630,6 +630,17 @@ final class CoreNotebook {
         nt_table_set_line_size(raw, table, columns, line, Int32((size / scale * 100).rounded()))
     }
 
+    /// More of them in one step to undo. Higher rows push down the tables under this one; false if there is no room for all.
+    @discardableResult
+    func setLineSizes(_ table: String, columns: Bool, _ sizes: [(line: String, size: CGFloat)], scale: CGFloat) -> Bool {
+        let list = sizes.map { [$0.line, Int32(($0.size / scale * 100).rounded())] as [Any] }
+        guard let data = try? JSONSerialization.data(withJSONObject: list), let json = String(data: data, encoding: .utf8) else { return false }
+        return nt_table_set_line_sizes(raw, table, columns, json)
+    }
+
+    /// How much higher a table can get, in page points, with nothing leaving the page.
+    func tableRoom(_ table: String) -> CGFloat { CGFloat(nt_table_room(raw, table)) }
+
     /// How many lines at the start are headers, and how many at the end are totals.
     @discardableResult
     func setSections(_ table: String, columns: Bool, headers: Int, footers: Int) -> Bool { nt_table_set_sections(raw, table, columns, headers, footers) }
@@ -683,7 +694,8 @@ final class CoreNotebook {
     /// Ids of the tables in the selection.
     var selectedTables: Set<String> { Core.decode(Set<String>.self, Core.takeString(nt_selection_tables(raw))) ?? [] }
     @discardableResult
-    func selectTable(_ id: String) -> Bool { nt_select_table(raw, id) }
+    /// `itself` and what is drawn on it: strokes that are on it for the most part. False if there is nothing of that.
+    func selectTable(_ id: String, itself: Bool = true, ink: Bool = false) -> Bool { nt_select_table(raw, id, itself, ink) }
 
     // MARK: Selection
 

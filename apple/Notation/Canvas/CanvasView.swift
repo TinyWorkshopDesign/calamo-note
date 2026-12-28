@@ -1389,7 +1389,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                                  width: Double(pageSize(i).width * z * s), height: Double(pageSize(i).height * z * s))
             }
             // The paper of a table is its own: what is found in it is marked over it.
-            for table in page.tables where !selectedTables.contains(table.id) { draw(table, on: page, in: frame, page: at, turned: turns[page.id] != nil) }
+            for table in page.tables where !isLifted(table) { draw(table, on: page, in: frame, page: at, turned: turns[page.id] != nil) }
             if let mesh = searchMesh(page) {
                 frame.draw(mesh, at: at, ink: false)
             }
@@ -1407,7 +1407,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             if selectionPage == i, !selectedTexts.isEmpty || !selectedTables.isEmpty {
                 let t = selectionTransform
                 let moved = at.turned(by: atan2(t.b, t.a), scale: hypot(t.a, t.b), from: .zero, to: CGPoint(x: t.tx, y: t.ty))
-                for table in page.tables where selectedTables.contains(table.id) { draw(table, on: page, in: frame, page: moved, turned: t.b != 0) }
+                for table in page.tables where isLifted(table) { draw(table, on: page, in: frame, page: moved, turned: t.b != 0) }
                 for text in page.texts where selectedTexts.contains(text.id) { draw(text, in: frame, page: moved, turned: t.b != 0) }
             }
             if activePage == i, let active = activeMesh {
@@ -1426,7 +1426,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         tableRasters.keep(Set(visiblePages.flatMap { pages[$0].tables.map(\.id) } + [""]))
         for i in visiblePages where turns[pages[i].id] == nil { drawTableMarks(in: frame, page: i, at: place(i)) }
         drawTextOutlines(in: frame, pages: visiblePages, scale: scale, offset: offset)
-        if let sp = selectionPage, sp < pages.count,
+        // The ink of the table in use goes with it, without being selected for who looks.
+        if tableMove?.isSelection ?? true, let sp = selectionPage, sp < pages.count,
            let outline = GPUMesh(session.core.selectionOutlineMesh(zoom: z), device: renderer.device) {
             frame.draw(outline, scale: scale, offset: offset(sp), ink: false)
         }
@@ -1543,7 +1544,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                 frame.drawTexture(r.texture, rect: r.rect, at: turned)
             }
             frame.setScissor(x: Double(at.offset.x), y: Double(at.offset.y), width: Double(paper.width * z * s), height: Double(paper.height * z * s))
-            for table in page.tables where !selectedTables.contains(table.id) { drawOverview(table, on: page, in: frame, page: at) }
+            for table in page.tables where !isLifted(table) { drawOverview(table, on: page, in: frame, page: at) }
             if let mesh = searchMesh(page) { frame.draw(mesh, at: at, ink: false) }
             if pageMeshes[page.id]?.revision != page.revision {
                 pageMeshes[page.id] = (page.revision, pageMesh(page, session))
@@ -1557,7 +1558,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             if selectionPage == i {
                 let t = selectionTransform
                 let moved = at.turned(by: atan2(t.b, t.a), scale: hypot(t.a, t.b), from: .zero, to: CGPoint(x: t.tx, y: t.ty))
-                for table in page.tables where selectedTables.contains(table.id) { drawOverview(table, on: page, in: frame, page: moved) }
+                for table in page.tables where isLifted(table) { drawOverview(table, on: page, in: frame, page: moved) }
                 for text in page.texts where selection.contains(text.id) { drawOverview(text, in: frame, page: moved) }
                 if let mesh = selectionMesh { frame.draw(mesh, at: at, ink: true) }
             }
@@ -1575,6 +1576,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
         frame.commit()
     }
+
+    /// Going somewhere with the selection it is over the page; until then the ink on it is seen.
+    private func isLifted(_ table: TableInfo) -> Bool { !selectionTransform.isIdentity && selectedTables.contains(table.id) }
 
     private func drawOverview(_ text: TextBoxInfo, in frame: Renderer.Frame, page at: PagePlacement) {
         let place = at.turned(by: text.angle, from: .zero, to: text.origin)
@@ -1776,6 +1780,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             if tool.kind == .select, case .move = drag.drag { click = (drag.page, drag.start) }
             gesture = .transform(page: drag.page, drag: drag.drag, start: drag.start)
             selectionDragging = true
+            takeInk()
             delegate?.canvasView(self, selectionFrameChanged: nil)
         } else {
             var start = t.preciseLocation(in: contentView)
@@ -1853,6 +1858,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             selectionTransform = .identity
             session.core.setSelectionTransform(.identity)
             selectionDirty = true
+            leaveInk()
             refreshSelection()
         case .lasso, .area:
             lassoPath = nil
@@ -2024,9 +2030,11 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         case .transform:
             selectionDragging = false
             if let click {
+                leaveInk()
                 clicked(click.point, page: click.page, extends: false)
             } else {
                 commitSelectionTransform()
+                leaveInk()
             }
             click = nil
             refreshSelection()
@@ -2362,16 +2370,39 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         return session?.core.selectionMesh().isEmpty ?? false
     }
 
+    /// What is drawn on the only table selected is moved and copied with it; `leaveInk` has only the table selected again.
+    private func takeInk() {
+        guard selectsOneTable, let id = selectedTables.first, session?.core.selectTable(id, ink: true) == true else { return }
+        inkedTable = id
+        refreshSelection()
+    }
+
+    private func leaveInk() {
+        if let id = inkedTable { session?.core.selectTable(id) }
+        inkedTable = nil
+    }
+
     func copySelection() {
+        takeInk()
+        defer {
+            if inkedTable != nil {
+                leaveInk()
+                refreshSelection()
+            }
+        }
         if let json = session?.core.copySelection() { InkClipboard.json = json }
     }
 
     func cutSelection() {
+        takeInk()
+        inkedTable = nil
         copySelection()
         deleteSelection()
     }
 
     func duplicateSelection() {
+        takeInk()
+        inkedTable = nil
         guard let session, let sp = selectionPage, let json = session.core.copySelection(),
               let b = session.core.selectionBounds else { return }
         session.core.paste(json: json, page: pages[sp].id, at: CGPoint(x: b.midX + 20, y: b.midY + 20))
@@ -2612,7 +2643,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Being moved, where it is now.
     private var draggedTable: TableInfo?
     /// `by`: how far it went; `handle`: where the handle was.
-    private var tableMove: (table: TableInfo, page: Int, isSelection: Bool, by: CGPoint, handle: CGPoint)?
+    private var tableMove: (table: TableInfo, page: Int, isSelection: Bool, outline: CGRect, by: CGPoint, handle: CGPoint)?
+    /// Selected together with the ink on it, for as long as something is done with both.
+    private var inkedTable: String?
     private var tableHandle: TableHandle?
     private var tableDots: [TableDot] = []
     /// Where the table being moved is in line with something: across the page or down, and from where to where.
@@ -2764,7 +2797,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             if t.rows[p.row].role == .header || t.columns[p.column].role == .header { paper = colors.header } else if t.rows[p.row].role == .footer { paper = colors.footer }
         }
         overlay.zoom = scrollView.zoomScale
-        overlay.update(t, pageOrigin: pageOrigin(i), ink: colors.ink, paper: paper, accent: accent(on: colors), faint: colors.faint)
+        overlay.update(t, pageOrigin: pageOrigin(i), ink: colors.ink, paper: paper, page: colors.paper, accent: accent(on: colors), faint: colors.faint)
         placeHandle()
         reportCellFrame()
     }
@@ -2931,6 +2964,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         guard let tables, tables.isOpen, currentTool().kind == .table else { return false }
         if let tableOverlay, touch.view?.isDescendant(of: tableOverlay) == true { return false }
         let doc = touch.location(in: contentView)
+        cellsTouch = doc
         if let tableOverlay, !tables.canPick, tableOverlay.anchor(at: touch.location(in: tableOverlay)) != nil { return true }
         guard let i = pageIndex(at: doc), let found = table(at: CGPoint(x: doc.x - pageOrigin(i).x, y: doc.y - pageOrigin(i).y), page: i) else { return false }
         if tables.canPick { return true }
@@ -2939,13 +2973,15 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         return found.id == tables.table?.id && tables.area?.contains(p) == true
     }
 
+    /// Where a finger that may drag over cells came down.
+    private var cellsTouch = CGPoint.zero
     private var cellsFrom: (table: String, place: TablePlace, page: Int)?
 
     @objc private func cellsDragged(_ g: UIPanGestureRecognizer) {
         let doc = g.location(in: contentView)
         switch g.state {
         case .began:
-            let t = g.translation(in: contentView), start = CGPoint(x: doc.x - t.x, y: doc.y - t.y)
+            let start = cellsTouch
             if let tables, !tables.canPick, let id = tables.table?.id, let tableOverlay, let anchor = tableOverlay.anchor(at: contentView.convert(start, to: tableOverlay)), let i = pageOf(id) {
                 cellsFrom = (id, anchor, i)
                 return
@@ -2984,7 +3020,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         let around = seen(TableDrawing.outline(t, heads: heads)).insetBy(dx: heads ? 0 : -Core.selectionPadding, dy: heads ? 0 : -Core.selectionPadding)
         let room = CGRect(x: sides.left, y: topInset, width: bounds.width - sides.left - sides.right, height: bounds.height - topInset - bottomInset)
         let first = seen(t.rect(TablePlace(row: 0, column: 0)))
-        guard let place = TableHandle.place(table: around, top: first.minY, below: heads ? 34 : 0, room: room) else { tableHandle?.isHidden = true; return }
+        guard let place = TableHandle.place(table: around, top: first.minY, below: heads ? 34 : 0, room: room) else {
+            tableHandle?.isHidden = true
+            tables?.setHandleInBar(heads)
+            return
+        }
+        tables?.setHandleInBar(false)
         let handle = tableHandle ?? TableHandle(self)
         if tableHandle == nil {
             tableHandle = handle
@@ -3048,12 +3089,26 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             x = min(x, max(1, (page.width - t.origin.x) / t.size.width))
             y = min(y, max(1, (page.height - t.origin.y) / t.size.height))
         }
+        if y > 1, let room = session?.core.tableRoom(t.id) {
+            // Each row can be a hundredth of a point more.
+            y = min(y, max(1, 1 + (room - 0.01 * CGFloat(t.rows.count)) / t.size.height))
+        }
         x = max(x, min(1, least / (t.columns.map(\.size).min() ?? least)))
         y = max(y, min(1, least / (t.rows.map(\.size).min() ?? least)))
         tables.resized = { $0.id == t.id ? $0.with(widths: x, heights: y) : $0 }
         if ends { tables.keepSizes() }
         tableChanged()
     }
+
+    /// What is under a place of the page beside a table: another one with its name, or a text.
+    func isCovered(_ r: CGRect, besides t: TableInfo) -> Bool {
+        guard let i = pageOf(t.id) else { return false }
+        return pages[i].tables.contains { $0.id != t.id && TableDrawing.outline($0).applying($0.toPage).intersects(r) }
+            || pages[i].texts.contains { CGRect(origin: $0.origin, size: $0.size).applying(CGAffineTransform(translationX: -$0.origin.x, y: -$0.origin.y)
+                .concatenating(CGAffineTransform(rotationAngle: $0.angle)).concatenating(CGAffineTransform(translationX: $0.origin.x, y: $0.origin.y))).intersects(r) }
+    }
+
+    func sayNoRoom() { session?.lastError = loc("There is no room on this page. Move something, or go on in a table on another page.") }
 
     func stopResizing() {
         tables?.resized = nil
@@ -3109,12 +3164,18 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     @discardableResult
     func beginMovingTable() -> Bool {
-        guard tableMove == nil, gesture == nil, let (table, i, isSelection) = movable else { return false }
-        tableMove = (table, i, isSelection, .zero, tableHandle?.center ?? .zero)
-        if isSelection {
-            selectionDragging = true
-            delegate?.canvasView(self, selectionFrameChanged: nil)
+        guard tableMove == nil, gesture == nil, let core = session?.core, let (table, i, isSelection) = movable else { return false }
+        var outline = TableDrawing.outline(table).applying(table.toPage)
+        tableMove = (table, i, isSelection, outline, .zero, tableHandle?.center ?? .zero)
+        // Its ink is shown where the table goes.
+        selectionDragging = true
+        delegate?.canvasView(self, selectionFrameChanged: nil)
+        if isSelection { takeInk() } else {
+            if !core.selectTable(table.id, itself: false, ink: true) { core.clearSelection() }
+            refreshSelection()
         }
+        if let ink = core.selectionBounds?.intersection(CGRect(origin: .zero, size: pageSize(i))), !ink.isNull { outline = outline.union(ink) }
+        tableMove?.outline = outline
         return true
     }
 
@@ -3123,15 +3184,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         guard var move = tableMove else { return }
         // Deleted meanwhile on another device.
         guard let now = table(move.table.id), let i = pageOf(now.id) else { _ = endMovingTable(cancelled: true); return }
-        let outline = TableDrawing.outline(move.table).applying(move.table.toPage)
-        move.by = TableHandle.kept(d, table: outline, page: pageSize(i))
-        if snaps { move.by = TableHandle.kept(inLine(move.by, move.table, page: i), table: outline, page: pageSize(i)) }
+        move.by = TableHandle.kept(d, table: move.outline, page: pageSize(i))
+        if snaps { move.by = TableHandle.kept(inLine(move.by, move.table, page: i), table: move.outline, page: pageSize(i)) }
         tableMove = move
-        if move.isSelection {
-            selectionTransform = CGAffineTransform(translationX: move.by.x, y: move.by.y)
-            session?.core.setSelectionTransform(selectionTransform)
-            selectionDirty = true
-        } else {
+        selectionTransform = CGAffineTransform(translationX: move.by.x, y: move.by.y)
+        session?.core.setSelectionTransform(selectionTransform)
+        selectionDirty = true
+        if !move.isSelection {
             // With what may be changing in its cells.
             var t = tables?.shown(now) ?? now
             t.origin = CGPoint(x: move.table.origin.x + move.by.x, y: move.table.origin.y + move.by.y)
@@ -3142,31 +3201,33 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         setNeedsRender()
     }
 
-    /// One step to undo; cancelled, the table is where it was.
+    /// One step to undo; cancelled, the table and what is drawn on it are where they were.
     @discardableResult
     func endMovingTable(cancelled: Bool = false) -> Bool {
         guard let move = tableMove else { return false }
         (tableMove, draggedTable, tableGuides) = (nil, nil, [])
         let isMoved = !cancelled && hypot(move.by.x, move.by.y) > 0.01
+        selectionDragging = false
+        if !isMoved {
+            selectionTransform = .identity
+            session?.core.setSelectionTransform(.identity)
+        }
         if move.isSelection {
-            selectionDragging = false
-            if isMoved { commitSelectionTransform() } else {
-                selectionTransform = .identity
-                session?.core.setSelectionTransform(.identity)
-            }
+            if isMoved { commitSelectionTransform() }
+            leaveInk()
             if isMoved { selectionEdited() } else { refreshSelection() }
-        } else if isMoved, let core = session?.core {
-            // What is typed is a step of its own.
-            tables?.commit()
-            if core.selectTable(move.table.id) {
-                core.setSelectionTransform(CGAffineTransform(translationX: move.by.x, y: move.by.y))
-                core.commitSelection()
-                core.clearSelection()
+        } else if let core = session?.core {
+            if isMoved {
+                // What is typed is a step of its own.
+                tables?.commit()
+                if core.selectTable(move.table.id, ink: true) {
+                    core.setSelectionTransform(CGAffineTransform(translationX: move.by.x, y: move.by.y))
+                    core.commitSelection()
+                }
             }
-            tableEdited()
+            core.clearSelection()
+            if isMoved { tableEdited() } else { updateTable() }
             refreshSelection()
-        } else {
-            updateTable()
         }
         placeHandle()
         setNeedsRender()
@@ -3208,14 +3269,15 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     /// Cut, the formulas that read it wait for it: they read it again once it is pasted, on any page.
     func copyTable(_ id: String, cut: Bool) {
-        guard let core = session?.core, core.selectTable(id) else { return }
+        guard let core = session?.core, core.selectTable(id, ink: true) else { return }
         copySelection()
         core.clearSelection()
         refreshSelection()
         guard cut else { return }
         cutTable = InkClipboard.board.changeCount
         tables?.close()
-        core.deleteTable(id)
+        if core.selectTable(id, ink: true) { core.deleteSelection() }
+        refreshSelection()
         tableEdited()
         // The tool in use before may write with a finger: a tap has to choose where it goes.
         DispatchQueue.main.async { [weak self] in
@@ -3317,7 +3379,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             { [weak self] tables in
                 guard let self else { return }
                 tables.close()
-                guard session?.core.selectTable(id) == true else { return }
+                guard session?.core.selectTable(id, ink: true) == true else { return }
                 refreshSelection()
                 run(self)
             }

@@ -88,8 +88,8 @@ final class TableOverlay: UIView {
         subviews.contains { $0.isUserInteractionEnabled && !$0.isHidden && $0.point(inside: convert(p, to: $0), with: event) }
     }
 
-    /// `t`: as shown now. `ink`, `paper`: of the cell, `accent`: for what can be touched.
-    func update(_ t: TableInfo, pageOrigin: CGPoint, ink: UInt32, paper: UInt32, accent: UInt32, faint: UInt32) {
+    /// `t`: as shown now. `ink`, `paper`: of the cell, `page`: the paper around it, `accent`: for what can be touched.
+    func update(_ t: TableInfo, pageOrigin: CGPoint, ink: UInt32, paper: UInt32, page: UInt32, accent: UInt32, faint: UInt32) {
         table = t
         transform = CGAffineTransform(rotationAngle: t.angle)
         bounds.size = t.size
@@ -112,6 +112,9 @@ final class TableOverlay: UIView {
         a.imagePadding = 6
         a.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 8)
         a.baseForegroundColor = UIColor(rgb: accent)
+        // Over what is drawn there it can still be read.
+        a.background.backgroundColor = UIColor(rgb: page)
+        a.background.cornerRadius = 8
         var title = AttributedString(loc("Add Row"), attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: .semibold)]))
         if t.footerRows > 0 {
             title += AttributedString(" " + loc("before the total"), attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13), .foregroundColor: UIColor(rgb: faint)]))
@@ -127,11 +130,26 @@ final class TableOverlay: UIView {
         let size = min(1, max(0.8, zoom)) / zoom
         adder.transform = CGAffineTransform(scaleX: size, y: size)
         adder.center = CGPoint(x: -heads.width, y: t.size.height + 2 / zoom)
+        let place = CGRect(origin: adder.center, size: CGSize(width: adder.bounds.width * size, height: adder.bounds.height * size))
+        if tables.canvas?.isCovered(place.applying(t.toPage), besides: t) == true {
+            // Only the plus, under the numbers of the rows: beside what is under the table, not over it.
+            a.attributedTitle = nil
+            a.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 12, trailing: 4)
+            a.background.backgroundInsets = NSDirectionalEdgeInsets(top: 3, leading: 9, bottom: 9, trailing: 1)
+            adder.configuration = a
+            adder.transform = .identity
+            adder.bounds.size = adder.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            adder.transform = CGAffineTransform(scaleX: size, y: size)
+            adder.center = CGPoint(x: -adder.bounds.width * size, y: t.size.height + 2 / zoom)
+        }
 
         var b = UIButton.Configuration.plain()
         b.image = a.image
         b.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 7, bottom: 11, trailing: 11)
         b.baseForegroundColor = UIColor(rgb: accent)
+        b.background.backgroundColor = UIColor(rgb: page)
+        b.background.backgroundInsets = NSDirectionalEdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 8)
+        b.background.cornerRadius = 8
         columnAdder.configuration = b
         columnAdder.transform = .identity
         columnAdder.bounds.size = columnAdder.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
@@ -216,6 +234,8 @@ final class TableGrips: UIView, UIGestureRecognizerDelegate {
         case move(columns: Bool, line: Int, to: Int)
     }
     private var drag: Drag?
+    /// Where the last touch began: a drag is known only some points after.
+    private var start = CGPoint.zero
 
     init(_ tables: TableEditor) {
         self.tables = tables
@@ -230,6 +250,7 @@ final class TableGrips: UIView, UIGestureRecognizerDelegate {
         addGestureRecognizer(double)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
         pan.maximumNumberOfTouches = 1
+        pan.delegate = self
         addGestureRecognizer(pan)
         if isMac { addInteraction(UIPointerInteraction(delegate: self)) }
     }
@@ -298,6 +319,7 @@ final class TableGrips: UIView, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if g is UIPanGestureRecognizer { start = touch.location(in: self) }
         guard let tap = g as? UITapGestureRecognizer, let at = line(at: touch.location(in: self)) else { return true }
         return at.atEnd == (tap.numberOfTapsRequired == 2) || (tap.numberOfTapsRequired == 1 && !isMac)
     }
@@ -307,8 +329,7 @@ final class TableGrips: UIView, UIGestureRecognizerDelegate {
         let p = g.location(in: self), heads = TableDrawing.heads(table)
         switch g.state {
         case .began:
-            let t = g.translation(in: self)
-            guard !tables.canPick, let at = line(at: CGPoint(x: p.x - t.x, y: p.y - t.y)) else { return }
+            guard !tables.canPick, let at = line(at: start) else { return }
             tables.commit()
             let lines = at.columns ? table.columns : table.rows
             if at.atEnd {
@@ -319,10 +340,9 @@ final class TableGrips: UIView, UIGestureRecognizerDelegate {
                 tables.stopTyping()
             }
         case .changed:
-            let t = g.translation(in: self)
             switch drag {
-            case .size(let columns, let i, let start):
-                let size = max(12 * table.scale, start + (columns ? t.x : t.y))
+            case .size(let columns, let i, let old):
+                let size = min(max(12 * table.scale, old + (columns ? p.x - start.x : p.y - start.y)), columns ? .infinity : tables.most(row: i))
                 tables.resized = { t in t.id == table.id ? (columns ? t.with(column: i, width: size) : t.with(row: i, height: size)) : t }
                 canvas.tableChanged()
             case .move(let columns, let i, _):

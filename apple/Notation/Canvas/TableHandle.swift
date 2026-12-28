@@ -65,8 +65,8 @@ final class TableHandle: UIView {
 
     /// The middle of the handle, where all of it can be touched and nothing of the table is under it: at the
     /// left of the first row, above, along the sides that are in sight, or below. `table`: with its name and
-    /// what is around it; `top`: of its first row; `below`: room for what adds lines; `room`: what the bars leave free. When the table fills all
-    /// of that there is only its corner.
+    /// what is around it; `top`: of its first row; `below`: room for what adds lines; `room`: what the bars leave free. Nil when the table
+    /// fills all of that: then the handle is in the bar.
     static func place(table: CGRect, top: CGFloat, below: CGFloat, room: CGRect) -> CGPoint? {
         guard table.intersects(room), room.width >= side, room.height >= side else { return nil }
         let half = side / 2, free = room.insetBy(dx: half, dy: half)
@@ -75,7 +75,7 @@ final class TableHandle: UIView {
         let beside = min(y(top), max(table.minY, table.maxY - half)), along = min(x(table.minX + half), max(table.minX, table.maxX - half))
         let places = [CGPoint(x: table.minX - half, y: beside), CGPoint(x: along, y: table.minY - half),
                       CGPoint(x: table.maxX + below + half, y: beside), CGPoint(x: along, y: table.maxY + below + half)]
-        return places.first { free.insetBy(dx: -0.5, dy: -0.5).contains($0) } ?? CGPoint(x: free.minX, y: free.minY)
+        return places.first { free.insetBy(dx: -0.5, dy: -0.5).contains($0) }
     }
 
     /// How far a table can go by `d`, to stay on the page; one that is larger covers it.
