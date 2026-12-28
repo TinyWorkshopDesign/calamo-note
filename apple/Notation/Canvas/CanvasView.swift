@@ -245,32 +245,6 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     /// Where the last contact of the Pencil ended, in the window.
     private var previousPencil: (time: TimeInterval, point: CGPoint)?
-    /// On the view that draws, where a remedy would be, and on the window, where the system
-    /// recognizer that cancels is.
-    private lazy var witnesses = ["content": PencilWitness(space: contentView), "window": PencilWitness(space: contentView)]
-
-    private func attachWitnesses() {
-        guard let content = witnesses["content"], let above = witnesses["window"] else { return }
-        if content.view == nil { contentView.addGestureRecognizer(content) }
-        guard above.view !== window else { return }
-        above.view?.removeGestureRecognizer(above)
-        window?.addGestureRecognizer(above)
-    }
-
-    /// After the record of the stroke.
-    private func askWitnesses(_ t: UITouch, cancelled: Bool, contact: Int, visit: Int) {
-        for (place, witness) in witnesses {
-            let note = { (seen: PencilTrace.Witness?) in
-                PencilTraceRecorder.shared.witnessed(seen, at: place, visit: visit, contact: contact, lost: cancelled)
-            }
-            if cancelled, witness.seen(t) != nil {
-                witness.follow(t, change: note)
-            } else {
-                // `PencilInput` may have the event before them.
-                DispatchQueue.main.async { note(witness.seen(t)) }
-            }
-        }
-    }
 
     private func gap(_ t: UITouch) -> PencilTrace.Gap {
         let p = t.preciseLocation(in: nil)
@@ -348,7 +322,6 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                                takenMS: taken?.ms, takenLength: taken.map { hundredths($0.length) }),
             probe: probe, visit: session.traceVisit, began: touchBeganAt, ended: t.timestamp,
             recognizersAtEnd: (stroke.recognizersAtEnd ?? []).map(\.label), inactive: stroke.inactiveAtEnd, detached: stroke.detachedAtEnd)
-        askWitnesses(t, cancelled: stroke.cancelled, contact: probe.start.contact, visit: session.traceVisit)
     }
 
     // Inspect only the recognizers UIKit associates with this contact. Class names
@@ -1208,9 +1181,6 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         super.didMoveToWindow()
         displayLink?.invalidate()
         displayLink = nil
-        #if PENCIL_DIAGNOSTICS
-        attachWitnesses()
-        #endif
         guard window != nil else { return }
         let link = CADisplayLink(target: WeakDisplayLinkTarget(self), selector: #selector(WeakDisplayLinkTarget.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)

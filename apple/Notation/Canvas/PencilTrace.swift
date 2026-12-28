@@ -83,7 +83,8 @@ struct PencilTrace: Codable {
         var directMS: Int?
     }
 
-    /// What a passive recognizer saw of a contact that was cancelled for the canvas.
+    /// What a passive recognizer saw of a contact that was cancelled for the canvas. Only in
+    /// records of the build that had two of them.
     struct Witness: Codable, Equatable {
         /// Samples up to the cancellation, and later ones.
         var before = 0, after = 0
@@ -316,41 +317,6 @@ struct PencilProbe {
     }
 }
 
-/// Measures a contact for a passive recognizer, before and after the canvas lost it.
-struct PencilWatch {
-    private(set) var result = PencilTrace.Witness()
-    private var last: (x: Double, y: Double, time: TimeInterval)?
-    private var lostAt: TimeInterval?
-
-    mutating func add(x: Double, y: Double, time: TimeInterval) {
-        // Repeated, or left over from earlier contacts.
-        if let last, time <= last.time { return }
-        if let lostAt, time > lostAt {
-            result.after += 1
-            result.afterMS = PencilTrace.ms(time - lostAt)
-            if let last { result.afterLength += hypot(x - last.x, y - last.y) }
-        } else {
-            result.before += 1
-        }
-        last = (x, y, time)
-    }
-
-    mutating func lost(at time: TimeInterval) {
-        lostAt = time
-        if result.end != nil, let endedAt { result.endMS = PencilTrace.int((endedAt - time) * 1000) }
-    }
-
-    private var endedAt: TimeInterval?
-
-    mutating func end(_ how: String, at time: TimeInterval) {
-        guard result.end == nil else { return }
-        result.end = how
-        endedAt = time
-        result.afterLength = (result.afterLength * 100).rounded() / 100
-        if let lostAt { result.endMS = PencilTrace.int((time - lostAt) * 1000) }
-    }
-}
-
 extension PencilTrace {
     static func int(_ value: Double) -> Int { value.isFinite ? Int(max(-1e9, min(1e9, value.rounded()))) : -1 }
     static func ms(_ seconds: TimeInterval) -> Int { int(max(0, seconds) * 1000) }
@@ -397,21 +363,6 @@ final class PencilTraceRecorder {
         trace.inVisit(visit) { $0.noInk = ($0.noInk ?? [:]).merging([reason.rawValue: 1], uniquingKeysWith: +) }
         deferring(place.deferred, visit: visit)
         isDirty = true
-    }
-
-    /// What the recognizer at `place` saw of a contact; nil if nothing. `lost` when it was cancelled
-    /// for the canvas: then this comes after `finished`, again when the contact is over there too.
-    func witnessed(_ seen: PencilTrace.Witness?, at place: String, visit: Int, contact: Int, lost: Bool) {
-        guard isLoaded else { return }
-        isDirty = true
-        if lost, let seen, let i = trace.cancelled.lastIndex(where: { $0.visit == visit && $0.start.contact == contact }) {
-            trace.cancelled[i].witness = (trace.cancelled[i].witness ?? [:]).merging([place: seen]) { $1 }
-        }
-        // One that goes on is counted when it is over.
-        if lost, seen != nil, seen?.end == nil { return }
-        let key = "\(place) \(seen.map { $0.end ?? "late" } ?? "missed")" + (lost ? " after cancel" : "")
-        trace.inVisit(visit) { $0.witness = ($0.witness ?? [:]).merging([key: 1], uniquingKeysWith: +) }
-        if lost { save() }
     }
 
     /// The edges UIKit defers at a contact.
