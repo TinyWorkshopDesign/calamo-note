@@ -21,13 +21,65 @@ protocol TextEditing: AnyObject {
 @MainActor
 final class NotebookSession: NSObject, ObservableObject {
     #if PENCIL_DIAGNOSTICS
-    // Session totals only. Never retain touch data or log during input.
+    // Aggregate distances in page points. No locations, wall times or notebook identifiers.
+    struct PencilStroke: Codable {
+        let number: Int
+        let tool: String
+        let backgroundsAtStart: Int
+        var durationMS = 0, samples = 0, moves = 0, afterSnap = 0
+        var inputLength = 0.0
+        var committedLength: Double?
+        var flushed = false, cancelled = false, snapped = false
+        var directContact = false, zooming = false, dragging = false, hover = false
+        var inactiveAtEnd = false, detachedAtEnd = false, backgroundDuringStroke = false
+        var activeCancellers: [String] = []
+    }
+
     struct PencilCounts: Codable {
         var began = 0, ink = 0, moves = 0, samples = 0, atMostTwoSamples = 0
         var unmatchedMoveSamples = 0, delayedBatches = 0, snaps = 0, afterSnap = 0
         var ended = 0, cancelled = 0, committed = 0, flushed = 0
         var zeroForceBatches = 0, noMoveEnds = 0, unmatchedEndSamples = 0
         var missingLiveMesh = 0, missingPageMesh = 0, hoverDuringContact = 0, undoTaps = 0
+
+        // Optional for summaries from the first diagnostic build.
+        var visit: Int?
+        var backgrounds: Int? = 0
+        var strokes: [PencilStroke]? = []
+
+        mutating func record(_ stroke: PencilStroke) {
+            if strokes?.count == 100 { strokes?.removeFirst() }
+            strokes?.append(stroke)
+        }
+
+        mutating func didFlush() {
+            flushed = committed
+            for i in 0..<(strokes?.count ?? 0) where strokes?[i].committedLength != nil {
+                strokes?[i].flushed = true
+            }
+        }
+
+        mutating func save(to url: URL) throws {
+            // A second visit may have saved since this one was backgrounded.
+            // Re-read before updating our entry. Never replace unreadable history.
+            var history: [PencilCounts] = []
+            if FileManager.default.fileExists(atPath: url.path) {
+                history = try JSONDecoder().decode([PencilCounts].self, from: Data(contentsOf: url))
+            }
+            var snapshot = self
+            if let visit {
+                // A late save must not displace a newer visit after eviction.
+                guard let index = history.firstIndex(where: { $0.visit == visit }) else { return }
+                history[index] = snapshot
+            } else {
+                snapshot.visit = (history.compactMap(\.visit).max() ?? 0) + 1
+                history.append(snapshot)
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(history.suffix(3)).write(to: url, options: [.atomic, .completeFileProtection])
+            visit = snapshot.visit
+        }
     }
     var pencilCounts = PencilCounts()
     private static let countsURL = URL.cachesDirectory.appendingPathComponent("PencilCounts.json")
@@ -38,18 +90,9 @@ final class NotebookSession: NSObject, ObservableObject {
         }
     }
 
-    // One entry per notebook visit, including when backgrounded before closing.
-    private var previousCounts: [PencilCounts]?
     private func savePencilCounts() {
-        guard !isSecure, pencilCounts.began > 0 else { return }
-        if previousCounts == nil {
-            let data = try? Data(contentsOf: Self.countsURL)
-            previousCounts = data.flatMap { try? JSONDecoder().decode([PencilCounts].self, from: $0) } ?? []
-        }
-        let recent = Array((previousCounts ?? []).suffix(2)) + [pencilCounts]
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? encoder.encode(recent).write(to: Self.countsURL, options: [.atomic, .completeFileProtection])
+        guard isOpen, !isSecure, pencilCounts.began > 0 else { return }
+        try? pencilCounts.save(to: Self.countsURL)
     }
     #endif
     let url: URL
@@ -296,6 +339,9 @@ final class NotebookSession: NSObject, ObservableObject {
 
     /// The app may not come back.
     @objc private func leaving() {
+        #if PENCIL_DIAGNOSTICS
+        pencilCounts.backgrounds? += 1
+        #endif
         textEditing?.saveText()
         flush()
         #if PENCIL_DIAGNOSTICS
@@ -311,7 +357,7 @@ final class NotebookSession: NSObject, ObservableObject {
             do {
                 try core.flush()
                 #if PENCIL_DIAGNOSTICS
-                pencilCounts.flushed = pencilCounts.committed
+                pencilCounts.didFlush()
                 #endif
             } catch { lastError = error.localizedDescription }
         }
