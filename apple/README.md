@@ -226,6 +226,12 @@ that there can be more. `MacWindow` still keeps it to one: two could open the sa
 and write to the same log. With the window the open notebook is saved and closed and the
 secure notes are locked; a notebook that can not be saved is kept for the next window.
 
+With more scenes declared, the system also gives a scene to each sheet and popover, and to the
+search field of the toolbar. `MacWindow` leaves those alone, and looks only at scenes with the
+role of a window of the app: when it closed them too, the settings opened empty.
+`scripts/test-sheets.sh mac` and `scripts/test-sheets.sh <simulator id>` read the settings and the
+sheet for a new notebook from a picture of the window, in Release builds.
+
 ### A signed build for the Mac
 
 Touch ID needs the keychain, and that a signature; the service should have one too:

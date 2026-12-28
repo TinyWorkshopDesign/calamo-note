@@ -35,7 +35,9 @@ final class MacWindow: UIResponder, UIApplicationDelegate {
     }
 
     @objc private func connected(_ note: Notification) {
-        guard let new = note.object as? UIWindowScene else { return }
+        // Only windows of the app. With more scenes declared, sheets, popovers and the search field
+        // in the toolbar have scenes of their own: without them they are empty.
+        guard let new = note.object as? UIWindowScene, new.session.role == .windowApplication else { return }
         guard let scene = Self.scene, scene !== new else {
             Self.scene = new
             // Tabs are windows too. Set by UIKit when it starts, and so not before.
