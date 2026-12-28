@@ -7,6 +7,7 @@ use crate::geometry::Affine;
 use crate::number::Locale;
 use crate::ops::{Change, OpId};
 use crate::placement::Placement;
+use crate::sheet::look::CellLook;
 use crate::sheet::TableView;
 use crate::table::*;
 use crate::text::{TextFrame, FULL_TURN};
@@ -338,6 +339,12 @@ impl Notebook {
     /// What is written in a cell, to edit it: its formula, not the result.
     pub fn cell_input(&self, table: &str, cell: CellId, locale: &Locale) -> Option<String> {
         self.doc.tables.input(table, cell.0, cell.1, locale)
+    }
+
+    /// How a cell would look with a text in it that is being written; with what is written
+    /// there already, what it refers to and why it has an error.
+    pub fn cell_look(&self, table: &str, cell: CellId, text: &str, locale: &Locale) -> Option<CellLook> {
+        self.doc.tables.look(table, cell.0, cell.1, text, locale)
     }
 
     /// How a cell, or an area by two corners, is written in a formula of the table `from`.

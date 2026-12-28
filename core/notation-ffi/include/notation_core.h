@@ -297,6 +297,8 @@ NtMesh *nt_ring_mesh(float cx, float cy, float radius, float width, uint32_t col
 #define NT_ROTATE_HANDLE_OFFSET 28.0f
 size_t nt_select_lasso(NtNotebook *nb, const char *page, const float *xy, size_t count, bool extend);
 bool nt_select_at(NtNotebook *nb, const char *page, float x, float y, float radius, bool extend);
+// A table, also one covered by something else.
+bool nt_select_table(NtNotebook *nb, const char *table);
 void nt_selection_clear(NtNotebook *nb);
 size_t nt_selection_count(const NtNotebook *nb);
 char *nt_selection_page(const NtNotebook *nb);
@@ -352,6 +354,14 @@ bool nt_table_set_sections(NtNotebook *nb, const char *table, bool columns, size
 bool nt_table_write(NtNotebook *nb, const char *table, const char *cells_json, const char *locale);
 // What is written in a cell, to edit it.
 char *nt_table_input(const NtNotebook *nb, const char *table, const char *row, const char *column, const char *locale);
+// How a cell would look with a text in it, to show it while it is written; with what is there
+// already, why it has an error. {"kind":"empty|text|number|date|formula","result":"33,06 €",
+// "error":"division","cause":{"why":"empty|zero|text|error","table","row","column","name":"B3"},
+// "refs":[{"start":1,"length":5,"table","rows":[1,3],"columns":[3,3]}],"style":{…},"shown":"currency"}.
+// Places of references are in UTF-16 units; their rows and columns are the first and the last one.
+char *nt_table_look(const NtNotebook *nb, const char *table, const char *row, const char *column, const char *text, const char *locale);
+// [["SUM","SOMMA"],…]: the functions, in English and in the language.
+char *nt_table_functions(const char *locale);
 // How a cell, or an area by two corners ([["r","c"],["r","c"]]), is written in a formula of the
 // table `from`.
 char *nt_table_reference(const NtNotebook *nb, const char *from, const char *table, const char *corners_json);

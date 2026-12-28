@@ -17,6 +17,7 @@ use notation_core::vault;
 use zeroize::Zeroize;
 use notation_core::mesh::{self, Mesh, Vertex};
 use notation_core::table::{AxisKind, CellStyle};
+use notation_core::formula::FUNCTIONS;
 use notation_core::{bridge, recognized, Locale, TextBox, Paper, Color, Dash, Eraser, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
@@ -1023,6 +1024,12 @@ pub unsafe extern "C" fn nt_select_at(nb: *mut NtNotebook, page: *const c_char, 
     str_arg(page).is_some_and(|page| (*nb).nb.select_at(page, (x, y), radius, extend))
 }
 
+/// Selects a table, also one covered by something else.
+#[no_mangle]
+pub unsafe extern "C" fn nt_select_table(nb: *mut NtNotebook, table: *const c_char) -> bool {
+    str_arg(table).is_some_and(|t| (*nb).nb.select_table(t))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_clear(nb: *mut NtNotebook) {
     (*nb).nb.clear_selection();
@@ -1238,6 +1245,22 @@ pub unsafe extern "C" fn nt_table_input(nb: *const NtNotebook, table: *const c_c
     out_id((*nb).nb.cell_input(table, (row, column), &json_arg::<Locale>(locale).unwrap_or_default()))
 }
 
+/// How a cell would look with a text in it, as JSON; NULL if it is not there.
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_look(nb: *const NtNotebook, table: *const c_char, row: *const c_char, column: *const c_char, text: *const c_char, locale: *const c_char) -> *mut c_char {
+    let (Some(table), Some(row), Some(column), Some(text)) = (str_arg(table), str_arg(row), str_arg(column), str_arg(text)) else { return ptr::null_mut() };
+    let look = (*nb).nb.cell_look(table, (row, column), text, &json_arg::<Locale>(locale).unwrap_or_default());
+    out_id(look.and_then(|l| serde_json::to_string(&l).ok()))
+}
+
+/// The functions of formulas as a JSON list of [name in English, name in a language].
+#[no_mangle]
+pub unsafe extern "C" fn nt_table_functions(locale: *const c_char) -> *mut c_char {
+    let is_italian = json_arg::<Locale>(locale).unwrap_or_default().is_italian();
+    let names: Vec<[&str; 2]> = FUNCTIONS.iter().map(|&(_, en, it, ..)| [en, if is_italian { it } else { en }]).collect();
+    out_string(serde_json::to_string(&names).unwrap_or_default())
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_reference(nb: *const NtNotebook, from: *const c_char, table: *const c_char, corners: *const c_char) -> *mut c_char {
     let (Some(from), Some(table), Some(corners)) = (str_arg(from), str_arg(table), json_arg::<Vec<CellArg>>(corners)) else { return ptr::null_mut() };
@@ -1352,6 +1375,10 @@ mod tests {
             assert_eq!(take(nt_table_rename(nb, costs.as_ptr(), c"Spese varie".as_ptr())), "Spese varie");
             assert_eq!(take(nt_table_input(nb, sum.as_ptr(), c"0".as_ptr(), c"0".as_ptr(), ptr::null())), "=SUM('Spese varie'!A2:A3)");
             assert_eq!(take(nt_table_reference(nb, sum.as_ptr(), costs.as_ptr(), c"[[\"2\",\"1\"],[\"1\",\"0\"]]".as_ptr())), "'Spese varie'!A2:B3");
+            let look = take(nt_table_look(nb, sum.as_ptr(), c"0".as_ptr(), c"0".as_ptr(), c"='Spese varie'!A2*2".as_ptr(), it));
+            assert!(look.contains("\"result\":\"3\"") && look.contains("\"start\":1,\"length\":16"), "{look}");
+            assert!(take(nt_table_functions(it)).starts_with("[[\"SUM\",\"SOMMA\"]"));
+            assert!(nt_select_table(nb, costs.as_ptr()) && !nt_select_table(nb, c"x".as_ptr()));
             assert!(nt_table_fill(nb, costs.as_ptr(), c"[\"1\",\"0\"]".as_ptr(), c"[[\"1\",\"1\"]]".as_ptr()));
             assert!(nt_table_set_style(nb, costs.as_ptr(), c"[[\"1\",\"1\"]]".as_ptr(), c"{\"format\":\"percent\",\"bold\":true}".as_ptr()));
             assert!(nt_table_set_column_style(nb, costs.as_ptr(), c"0".as_ptr(), c"{\"format\":\"currency\"}".as_ptr()));

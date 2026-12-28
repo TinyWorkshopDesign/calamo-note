@@ -1029,6 +1029,15 @@ impl Notebook {
         true
     }
 
+    /// Selects a table, also one covered by something else.
+    pub fn select_table(&mut self, table: &str) -> bool {
+        let Some(t) = self.doc.tables.get(table).filter(|t| t.is_shown()) else { return false };
+        let (page, id) = (t.page.clone(), t.id.clone());
+        self.selection = None;
+        self.select(&page, Vec::new(), Vec::new(), vec![id]);
+        true
+    }
+
     pub fn clear_selection(&mut self) {
         self.selection = None;
     }
