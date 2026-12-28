@@ -775,10 +775,16 @@ commit. The per-stroke `flushed` flag confirms a successful log write, without
 reading the notebook back. A cancelled prefix can therefore be short in both
 measurements and still be saved correctly.
 
-For a cancellation, `activeCancellers` lists categories of recognizers attached
-to that touch that could cancel it and appeared active at callback time. An
-empty list cannot rule out system cancellation. Direct touch may be a finger
-or palm. Zoom, drag, hover, background transitions and window state indicate
+Compare `recognizersAtStart` and `recognizersAtEnd` for both successful and
+cancelled contacts. Each snapshot covers the recognizers UIKit associates
+with that touch, including their class, view scope, state and cancellation
+setting. `pencilListed` reports explicit membership in the allowed touch
+types. Class names serve only as diagnostic labels. No instance descriptions
+or view contents are read. `activeCancellers` summarizes recognizers that
+cancel touches and appear active at the final callback. This is a snapshot,
+not a causal trace. Missing snapshot fields identify older builds where
+`activeCancellers` was populated only on cancellation. An empty list cannot
+rule out system cancellation. Direct touch may be a finger or palm. Zoom, drag, hover, background transitions and window state indicate
 coincidence only. Compare a continuous Pencil-to-Pen change with closing and
 reopening before Pen, then with backgrounding and returning before Pen. Keep
 the zoom fixed during each series and repeat after a completed pinch.
