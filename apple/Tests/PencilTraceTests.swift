@@ -172,36 +172,17 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
     }
     check(where_.contacts!.count <= PencilTrace.maxContacts && where_.contacts?.last?[0] == 10_999 && where_.places?.count == PencilTrace.maxPlaces, "contacts limited")
 
-    // A passive recognizer: what comes after the canvas lost the contact.
-    var goesOn = PencilWatch()
-    for i in 0..<5 { goesOn.add(x: Double(i), y: 0, time: 10 + Double(i) / 100) }
-    goesOn.lost(at: 10.04)
-    goesOn.add(x: 90, y: 90, time: 3)
-    goesOn.add(x: 4, y: 0, time: 10.04)
-    for i in 5..<15 { goesOn.add(x: Double(i), y: 0, time: 10 + Double(i) / 100) }
-    check(goesOn.result.end == nil, "goes on")
-    goesOn.end("ended", at: 10.15)
-    goesOn.end("reset", at: 11)
-    check(goesOn.result == .init(before: 5, after: 10, afterMS: 100, afterLength: 10, end: "ended", endMS: 110), "goes on: \(goesOn.result)")
-    var together = PencilWatch()
-    together.add(x: 0, y: 0, time: 10)
-    together.end("cancelled", at: 10.02)
-    together.lost(at: 10.03)
-    check(together.result == .init(before: 1, end: "cancelled", endMS: -10), "cancelled first: \(together.result)")
-    let watched = PencilTraceRecorder(url: folder.appendingPathComponent("watched.json"))
-    let day = watched.opened()
-    add(watched, stroke(), visit: day, at: 1)
-    watched.witnessed(.init(before: 9, end: "ended"), at: "window", visit: day, contact: 3, lost: false)
-    watched.witnessed(nil, at: "content", visit: day, contact: 3, lost: false)
-    add(watched, stroke(cancelled: true), visit: day, at: 2)
-    watched.witnessed(.init(before: 5), at: "window", visit: day, contact: 3, lost: true)
-    check(watched.trace.cancelled[0].witness?["window"]?.end == nil && watched.trace.visitLog?[0].witness?.count == 2, "waits for the end")
-    watched.witnessed(goesOn.result, at: "window", visit: day, contact: 3, lost: true)
-    watched.witnessed(together.result, at: "content", visit: day, contact: 3, lost: true)
-    watched.save(waiting: true)
-    let reread = try JSONDecoder().decode(PencilTrace.self, from: Data(contentsOf: folder.appendingPathComponent("watched.json")))
-    check(reread.cancelled[0].witness == ["window": goesOn.result, "content": together.result], "written with the stroke")
-    check(reread.visitLog?[0].witness == ["window ended": 1, "content missed": 1, "window ended after cancel": 1, "content cancelled after cancel": 1], "how contacts ended")
+    // What the build with passive recognizers wrote is kept.
+    let watchedURL = folder.appendingPathComponent("watched.json")
+    var watched = PencilTrace()
+    watched.visits = 1
+    watched.visitLog = [.init(number: 1, launch: 1, defers: false, witness: ["window ended after cancel": 1])]
+    watched.add(.init(reason: "cancelled", launch: 1, visit: 1, start: probe().start, stroke: stroke(cancelled: true), direct: .init(),
+                      recognizersAtStart: [], recognizersAtEnd: [], firstSamples: [], previous: [],
+                      witness: ["window": .init(before: 8, after: 28, afterMS: 129, afterLength: 30.16, end: "ended", endMS: 129)]))
+    try watched.encoded().write(to: watchedURL)
+    let later = PencilTraceRecorder(url: watchedURL)
+    check(later.opened() == 2 && later.trace.cancelled == watched.cancelled && later.trace.visitLog?[0] == watched.visitLog?[0], "witnesses kept")
 
     // Records of earlier builds are continued with all they had.
     var old = try JSONSerialization.jsonObject(with: Data(contentsOf: turns)) as! [String: Any]

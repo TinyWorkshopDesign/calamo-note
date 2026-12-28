@@ -865,18 +865,9 @@ asked on every other visit: strokes were cancelled as well, so later ones never 
 
 ##### Contacts that go on after a cancellation
 
-Two passive recognizers (`Canvas/PencilWitness.swift`) watch the Pencil: one on the view that
-draws, one on the window, where the system recognizer is. They never recognize, cancel, delay
-or prevent anything. When the canvas loses a contact they tell whether it goes on for
-a recognizer.
-
-- `witness` of a cancelled stroke has what each saw: samples `before` and `after` the
-  cancellation, `afterMS` and `afterLength` up to the last one, and how it was over (`end`:
-  `ended` with the Pencil lifted, `cancelled`, `reset` by UIKit, `replaced` by another
-  contact) and when (`endMS`, from the cancellation). Without `end` it was not over when the file was written.
-- `witness` of a visit counts how the contacts ended for each. `missed` or `late` ones among
-  the normal strokes would mean that the recognizer cannot be trusted. Visits without it are from
-  builds without recognizers, which might themselves change what the system does: compare how
-  often strokes are cancelled.
+One build had two passive recognizers, on the view that draws and on the window, to see whether a
+contact cancelled for the canvas goes on for them. `witness` is what they saw: samples before and
+after, for how long and how far, how it ended, and in a visit how many ended how. All three
+cancelled contacts went on for both until the Pencil was lifted.
 
 Check the record on the Mac with `scripts/test-pencil-trace.sh`.
