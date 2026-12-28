@@ -41,7 +41,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Canvas/Exporter.swift` | pages as PDF or PNG |
 | `QuickLook/` | the extensions that draw icons and previews of notebooks in Finder and Files |
 | `Notation/UI/Theme.swift` | the themes and their colors, and the choice of one |
-| `Notation/UI/ToolDock.swift` | the bar of the tools, that attaches to the four sides |
+| `Notation/UI/ToolDock.swift`, `Notation/UI/ToolPicker.swift` | the bar of the tools, that attaches to the four sides; the choice made by holding one |
 | `Notation/UI/PagesRail.swift`, `Notation/UI/CoverEditor.swift` | the cover and the pages beside the canvas, and the cover being changed |
 | `Notation/UI/LastPages.swift` | the page to go on writing from, and the pictures of pages in the library |
 | `Notation/Assets.xcassets` | written by `scripts/sync-apple-art.py` (icon, tools, folders, cover of Leonardo) and `scripts/render-app-icons.swift` (the other icons): do not edit by hand |
@@ -370,6 +370,13 @@ for Calamo Note alone in the system settings.
 - Tap the selected tool to open its options under the tools: colors, three
   sizes, type and line. They close when you write, scroll or tap on the page, or
   tap the tool again. Tap a selected color or size to change it.
+- After the tools, on every side, two small controls show the color and the line in use. Each opens
+  only its part of the options, and closes it: the colors, or the sizes and the types of line.
+- Hold a tool to choose its type in one movement, with the Pencil or a finger
+  (`UI/ToolPicker.swift`): slide without lifting, what is under the tip is marked, lift to choose
+  it. Lifted anywhere else nothing changes; lifted on the tool itself the list stays, for a tap.
+  One recognizer on the tool follows the touch to its end, and the list covers the notebook, so the
+  canvas gets none of it. On the Mac it is a menu.
 - The page number appears at the bottom for a moment when the page changes.
 - In dark mode the surroundings of the pages are dark; paper keeps its color.
 
@@ -390,7 +397,7 @@ for Calamo Note alone in the system settings.
 - `isPhone` (`Core/Platform.swift`) is only for what depends on the device.
 - The iPhone Duo keeps its own bars in a strip at one side. Commands go there as items of
   the system's toolbar, so the page has the whole height. Closed and upright, the strip has
-  the tools too: tap the one in use for its options.
+  the tools too: tap the one in use for its options (these are the system's: they can not be held).
 - Half open like a laptop, the iPhone Duo has the page above the fold and a closer view of
   it below, to write on. A frame above shows which part that is: tap or drag to move it.
   While a text is written the canvas goes above and the keyboard below. Half open like a

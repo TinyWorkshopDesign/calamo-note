@@ -1341,32 +1341,12 @@
         }
       }
     },
-    "Circle something to select it" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cerchia qualcosa per selezionarlo"
-          }
-        }
-      }
-    },
     "Clear" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cancella"
-          }
-        }
-      }
-    },
-    "Click or drag to select" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fai clic o trascina per selezionare"
           }
         }
       }
