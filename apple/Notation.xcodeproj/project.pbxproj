@@ -167,6 +167,7 @@
 		FC2C4E057945A21E7619941A /* FileDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 973DAE054CEB3166BE5A048B /* FileDrop.swift */; };
 		FCE787EC32505D29FC1B7DDA /* DocumentSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA89B84886DBB77809A49677 /* DocumentSearch.swift */; };
 		FD94726C9D85E87A64B5346F /* LeavingWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BE409FE899D327134473C9F /* LeavingWatch.swift */; };
+		FE134AEFF1FFE49F9281F8F3 /* ContactSamples.swift in Sources */ = {isa = PBXBuildFile; fileRef = 235FC2F60D10847A4CA6632B /* ContactSamples.swift */; };
 		FE4576525DA15612D2862708 /* PdfAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327C07274A4E78950812FDB0 /* PdfAssets.swift */; };
 /* End PBXBuildFile section */
 
@@ -264,6 +265,7 @@
 		18F039298EB1D8D6B0754EAC /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		1E654007D8542F2DDB2D4043 /* design.tinyworkshop.notation.search.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = design.tinyworkshop.notation.search.plist; sourceTree = "<group>"; };
 		1E8C00953DD724DB11850BA3 /* ToolState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolState.swift; sourceTree = "<group>"; };
+		235FC2F60D10847A4CA6632B /* ContactSamples.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactSamples.swift; sourceTree = "<group>"; };
 		24F95DC77E25551E946965FA /* ThumbnailProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailProvider.swift; sourceTree = "<group>"; };
 		26647049B7DA1F187598252C /* NotationThumbnails.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotationThumbnails.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		268D63E2786F1850E0EFFFFB /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
@@ -361,6 +363,7 @@
 			children = (
 				809991C3AA94023C183E9184 /* AppFont.swift */,
 				37936481B29B6907D863AE8D /* CanvasView.swift */,
+				235FC2F60D10847A4CA6632B /* ContactSamples.swift */,
 				AB5F3209331BC80AE0FCACF0 /* Covers.swift */,
 				4EC26550A1F6A7D4B6F16F24 /* DocumentPages.swift */,
 				38931A5D4BF324735E12D52F /* Exporter.swift */,
@@ -757,6 +760,7 @@
 				0BA0DCC1805FE4E874DB1C34 /* AssistantServer.swift in Sources */,
 				28E259FBEBB9C189BC7E78CC /* AssistantSettings.swift in Sources */,
 				D0D570F45A6179CD5151F255 /* CanvasView.swift in Sources */,
+				FE134AEFF1FFE49F9281F8F3 /* ContactSamples.swift in Sources */,
 				E7EF20874893F38229E95B34 /* CoreNotebook.swift in Sources */,
 				301599EFB0DC7EFBA1690CC4 /* CoreVault.swift in Sources */,
 				B9FA2D38FE86A9BC763C8932 /* CoverEditor.swift in Sources */,

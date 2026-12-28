@@ -22,6 +22,8 @@ struct PencilTrace: Codable {
         /// First hover callback after touch-down, if one came during the contact.
         var hoverMS: Int?
         var cancelled = false, snapped = false, direct = false
+        /// Samples of earlier contacts that came with it and were not drawn. nil in older records.
+        var stale: Int?
 
         /// Why it is kept in full; nil for a normal stroke.
         var reason: String? {
@@ -161,6 +163,7 @@ struct PencilProbe {
     let start: PencilTrace.Start
     let recognizers: [String]
     var direct = PencilTrace.Direct()
+    var stale = 0
     private(set) var firstSamples: [[Int]] = []
     private(set) var earlyLength = 0.0
     private var first: (x: Double, y: Double, time: TimeInterval)?

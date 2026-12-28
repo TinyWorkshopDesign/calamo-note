@@ -815,4 +815,8 @@ Copy it with the command above and this `--source`, quoted for the space.
   app, incidents at once. An unreadable file is set aside as
   `PencilTrace.unreadable.json`.
 
+- `stale` counts samples of earlier contacts that came with a stroke and were left
+  out (`Canvas/ContactSamples.swift`, checked by `scripts/test-contact-samples.sh`).
+  Records without it are from builds that drew them.
+
 Check the record on the Mac with `scripts/test-pencil-trace.sh`.
