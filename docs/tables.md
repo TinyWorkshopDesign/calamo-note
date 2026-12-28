@@ -162,8 +162,8 @@ Both only produce text, which goes through the same `set_cells` as the keyboard:
   lays the words out in rows and columns, and shows them to be checked before they are written.
 
 Where there is neither, as on Linux, cells are typed: there `desktop/src/tables.rs` draws what
-`Notebook::tables` gives, under the ink, with the same colors and sizes as `TableEditor.swift`. A device with them leaves plain numbers and
-text for the others.
+`Notebook::tables` gives, under the ink, with the same colors and sizes as `TableEditor.swift`.
+A device with them leaves plain numbers and text for the others.
 
 ## In secure notebooks
 
