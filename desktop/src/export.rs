@@ -6,6 +6,7 @@ use crate::canvas::Canvas;
 use crate::fonts::FontBook;
 use crate::gfx::{Draw, Gfx, Place};
 use crate::pdf;
+use crate::tables::{self, Colors, Piece, Table};
 use crate::texts;
 use krilla::color::rgb;
 use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
@@ -13,7 +14,7 @@ use krilla::image::Image;
 use krilla::metadata::Metadata;
 use krilla::num::NormalizedF32;
 use krilla::page::PageSettings;
-use krilla::paint::{Fill, FillRule};
+use krilla::paint::{Fill, FillRule, Stroke};
 use krilla::pdf::PdfDocument;
 use krilla::surface::Surface;
 use krilla::text::{Font, TextDirection};
@@ -44,6 +45,8 @@ fn document_page(documents: &mut Documents, dir: &std::path::Path, asset: &str, 
 pub fn document(c: &mut Canvas, gfx: &mut Gfx, ctx: &egui::Context, fonts: &mut FontBook, pages: &[usize]) -> Result<Vec<u8>, String> {
     // Selected strokes are not in the meshes of their page.
     c.clear_selection();
+    // Tables as they are, with what was being written in them.
+    c.close_table();
     let mut doc = Document::new();
     doc.set_metadata(Metadata::new().title(c.title.clone()).creator("Calamo Note".into()));
     let mut documents = Documents::new();
@@ -61,6 +64,8 @@ pub fn document(c: &mut Canvas, gfx: &mut Gfx, ctx: &egui::Context, fonts: &mut 
         let mut p = doc.start_page_with(PageSettings::new(size));
         let mut surface = p.surface();
         let place = Place { scale: k, x: 0.0, y: 0.0 };
+        let tables: Vec<Arc<Table>> = c.page_tables(i).collect();
+        let is_one = page.texts.is_empty() && tables.is_empty();
         let ink = (page.stroke_count > 0).then(|| c.page_mesh(&page.id, gfx)).flatten();
         if let Some((d, natural, index)) = background {
             fill_rect(&mut surface, [0.0, 0.0, paper.0, paper.1], page.paper.color);
@@ -71,17 +76,20 @@ pub fn document(c: &mut Canvas, gfx: &mut Gfx, ctx: &egui::Context, fonts: &mut 
         } else {
             let paper_mesh = gfx.upload(&mesh::paper_mesh(page.template, &page.paper));
             let mut draws: Vec<Draw> = paper_mesh.into_iter().map(|mesh| Draw { mesh, place, ink: false, clip: None }).collect();
-            // Without text, paper and ink are one picture.
-            if page.texts.is_empty() {
+            // Without text and tables, paper and ink are one picture.
+            if is_one {
                 draws.extend(ink.clone().map(|mesh| Draw { mesh, place, ink: true, clip: None }));
             }
             let picture = gfx.draw_picture(pixels, &draws, false)?;
             surface.draw_image(Image::from_rgba8(picture, pixels.0, pixels.1), size);
-            if page.texts.is_empty() {
+            if is_one {
                 surface.finish();
                 p.finish();
                 continue;
             }
+        }
+        for t in &tables {
+            draw_table(&mut surface, t, page.paper.color, ctx, fonts, &mut faces);
         }
         for t in &page.texts {
             draw_text(&mut surface, t, ctx, fonts, &mut faces);
@@ -130,6 +138,81 @@ fn fill_rect(surface: &mut Surface, r: [f32; 4], color: Color) {
     }
 }
 
+/// A table with lines and fills that stay sharp, and text that stays text.
+fn draw_table(surface: &mut Surface, t: &Table, paper: Color, ctx: &egui::Context, fonts: &mut FontBook, faces: &mut HashMap<(String, bool), Option<Font>>) {
+    let color = |c: egui::Color32| {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        Color(u32::from_be_bytes([r, g, b, a]))
+    };
+    let everything = t.on_page(t.outline(true)).expand(100.0);
+    // Letters are laid out large, for their widths not to be rounded much.
+    let k = 4.0;
+    let pieces = tables::pieces(t, &Colors::on(paper), Default::default(), everything, k, &mut |job| ctx.fonts_mut(|f| f.layout_job(job)));
+    surface.push_transform(&Transform::from_translate(t.origin.0, t.origin.1));
+    surface.push_transform(&Transform::from_rotate(t.angle.to_degrees()));
+    for piece in pieces {
+        match piece {
+            Piece::Fill(r, c, radii) => {
+                if let Some(path) = rounded(r, radii) {
+                    surface.set_fill(Some(fill(color(c))));
+                    surface.set_stroke(None);
+                    surface.draw_path(&path);
+                }
+            }
+            Piece::Line(a, b, width, c) => {
+                let r = egui::Rect::from_two_pos(a, b);
+                let r = if (a.y - b.y).abs() < (a.x - b.x).abs() { r.expand2(egui::vec2(0.0, width / 2.0)) } else { r.expand2(egui::vec2(width / 2.0, 0.0)) };
+                fill_rect(surface, [r.left(), r.top(), r.width(), r.height()], color(c));
+            }
+            Piece::Border(r, round, width, c) => {
+                if let Some(path) = rounded(r, [round; 4]) {
+                    surface.set_fill(None);
+                    surface.set_stroke(Some(Stroke { paint: fill(color(c)).paint, width, ..Default::default() }));
+                    surface.draw_path(&path);
+                    surface.set_stroke(None);
+                }
+            }
+            Piece::Text { at, galley, bold, size, color: c, .. } => {
+                let Some(face) = faces.entry((String::new(), bold)).or_insert_with(|| face(fonts, "", bold)).clone() else { continue };
+                surface.set_fill(Some(fill(color(c))));
+                for row in &galley.rows {
+                    let text: String = row.row.glyphs.iter().map(|g| g.chr).collect();
+                    let Some(first) = row.row.glyphs.first().filter(|_| !text.trim().is_empty()) else { continue };
+                    let p = at + (row.pos.to_vec2() + first.pos.to_vec2()) / k;
+                    surface.draw_text(Point::from_xy(p.x, p.y), face.clone(), size, &text, false, TextDirection::Auto);
+                }
+            }
+        }
+    }
+    surface.pop();
+    surface.pop();
+}
+
+/// With round corners: top left, top right, bottom right, bottom left.
+fn rounded(r: egui::Rect, radii: [f32; 4]) -> Option<krilla::geom::Path> {
+    // Of a quarter of a circle, for a curve.
+    const ROUND: f32 = 0.5523;
+    let mut path = PathBuilder::new();
+    let corners = [(r.left_top(), (0.0, 1.0), (1.0, 0.0)), (r.right_top(), (-1.0, 0.0), (0.0, 1.0)), (r.right_bottom(), (0.0, -1.0), (-1.0, 0.0)), (r.left_bottom(), (1.0, 0.0), (0.0, -1.0))];
+    for (i, ((p, from, to), q)) in corners.into_iter().zip(radii).enumerate() {
+        let at = |d: (f32, f32), by: f32| (p.x + d.0 * by, p.y + d.1 * by);
+        let (a, b) = (at(from, q), at(to, q));
+        if i == 0 { path.move_to(a.0, a.1) } else { path.line_to(a.0, a.1) }
+        if q > 0.0 {
+            let (c, d) = (at(from, q * (1.0 - ROUND)), at(to, q * (1.0 - ROUND)));
+            path.cubic_to(c.0, c.1, d.0, d.1, b.0, b.1);
+        }
+    }
+    path.close();
+    path.finish()
+}
+
+fn face(fonts: &mut FontBook, font: &str, bold: bool) -> Option<Font> {
+    let data = fonts.face_of_text(font, bold)?;
+    let bytes: Data = data.font.clone().into();
+    Font::new(bytes, data.index)
+}
+
 /// A text box as text: laid out as on the screen, each piece of a line that looks
 /// the same written with its font.
 fn draw_text(surface: &mut Surface, t: &TextBox, ctx: &egui::Context, fonts: &mut FontBook, faces: &mut HashMap<(String, bool), Option<Font>>) {
@@ -171,11 +254,7 @@ fn draw_text(surface: &mut Surface, t: &TextBox, ctx: &egui::Context, fonts: &mu
             let bold = r.bold.unwrap_or(c.bold);
             let Some(face) = faces
                 .entry((font.clone(), bold))
-                .or_insert_with(|| {
-                    let data = fonts.face_of_text(&font, bold)?;
-                    let bytes: Data = data.font.clone().into();
-                    Font::new(bytes, data.index)
-                })
+                .or_insert_with(|| face(fonts, &font, bold))
                 .clone()
             else {
                 continue;

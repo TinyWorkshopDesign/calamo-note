@@ -43,6 +43,11 @@ struct NotebookView: View {
     /// Closed and upright, there is room for the tools too in the bar at the side: the page
     /// has all of the height.
     private var hasToolsAtSide: Bool { usesSystemBar && barEdge != nil && widthClass == .compact && heightClass == .regular }
+    /// Choosing the size of a new table, from a menu that has no room for it.
+    @State private var sizingTable = false
+    @State private var inserting = false
+    /// Chosen in the popover, for when it is gone.
+    @State private var afterInserting: (() -> Void)?
     @State private var customizing = false
     @StateObject private var thumbnails = PageThumbnails()
     /// The pages beside the canvas; in a narrow window, a line of them that a choice closes.
@@ -180,20 +185,31 @@ struct NotebookView: View {
         }
     }
 
+    /// The bar of a cell stands on the keyboard of the app.
+    @State private var isBarOnKeys = false
+    @State private var keysTop: CGFloat?
+
     private var screen: some View {
         GeometryReader { geo in
             // Half open like a laptop: the page above, the canvas to write on below; when a text is
             // written the keyboard goes there, and the canvas above.
-            let fold = geo.laptopFold, isDesk = fold != nil && !canvas.isWriting
+            let fold = geo.laptopFold, isDesk = fold != nil && !canvas.isWriting && !canvas.table.isTyping
             // The tools stay away from the folds of an iPhone Duo, or are in the bar of the system.
-            let hasDock = !hasToolsAtSide && fold == nil && !(usesSystemBar && geo.foldX != nil)
+            let hasTools = !hasToolsAtSide && fold == nil && !(usesSystemBar && geo.foldX != nil)
+            // On an iPhone the keyboard of a cell leaves no room for them.
+            let isTight = isPhone && canvas.table.isTyping, hasDock = hasTools && !isTight
             let room = Self.room(geo.size), edge = dock(room).wrappedValue
             let rail = hasRail(room) ? PagesRail.width : 0
             let isStrip = hasStrip(room)
             let covered = usesSystemBar ? BarMetrics.top + (hasDock || hasToolsAtSide ? 0 : BarMetrics.row)
                 : BarMetrics.header(geo.size) + (isStrip ? PagesRail.height : 0)
+            let isJoined = isBarOnKeys && canvas.table != .none
+            // Zero, but for when the view does not make room for the keyboard: it happens while the device is turned.
+            let lift = isJoined ? max(0, geo.frame(in: .global).maxY - (keysTop ?? .infinity)) : 0
+            let tableBar = canvas.table == .none ? 0 : isJoined ? TableBar.joinedHeight : TableBar.height
+            let tableAtTop = !isPhone && hasDock && edge.isVertical && !isJoined
             let inset = (isDesk ? 0 : geo.safeAreaInsets.top) + covered + (searching ? BarMetrics.search : 0)
-                + (hasDock ? edge.insets.top : 0) + (showsTitle(room) ? BarMetrics.title : 0)
+                + (hasDock ? edge.insets.top : 0) + (showsTitle(room) ? BarMetrics.title : 0) + (tableAtTop ? tableBar : 0)
             ZStack(alignment: .top) {
                 if let fold {
                     Rectangle().fill(.theme(\.desk)).ignoresSafeArea()
@@ -204,12 +220,13 @@ struct NotebookView: View {
                     }
                 }
                 CanvasRepresentable(session: session, tools: tools, controller: canvas, topInset: inset,
-                                    toolInsets: hasDock ? toolInsets(edge) : .zero, title: showsTitle(room) ? title : "",
+                                    toolInsets: toolInsets(hasDock ? edge : nil, tableBar: tableAtTop ? 0 : tableBar), title: showsTitle(room) ? title : "",
                                     titleFont: palette.titleFont(fonts.interface).font(size: 22, weight: .semibold), palette: palette, showsRuler: tools.showsRuler,
                                     shownPage: $shownPage, scrollRequest: $scrollRequest,
                                     onPencilGesture: handlePencil, onFinishedErasing: finishedErasing, onTitle: rename)
                     .onDrop(of: FileDrop.pages, delegate: PageDrop(page: { canvas.canvas?.page(near: $0) }, target: $dropPage, insert: insertDropped))
                     .overlay { SelectionMenu(controller: canvas, tools: tools, top: inset) }
+                    .overlay { TableErrorCard(tables: tools.tables, top: inset) }
                     .overlay { floatingPalette(top: isDesk ? 0 : inset) }
                     .padding(.top, isDesk ? geo.safeAreaInsets.top + (fold?.maxY ?? 0) : 0)
                     .frame(maxHeight: isDesk ? nil : fold.map { geo.safeAreaInsets.top + $0.minY }, alignment: .top)
@@ -227,18 +244,21 @@ struct NotebookView: View {
                         if rail > 0 { pagesRail(.vertical) }
                         VStack(spacing: 0) {
                             if isStrip { pagesRail(.horizontal) }
-                            page(geo, room: room, hasDock: hasDock, isDesk: isDesk)
+                            page(geo, room: room, hasDock: hasDock, isDesk: isDesk, isTight: isTight, tableAtTop: tableAtTop, rail: rail, isJoined: isJoined, lift: lift)
                         }
                     }
                 }
             }
             .onChange(of: room, initial: true) { dockRoom = room }
+            .onReceive(tools.tables.$isJoined) { isBarOnKeys = $0 }
+            .onReceive(tools.tables.$keysTop) { keysTop = $0 }
         }
         .overlay { if !isMac { ToolPickerOverlay(picker: tools.picker) } }
         // Cleared: the next search starts from the page now in view.
         .onChange(of: search.query) { if search.query.isEmpty { search.startPage = shownPage } }
         .onChange(of: pages.map(\.background)) { search.pagesChanged() }
         .onChange(of: pages.map(\.texts)) { search.pagesChanged() }
+        .onChange(of: pages.map(\.tablesRevision)) { search.pagesChanged() }
         .onChange(of: search.hits) { canvas.canvas?.showSearch(search.hits, current: search.current) }
         .onChange(of: search.current) {
             canvas.canvas?.showSearch(search.hits, current: search.current)
@@ -408,6 +428,25 @@ struct NotebookView: View {
                     try? await canvas.canvas?.simulateFormatting(selects: how == "selected").write(to: file, atomically: true, encoding: .utf8)
                 }
                 if d.integer(forKey: "testTextMenu") > 0 { canvas.canvas?.simulateTextMenu(d.integer(forKey: "testTextMenu")) }
+                // `-testTables all|error|large` adds tables with invented data (once); `-testCell <Table!B2>`
+                // takes a cell, `-testDraft <text>` types in it, `-testKeyboard NO` without the keyboard, `-testByHand YES` as with the Pencil;
+                // `-testTableSteps YES` writes in tables of its own, and says what went wrong, also in tables.txt in the caches folder.
+                if let which = d.string(forKey: "testTables") { canvas.canvas?.addSampleTables(which) }
+                if let cell = d.string(forKey: "testCell") {
+                    try? await Task.sleep(for: .seconds(0.5))
+                    canvas.canvas?.openSample(cell, typing: d.string(forKey: "testDraft"), keyboard: d.object(forKey: "testKeyboard") == nil || d.bool(forKey: "testKeyboard"))
+                }
+                if d.bool(forKey: "testTableSteps") {
+                    try? await Task.sleep(for: .seconds(0.5))
+                    let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("tables.txt")
+                    let result = await canvas.canvas?.tableSteps() ?? "no canvas"
+                    try? result.write(to: file, atomically: true, encoding: .utf8)
+                    // For who started the app and reads what it says.
+                    print("tables: \(result)\ntables: end")
+                    fflush(stdout)
+                }
+                // `-showInsert YES` opens the list of the plus, `-showInsert size` the choice of the size from the menu.
+                if d.string(forKey: "showInsert") == "size" { sizingTable = true } else if d.bool(forKey: "showInsert") { inserting = true }
                 // `-testSearch <text>` searches the documents and the text boxes.
                 if let q = d.string(forKey: "testSearch") {
                     try? await Task.sleep(for: .seconds(1))
@@ -461,6 +500,12 @@ struct NotebookView: View {
             }
         }
         .sheet(isPresented: $customizing) { ToolboxEditor(tools: tools) }
+        .sheet(isPresented: $sizingTable) {
+            TableSizeSheet { rows, columns in
+                sizingTable = false
+                insertTable(rows: rows, columns: columns)
+            }
+        }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
@@ -653,12 +698,23 @@ struct NotebookView: View {
     /// Above the first page, where the header has no room for it (or the window has it, on the Mac).
     private func showsTitle(_ room: DockEdge.Room) -> Bool { usesSystemBar || room != .regular || isMac }
 
-    private func toolInsets(_ edge: DockEdge) -> UIEdgeInsets {
-        var out = edge.insets
+    /// `edge`: of the tools, if they are over the page. `tableBar`: of the bar of the table in use, at the bottom.
+    private func toolInsets(_ edge: DockEdge?, tableBar: CGFloat) -> UIEdgeInsets {
+        var out = edge?.insets ?? .zero
         out.top = 0
-        // Those of a text are at the bottom then.
-        if edge.isVertical, tools.kind == .text, tools.hasOptions { out.bottom = DockEdge.thickness }
+        // Those of a text or a table are at the bottom then.
+        if let edge, edge.isVertical, tools.showsWideOptions { out.bottom = DockEdge.thickness }
+        out.bottom += tableBar
+        // The options of a table do not close.
+        if edge == .bottom, tableBar > 0, tools.kind == .table, tools.hasOptions { out.bottom += BarMetrics.row }
         return out
+    }
+
+    /// Height of the tools under what stands at the bottom of the page.
+    private func toolsBelow(_ edge: DockEdge?) -> CGFloat {
+        guard let edge else { return 0 }
+        if edge == .bottom { return DockEdge.thickness + (tools.kind == .table && tools.hasOptions ? BarMetrics.row : 0) }
+        return edge.isVertical && tools.showsWideOptions ? DockEdge.thickness : 0
     }
 
     private func pagesRail(_ axis: Axis) -> some View {
@@ -667,7 +723,7 @@ struct NotebookView: View {
     }
 
     /// Over the page: the tools and the search, or the cover in its place.
-    private func page(_ geo: GeometryProxy, room: DockEdge.Room, hasDock: Bool, isDesk: Bool) -> some View {
+    private func page(_ geo: GeometryProxy, room: DockEdge.Room, hasDock: Bool, isDesk: Bool, isTight: Bool, tableAtTop: Bool, rail: CGFloat, isJoined: Bool, lift: CGFloat) -> some View {
         ZStack(alignment: .top) {
             if let edit = coverEdit {
                 CoverEditor(session: session, thumbnails: thumbnails, edit: Binding(get: { coverEdit ?? edit }, set: { coverEdit = $0 })) {
@@ -677,11 +733,12 @@ struct NotebookView: View {
                 }
             } else {
                 VStack(spacing: BarMetrics.spacing) {
-                    if !hasDock, !hasToolsAtSide || tools.hasOptions { toolsOnly(geo, isDesk: isDesk) }
+                    if !hasDock, !isTight, !hasToolsAtSide || tools.hasOptions { toolsOnly(geo, isDesk: isDesk) }
                     if searching {
                         SearchBar(search: search, pageNumber: { id in pages.firstIndex { $0.id == id }.map { $0 + 1 } },
                                   startsTyping: search.query.isEmpty, onClose: endSearch)
                     }
+                    if tableAtTop, canvas.table != .none { Color.clear.frame(height: TableBar.height - TableBar.gap).padding(.top, 8) }
                     if hasDock {
                         ToolDock(tools: tools, edge: dock(room), scale: { canvas.canvas?.fitScale ?? 1.3 }, resumeTyping: { canvas.canvas?.resumeTyping() })
                             .padding(.horizontal, -12)
@@ -689,15 +746,30 @@ struct NotebookView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, hasDock ? (searching ? 6 : 0) : BarMetrics.top + (isDesk ? geo.laptopFold?.maxY ?? 0 : 0))
-                .frame(maxHeight: .infinity, alignment: .top)
+                // The tools at the bottom stand on the bar, when this is on the keyboard.
+                .padding(.bottom, isJoined ? TableBar.joinedHeight + lift : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .overlay(alignment: .bottom) {
-                    let above = hasDock && dock(room).wrappedValue == .bottom ? DockEdge.thickness : 0
+                    let above = toolsBelow(hasDock ? dock(room).wrappedValue : nil)
                     VStack(spacing: 10) {
                         if isPhone { FingerHint() }
                         // The header says it already.
-                        if showsTitle(room), !isMac { PageIndicator(page: shownPage, count: pages.count) { showingPages = true } }
+                        if showsTitle(room), !isMac, canvas.table == .none { PageIndicator(page: shownPage, count: pages.count) { showingPages = true } }
+                        if canvas.table != .none, !tableAtTop { Color.clear.frame(height: isJoined ? TableBar.joinedHeight : TableBar.height - TableBar.gap) }
                     }
                     .padding(.bottom, 8 + above)
+                    .allowsHitTesting(canvas.table == .none)
+                }
+                // One view wherever it is: made again it would lose the keyboard.
+                .overlay(alignment: tableAtTop ? .top : .bottom) {
+                    let above = toolsBelow(hasDock ? dock(room).wrappedValue : nil)
+                    if canvas.table != .none {
+                        TableBar(tables: tools.tables)
+                            .padding(.horizontal, isJoined ? 0 : isPhone ? 8 : 16)
+                            .padding(.leading, isJoined ? -rail : 0)
+                            .padding(.top, tableAtTop ? 8 + (searching ? 6 + BarMetrics.search : 0) : 0)
+                            .padding(.bottom, isJoined ? lift : tableAtTop ? 0 : TableBar.gap + above)
+                    }
                 }
             }
         }
@@ -811,8 +883,28 @@ struct NotebookView: View {
     }
 
     private var insertMenu: some View {
-        Menu { insertItems } label: { BarIcon(symbol: "plus.circle") }
+        Button { inserting = true } label: { BarIcon(symbol: "plus.circle") }
             .accessibilityLabel("Insert")
+            .popover(isPresented: $inserting) {
+                InsertList(preview: { canvas.canvas?.previewTable(rows: $0, columns: $1) },
+                           items: [InsertList.Item(title: loc("Add Page After"), symbol: "doc.badge.plus", run: addPage),
+                                   InsertList.Item(title: loc("Insert PDF…"), symbol: "doc.richtext") { importingPDF = true }]
+                               + (DocumentCamera.isSupported ? [InsertList.Item(title: loc("Scan Pages…"), symbol: "doc.viewfinder") { scanning = true }] : [])) { rows, columns in
+                    insertTable(rows: rows, columns: columns)
+                } choose: { action in
+                    afterInserting = action
+                    inserting = false
+                }
+                .onDisappear {
+                    canvas.canvas?.previewTable(rows: 0, columns: 0)
+                    afterInserting?()
+                    afterInserting = nil
+                }
+            }
+    }
+
+    private func insertTable(rows: Int, columns: Int) {
+        leavingCover { canvas.canvas?.addTable(rows: rows, columns: columns) }
     }
 
     @ViewBuilder
@@ -831,6 +923,11 @@ struct NotebookView: View {
             } label: {
                 Label("Scan Pages…", systemImage: "doc.viewfinder")
             }
+        }
+        Button {
+            sizingTable = true
+        } label: {
+            Label("Table…", systemImage: "tablecells")
         }
     }
 
@@ -1009,7 +1106,7 @@ struct ToolPalette: View {
                     .accessibilityLabel("Color \(i + 1)")
                 }
             }
-            if tools.kind != .lasso, tools.kind != .select {
+            if tools.kind != .lasso, tools.kind != .table, tools.kind != .select {
                 SizeSlider(tools: tools)
             }
         }
@@ -1032,7 +1129,9 @@ struct ToolPalette: View {
                     Capsule().fill(Color(rgba: slot.color | 0xFF)).frame(width: 14, height: 3).offset(y: 2)
                 }
             }
-        if !isMac, slot.kind != .text || !selected {
+        if slot.kind == .table, selected {
+            icon.accessibilityLabel(slot.title).accessibilityAddTraits(.isSelected)
+        } else if !isMac, slot.kind != .text || !selected {
             icon
                 .overlay {
                     ToolTouches(picker: tools.picker) { button in
@@ -1121,7 +1220,7 @@ struct SlotStyleItems: View {
             TextFormatItems(items: TextFormatMenu.items(look)) { format in
                 if slot.id == tools.selectedID { tools.format(format) } else { tools.format(format, on: look.turnsOn(format), slot: slot) }
             }
-        case .pencil, .lasso, .select:
+        case .pencil, .lasso, .table, .select:
             EmptyView()
         }
     }
@@ -1184,7 +1283,7 @@ struct ToolboxEditor: View {
                             if slot.hasColor {
                                 Circle().fill(Color(rgba: slot.color | 0xFF)).frame(width: 16, height: 16)
                             }
-                            if slot.kind != .lasso {
+                            if slot.kind != .lasso, slot.kind != .table {
                                 Text(verbatim: "\(decimal(slot.width)) pt")
                                     .appFont(.caption1, digits: true)
                                     .foregroundStyle(.secondary)
@@ -1210,6 +1309,7 @@ struct ToolboxEditor: View {
                         Button("Eraser") { tools.add(.eraser) }
                         Button("Lasso") { tools.add(.lasso) }
                         Button("Text") { tools.add(.text) }
+                        Button("Table") { tools.add(.table) }
                         Divider()
                         Button("Reset to Default", role: .destructive) { tools.resetToolbox() }
                     } label: {
@@ -1308,6 +1408,23 @@ struct CanvasRepresentable: UIViewRepresentable {
             selectsAfterText = parent.tools.kind == .text
         }
 
+        /// The tool in use before a table was opened with another one: it comes back afterwards.
+        private var leavesTable = false
+
+        func canvasViewWillOpenTable(_ canvas: CanvasView) {
+            guard parent.tools.kind != .table else { return }
+            parent.tools.select(.table)
+            leavesTable = true
+        }
+
+        func canvasView(_ canvas: CanvasView, tableChanged state: TableState) {
+            if parent.controller.table != state { parent.controller.table = state }
+            if parent.tools.takesCells != (state == .formula) { parent.tools.takesCells = state == .formula }
+            guard state == .none, leavesTable else { return }
+            leavesTable = false
+            DispatchQueue.main.async { [tools = parent.tools] in if tools.kind == .table, !tools.tables.isOpen { tools.switchToPrevious() } }
+        }
+
         func canvasViewDidFinishErasing(_ canvas: CanvasView) {
             parent.onFinishedErasing()
         }
@@ -1321,6 +1438,7 @@ struct CanvasRepresentable: UIViewRepresentable {
         dress(canvas)
         let tools = self.tools
         canvas.currentTool = { tools.selection }
+        canvas.tables = tools.tables
         canvas.attach(session)
         controller.canvas = canvas
         // Leaving the lasso drops the selection.
@@ -1330,6 +1448,7 @@ struct CanvasRepresentable: UIViewRepresentable {
                 controller?.pasteOffer = nil
             }
             if kind != .text { canvas?.finishText() }
+            if kind != .table { canvas?.tables?.close() }
             canvas?.setNeedsRender()
             // Published before it changes.
             DispatchQueue.main.async { canvas?.settingsChanged() }
@@ -1351,6 +1470,7 @@ struct CanvasRepresentable: UIViewRepresentable {
         canvas.deskColor = UIColor(rgb: palette.desk)
         canvas.titleColor = UIColor(rgb: palette.ink)
         canvas.paperTone = palette.paper
+        canvas.accent = palette.accent
         canvas.titleFont = titleFont
         canvas.title = title
         canvas.showsRuler = showsRuler
@@ -1376,6 +1496,8 @@ final class CanvasController: ObservableObject {
     @Published var pasteOffer: CGPoint?
     /// A text box is being written.
     @Published var isWriting = false
+    /// A table is in use.
+    @Published var table = TableState.none
 }
 
 /// Floating actions above a lasso selection, or a Paste button after a tap.
@@ -1416,14 +1538,16 @@ struct SelectionMenu: View {
             action(loc("Copy"), "doc.on.doc") { controller.canvas?.copySelection() }
             action(loc("Duplicate"), "plus.square.on.square") { controller.canvas?.duplicateSelection() }
             action(loc("Delete"), "trash") { controller.canvas?.deleteSelection() }
-            Divider().frame(height: 20)
-            ForEach(ToolState.defaultPenColors, id: \.self) { rgba in
-                Button {
-                    controller.canvas?.recolorSelection(rgba)
-                } label: {
-                    Circle().fill(Color(rgba: rgba)).frame(width: 20, height: 20)
+            if controller.canvas?.selectsOnlyTables != true {
+                Divider().frame(height: 20)
+                ForEach(ToolState.defaultPenColors, id: \.self) { rgba in
+                    Button {
+                        controller.canvas?.recolorSelection(rgba)
+                    } label: {
+                        Circle().fill(Color(rgba: rgba)).frame(width: 20, height: 20)
+                    }
+                    .accessibilityLabel("Recolor")
                 }
-                .accessibilityLabel("Recolor")
             }
             // Text boxes are selected.
             if let look = tools.textLook {

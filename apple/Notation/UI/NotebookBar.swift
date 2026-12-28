@@ -224,9 +224,9 @@ struct ToolPanel<Extras: View>: View {
         }
     }
 
-    /// At a side of the page. The options of a text are elsewhere (`ToolDock`).
+    /// At a side of the page. The options of a text or a table are elsewhere (`ToolDock`).
     private var column: some View {
-        let opens = tools.hasOptions && tools.kind != .text
+        let opens = tools.hasOptions && !tools.hasWideOptions
         return HStack(spacing: 0) {
             if opens, flow.optionsFirst { fittingColumn(optionColumn) }
             toolColumn
@@ -403,6 +403,8 @@ struct ToolPanel<Extras: View>: View {
         return HStack(spacing: 0) {
             if tools.kind == .text {
                 TextOptions(tools: tools, onClose: resumeTyping)
+            } else if tools.kind == .table {
+                TableOptions(tables: tools.tables)
             } else {
                 if tools.kind == .eraser { eraserMode } else if part != .line { colors }
                 if part != .colors {
@@ -415,7 +417,7 @@ struct ToolPanel<Extras: View>: View {
                 }
             }
         }
-        .padding(.horizontal, tools.kind == .text || narrow != nil ? 8 : 14)
+        .padding(.horizontal, tools.hasWideOptions || narrow != nil ? 8 : 14)
         .frame(height: BarMetrics.row)
     }
 

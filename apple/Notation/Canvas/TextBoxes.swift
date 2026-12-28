@@ -527,7 +527,7 @@ final class TextRasters {
         let pad = ([box.style.size] + box.runs.map(\.style.size)).max()! * 0.35
         let full = CGRect(x: 0, y: 0, width: max(box.size.width, used.maxX), height: used.maxY).insetBy(dx: -pad, dy: -pad)
         let wholeScale = min(scale, (Self.wholePixels / (full.width * full.height)).squareRoot())
-        if e.whole == nil || (atRest && !fits(e.whole, full, scale: wholeScale, phase: phase)) {
+        if e.whole == nil || (atRest && !Self.fits(e.whole, full, scale: wholeScale, phase: phase)) {
             e.whole = raster(e.layout, full, scale: wholeScale, phase: phase) ?? e.whole
         }
         if wholeScale > scale * 0.98 {
@@ -536,7 +536,7 @@ final class TextRasters {
             let part = full.intersection(visible)
             if part.isEmpty {
                 e.detail = nil
-            } else if !fits(e.detail, part, scale: scale, phase: phase) {
+            } else if !Self.fits(e.detail, part, scale: scale, phase: phase) {
                 e.detail = raster(e.layout, part, scale: scale, phase: phase)
             }
         } else if let d = e.detail, abs(d.scale - scale) > scale * 0.3 {
@@ -546,7 +546,7 @@ final class TextRasters {
         return [e.whole, e.detail].compactMap { $0 }
     }
 
-    private func fits(_ r: Raster?, _ rect: CGRect, scale: CGFloat, phase: CGPoint?) -> Bool {
+    static func fits(_ r: Raster?, _ rect: CGRect, scale: CGFloat, phase: CGPoint?) -> Bool {
         guard let r, abs(r.scale - scale) < scale * 0.001, r.rect.insetBy(dx: -1.5 / scale, dy: -1.5 / scale).contains(rect) else { return false }
         guard let phase else { return true }
         let x = phase.x + r.rect.minX * scale, y = phase.y + r.rect.minY * scale
@@ -554,6 +554,11 @@ final class TextRasters {
     }
 
     private func raster(_ layout: TextLayout, _ rect: CGRect, scale: CGFloat, phase: CGPoint?) -> Raster? {
+        Self.raster(rect, scale: scale, phase: phase, device: device) { _ in layout.draw() }
+    }
+
+    /// `draw`: in the points of what is drawn, also in the current UIKit context.
+    static func raster(_ rect: CGRect, scale: CGFloat, phase: CGPoint?, device: MTLDevice, draw: (CGContext) -> Void) -> Raster? {
         let o = phase ?? .zero
         let x0 = (o.x + rect.minX * scale).rounded(.down), y0 = (o.y + rect.minY * scale).rounded(.down)
         let x1 = (o.x + rect.maxX * scale).rounded(.up), y1 = (o.y + rect.maxY * scale).rounded(.up)
@@ -561,7 +566,7 @@ final class TextRasters {
         let r = CGRect(x: (x0 - o.x) / scale, y: (y0 - o.y) / scale, width: (x1 - x0) / scale, height: (y1 - y0) / scale)
         return TextDrawing.texture(region: r, width: Int(x1 - x0), height: Int(y1 - y0), device: device) { ctx in
             UIGraphicsPushContext(ctx)
-            layout.draw()
+            draw(ctx)
             UIGraphicsPopContext()
         }.map { Raster(rect: r, scale: scale, texture: $0) }
     }

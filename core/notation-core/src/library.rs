@@ -84,6 +84,6 @@ pub fn change(root: &Path, device: &str, changes: Vec<LibraryChange>) -> io::Res
         return Ok(());
     }
     let (_, clock) = read(root)?;
-    let op = Op { lamport: clock + 1, device: device.to_owned(), time: now_ms(), changes };
+    let op = Op { lamport: clock + 1, device: device.to_owned(), time: now_ms(), changes, tables: Vec::new() };
     store::append_ops_in(&root.join(LIBRARY_DIR), device, &[op])
 }

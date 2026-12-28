@@ -42,8 +42,9 @@ enum Exporter {
     }
 
     private static func draw(_ p: PageInfo, of nb: CoreNotebook, package: URL, width: Int, in rect: CGRect, _ cg: CGContext) -> Bool {
-        // Typed text stays text; the ink goes over it.
+        // Typed text and tables stay text and lines; the ink goes over them.
         let drawWriting = { () -> Bool in
+            TableDrawing.draw(p.tables, paper: p.paper.color, in: cg)
             TextDrawing.draw(p.texts, in: cg)
             // Pages without ink add no image to the file.
             if p.strokeCount > 0 {
@@ -63,7 +64,7 @@ enum Exporter {
             PdfAssets.draw(pdfPage, size: rect.size, in: cg)
             cg.restoreGState()
             return drawWriting()
-        } else if !p.texts.isEmpty, let paper = Thumbnails.shared.renderPaper(page: p, pixelWidth: width) {
+        } else if !p.texts.isEmpty || !p.tables.isEmpty, let paper = Thumbnails.shared.renderPaper(page: p, pixelWidth: width) {
             UIImage(cgImage: paper).draw(in: rect)
             return drawWriting()
         } else if let cg = Thumbnails.shared.renderCGImage(nb, page: p, package: package, pixelWidth: width) {

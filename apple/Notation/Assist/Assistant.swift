@@ -77,7 +77,7 @@ struct Assistant {
         var out: [(Int, String)] = []
         for (i, page) in nb.info.pages.enumerated() where pages.contains(i + 1) {
             if Task.isCancelled { break }
-            var parts = page.texts.map(\.text)
+            var parts = page.tables.map(\.plainText) + page.texts.map(\.text)
             if page.ink != 0, let writing = await HandwritingReader.shared.read(page, in: nb.url) {
                 let lines = writing.lines.compactMap { $0.readings.first?.text }
                 if !lines.isEmpty { parts.append(lines.joined(separator: "\n")) }
@@ -143,7 +143,7 @@ struct Assistant {
                 // Under other text, but never over what is written or printed.
                 let isFree = page.strokeCount == 0 && page.background == nil
                 var y = margin
-                if isFree, let lowest = page.texts.flatMap(\.corners).map(\.y).max() { y = max(y, lowest + 16) }
+                if isFree, let lowest = (page.texts.flatMap(\.corners) + page.tables.flatMap(\.corners)).map(\.y).max() { y = max(y, lowest + 16) }
                 func box(_ s: Substring) -> TextBoxInfo {
                     var b = TextBoxInfo(page: page.id, origin: CGPoint(x: margin, y: y), size: CGSize(width: page.paper.width - 2 * margin, height: 0),
                                         text: String(s), style: TextStyle(size: 14))

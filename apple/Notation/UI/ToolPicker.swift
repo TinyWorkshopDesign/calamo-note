@@ -119,7 +119,7 @@ final class ToolPicker: ObservableObject {
             items.append(Item(title: loc("Whole Strokes"), symbol: "scribble", isOn: !slot.eraserPartial, action: set(\.eraserPartial, false)))
         case .highlighter:
             items.append(Item(title: loc("Pressure Sensitive"), symbol: "hand.point.up.left", isOn: slot.pressure, action: set(\.pressure, !slot.pressure)))
-        case .pencil, .lasso, .select, .text:
+        case .pencil, .lasso, .select, .text, .table:
             break
         }
         if slot.kind == .pen || slot.kind == .highlighter {
