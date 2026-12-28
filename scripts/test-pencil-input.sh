@@ -35,11 +35,9 @@ wait $runner
 
 xcrun simctl install "$device" "$APP"
 caches=$(xcrun simctl get_app_container "$device" design.tinyworkshop.notation data)/Library/Caches
-# Only the libraries this test made before.
-for name in normal taken left lost ruler edge eraser undo finger; do
-  find "$caches" -maxdepth 1 -name "*pencil-$name" -exec rm -r {} +
-done
-TEST_RUNNER_STAND_LIBRARY="$work/stand.dylib" xcodebuild test-without-building -project "$work/runner/PencilInput.xcodeproj" \
+# New libraries each time, in the caches of the simulator.
+run=pencil-$(date +%s)
+TEST_RUNNER_RUN="$run" TEST_RUNNER_STAND_LIBRARY="$work/stand.dylib" xcodebuild test-without-building -project "$work/runner/PencilInput.xcodeproj" \
   -scheme Tests -destination "id=$device" -derivedDataPath "$work/runner/build" > "$work/test.log" 2>&1 \
   || { grep -E "error:" "$work/test.log"; exit 1; }
-python3 "$root/apple/Tests/PencilInput/check.py" "$caches"
+python3 "$root/apple/Tests/PencilInput/check.py" "$caches" "$run"

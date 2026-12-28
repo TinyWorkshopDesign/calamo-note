@@ -263,7 +263,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             let note = { (seen: PencilTrace.Witness?) in
                 PencilTraceRecorder.shared.witnessed(seen, at: place, visit: visit, contact: contact, lost: cancelled)
             }
-            if cancelled, witness.seen(t) != nil { witness.follow(t, change: note) } else { note(witness.seen(t)) }
+            if cancelled, witness.seen(t) != nil {
+                witness.follow(t, change: note)
+            } else {
+                // `PencilInput` may have the event before them.
+                DispatchQueue.main.async { note(witness.seen(t)) }
+            }
         }
     }
 

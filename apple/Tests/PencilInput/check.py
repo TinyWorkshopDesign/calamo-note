@@ -1,4 +1,4 @@
-"""What the notebooks of PencilInputTests were left with. The argument is the caches folder of the app."""
+"""What the notebooks of PencilInputTests were left with. The arguments are the caches folder of the app and the run."""
 import glob
 import json
 import math
@@ -8,7 +8,7 @@ import sys
 def visible(name):
     """Lengths of the strokes in view, in page points."""
     strokes, hidden = [], {}
-    for path in glob.glob(f"{sys.argv[1]}/**/*pencil-{name}/**/ops/*.jsonl", recursive=True):
+    for path in glob.glob(f"{sys.argv[1]}/**/*{sys.argv[2]}-{name}/**/ops/*.jsonl", recursive=True):
         for line in open(path):
             for change in json.loads(line)["changes"]:
                 if change["type"] == "addStroke":
