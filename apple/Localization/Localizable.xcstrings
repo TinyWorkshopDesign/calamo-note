@@ -4,16 +4,6 @@
     "" : {
       "shouldTranslate" : false
     },
-    "\"%@\" already exists." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "\"%@\" esiste già."
-          }
-        }
-      }
-    },
     "\"%@\" already exists: the two will become one." : {
       "localizations" : {
         "it" : {
@@ -24,7 +14,84 @@
         }
       }
     },
+    "\"%@\" already exists." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"%@\" esiste già."
+          }
+        }
+      }
+    },
+    "“%@” is not a PDF or a notebook." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” non è un PDF né un quaderno."
+          }
+        }
+      }
+    },
+    "“%@” is not a readable notebook." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” non è un quaderno leggibile."
+          }
+        }
+      }
+    },
+    "“%@” is still being downloaded. Try again in a moment." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” è ancora in fase di scaricamento. Riprova tra un momento."
+          }
+        }
+      }
+    },
+    "“%@” was being changed by another device. Try again in a moment." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” era in corso di modifica su un altro dispositivo. Riprova tra un momento."
+          }
+        }
+      }
+    },
+    "“%@” was not added: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” was not added: %2$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” non è stato aggiunto: %@"
+          }
+        }
+      }
+    },
     "%@" : {
+      "shouldTranslate" : false
+    },
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      },
       "shouldTranslate" : false
     },
     "%@ (first %lld of %lld pages)" : {
@@ -69,6 +136,36 @@
         }
       }
     },
+    "%@ has text where a number is needed." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ contiene testo dove serve un numero."
+          }
+        }
+      }
+    },
+    "%@ is empty, so it counts as zero. The rest of the table goes on calculating." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ è vuota, quindi vale zero. Il resto della tabella continua a calcolare."
+          }
+        }
+      }
+    },
+    "%@ is zero. The rest of the table goes on calculating." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ vale zero. Il resto della tabella continua a calcolare."
+          }
+        }
+      }
+    },
     "%@ options" : {
       "localizations" : {
         "it" : {
@@ -89,16 +186,15 @@
         }
       }
     },
-    "%@ · %@" : {
+    "%@, table" : {
       "localizations" : {
-        "en" : {
+        "it" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ · %2$@"
+            "state" : "translated",
+            "value" : "%@, tabella"
           }
         }
-      },
-      "shouldTranslate" : false
+      }
     },
     "%lld" : {
       "shouldTranslate" : false
@@ -114,6 +210,57 @@
       },
       "shouldTranslate" : false
     },
+    "%lld × %lld pt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld × %2$lld pt"
+          }
+        }
+      },
+      "shouldTranslate" : false
+    },
+    "%lld columns" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld column"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld columns"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld colonna"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld colonne"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld d ago" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -121,6 +268,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld g fa"
+          }
+        }
+      }
+    },
+    "%lld days left" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restano %lld giorni"
+          }
+        }
+      }
+    },
+    "%lld folders" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld cartelle"
+          }
+        }
+      }
+    },
+    "%lld formulas in other tables use it: they will show %@. Undo brings everything back." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld formulas in other tables use it: they will show %2$@. Undo brings everything back."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld formule in altre tabelle la usano: mostreranno %@. Annulla ripristina tutto."
           }
         }
       }
@@ -158,7 +341,7 @@
         }
       }
     },
-    "%lld Notebooks" : {
+    "%lld notebooks" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
@@ -168,53 +351,7 @@
         }
       }
     },
-    "%lld of %lld" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld of %2$lld"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld di %2$lld"
-          }
-        }
-      }
-    },
-    "%lld Selected" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld selezionati"
-          }
-        }
-      }
-    },
-    "%lld days left" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Restano %lld giorni"
-          }
-        }
-      }
-    },
-    "%lld folders" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld cartelle"
-          }
-        }
-      }
-    },
-    "%lld notebooks" : {
+    "%lld Notebooks" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
@@ -276,6 +413,22 @@
         }
       }
     },
+    "%lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld di %2$lld"
+          }
+        }
+      }
+    },
     "%lld pages" : {
       "localizations" : {
         "it" : {
@@ -310,6 +463,46 @@
         }
       }
     },
+    "%lld rows" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld row"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld rows"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld riga"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld righe"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld secure notebooks" : {
       "localizations" : {
         "it" : {
@@ -320,16 +513,15 @@
         }
       }
     },
-    "%lld × %lld pt" : {
+    "%lld Selected" : {
       "localizations" : {
-        "en" : {
+        "it" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld × %2$lld pt"
+            "state" : "translated",
+            "value" : "%lld selezionati"
           }
         }
-      },
-      "shouldTranslate" : false
+      }
     },
     "%lld+ results" : {
       "localizations" : {
@@ -337,26 +529,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Più di %lld risultati"
-          }
-        }
-      }
-    },
-    "1 Notebook" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 quaderno"
-          }
-        }
-      }
-    },
-    "1 Selected" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 selezionato"
           }
         }
       }
@@ -382,6 +554,16 @@
       }
     },
     "1 notebook" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 quaderno"
+          }
+        }
+      }
+    },
+    "1 Notebook" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
@@ -432,6 +614,16 @@
         }
       }
     },
+    "1 Selected" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 selezionato"
+          }
+        }
+      }
+    },
     "2 folders · 12 notebooks" : {
       "localizations" : {
         "it" : {
@@ -442,8 +634,28 @@
         }
       }
     },
+    "3.14159…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3,14159…"
+          }
+        }
+      }
+    },
     "A" : {
       "shouldTranslate" : false
+    },
+    "A formula in another table uses it: it will show %@. Undo brings everything back." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una formula in un'altra tabella la usa: mostrerà %@. Annulla ripristina tutto."
+          }
+        }
+      }
     },
     "A notebook has another password." : {
       "localizations" : {
@@ -485,12 +697,22 @@
         }
       }
     },
-    "AI Apps on This Mac" : {
+    "A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Calamo Note is closed. It also keeps your notebooks the same in the second folder, if you chose one. What it reads is kept in the notebooks, so that also computers that can not read handwriting find it. Secure notes stay out of it." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App di AI su questo Mac"
+            "value" : "Un piccolo servizio senza finestre si avvia con il Mac. Legge la scrittura e le scansioni che arrivano dagli altri tuoi dispositivi, così le trovi subito, e risponde alle app di AI anche quando Calamo Note è chiusa. Tiene anche uguali i quaderni nella seconda cartella, se ne hai scelta una. Quello che legge resta nei quaderni, così lo trovano anche i computer che non sanno leggere la scrittura. Le note sicure ne restano fuori."
+          }
+        }
+      }
+    },
+    "A table or a cell it uses was deleted. Undo brings it back." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una tabella o una cella che usa è stata eliminata. Annulla la ripristina."
           }
         }
       }
@@ -504,6 +726,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Aggiungi"
+          }
+        }
+      }
+    },
+    "Add “%@” to Your Notebooks?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungere “%@” ai tuoi quaderni?"
+          }
+        }
+      }
+    },
+    "Add and Open" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi e apri"
+          }
+        }
+      }
+    },
+    "Add Column After" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi colonna dopo"
+          }
+        }
+      }
+    },
+    "Add Column Before" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi colonna prima"
           }
         }
       }
@@ -528,6 +790,36 @@
         }
       }
     },
+    "Add Row" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi riga"
+          }
+        }
+      }
+    },
+    "Add Row Above" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi riga sopra"
+          }
+        }
+      }
+    },
+    "Add Row Below" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi riga sotto"
+          }
+        }
+      }
+    },
     "Add Text" : {
       "localizations" : {
         "it" : {
@@ -548,26 +840,6 @@
         }
       }
     },
-    "Add Tool" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aggiungi strumento"
-          }
-        }
-      }
-    },
-    "Add and Open" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aggiungi e apri"
-          }
-        }
-      }
-    },
     "Add to Favorites" : {
       "localizations" : {
         "it" : {
@@ -578,12 +850,12 @@
         }
       }
     },
-    "Add “%@” to Your Notebooks?" : {
+    "Add Tool" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aggiungere “%@” ai tuoi quaderni?"
+            "value" : "Aggiungi strumento"
           }
         }
       }
@@ -608,12 +880,32 @@
         }
       }
     },
+    "Adds numbers" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somma i numeri"
+          }
+        }
+      }
+    },
     "Adds text at the end of a notebook. What is there is not changed." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Aggiunge testo alla fine di un quaderno. Quello che c'è già non cambia."
+          }
+        }
+      }
+    },
+    "Adds the numbers that meet a condition" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somma i numeri che rispettano una condizione"
           }
         }
       }
@@ -638,6 +930,16 @@
         }
       }
     },
+    "After 5 minutes" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopo 5 minuti"
+          }
+        }
+      }
+    },
     "After 15 minutes" : {
       "localizations" : {
         "it" : {
@@ -648,12 +950,12 @@
         }
       }
     },
-    "After 5 minutes" : {
+    "AI Apps on This Mac" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dopo 5 minuti"
+            "value" : "App di AI su questo Mac"
           }
         }
       }
@@ -709,6 +1011,16 @@
         }
       }
     },
+    "All notebooks but the secure ones are copied there, and those that are there are added here. A notebook removed here goes to the Trash there, an hour later." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutti i quaderni, tranne quelli sicuri, vengono copiati lì, e quelli che sono lì vengono aggiunti qui. Un quaderno rimosso qui finisce nel Cestino lì, dopo un'ora."
+          }
+        }
+      }
+    },
     "All Pages" : {
       "localizations" : {
         "it" : {
@@ -725,6 +1037,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tutti i risultati"
+          }
+        }
+      }
+    },
+    "Also in Another Folder" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anche in un'altra cartella"
+          }
+        }
+      }
+    },
+    "Also While Calamo Note Is Closed" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anche quando Calamo Note è chiusa"
           }
         }
       }
@@ -948,6 +1280,26 @@
         }
       }
     },
+    "Automatic" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatico"
+          }
+        }
+      }
+    },
+    "Average of numbers" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Media dei numeri"
+          }
+        }
+      }
+    },
     "Back" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -965,6 +1317,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Torna alla libreria"
+          }
+        }
+      }
+    },
+    "Back to Page %lld" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Torna a pagina %lld"
           }
         }
       }
@@ -995,6 +1357,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fascia"
+          }
+        }
+      }
+    },
+    "before the total" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "prima del totale"
           }
         }
       }
@@ -1187,6 +1559,42 @@
       "extractionState" : "manual",
       "shouldTranslate" : false
     },
+    "Cell" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cella"
+          }
+        }
+      }
+    },
+    "Cell %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cella %@"
+          }
+        }
+      }
+    },
+    "Cell %@ of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Cell %1$@ of %2$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cella %1$@ di %2$@"
+          }
+        }
+      }
+    },
     "Center" : {
       "localizations" : {
         "it" : {
@@ -1248,6 +1656,26 @@
         }
       }
     },
+    "Choose a folder that is not the one of the notebooks, nor inside it or around it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli una cartella che non sia quella dei quaderni, né dentro di essa, né una che la contiene."
+          }
+        }
+      }
+    },
+    "Choose a Password…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli una password…"
+          }
+        }
+      }
+    },
     "Choose Add to Favorites in the menu of a notebook, or drag it onto Favorites in the sidebar." : {
       "localizations" : {
         "it" : {
@@ -1284,16 +1712,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Scegli cartella…"
-          }
-        }
-      }
-    },
-    "Choose a Password…" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scegli una password…"
           }
         }
       }
@@ -1337,6 +1755,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cinema"
+          }
+        }
+      }
+    },
+    "Circular Formula" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formula circolare"
           }
         }
       }
@@ -1397,6 +1825,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Colore %lld"
+          }
+        }
+      }
+    },
+    "Column" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colonna"
+          }
+        }
+      }
+    },
+    "Column %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colonna %@"
           }
         }
       }
@@ -1494,6 +1942,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copia la configurazione"
+          }
+        }
+      }
+    },
+    "Cosine of an angle in degrees" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coseno di un angolo in gradi"
           }
         }
       }
@@ -1598,16 +2056,6 @@
         }
       }
     },
-    "Create Notebook" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Crea quaderno"
-          }
-        }
-      }
-    },
     "Create a notebook here, or choose Make Secure in the menu of one you have." : {
       "localizations" : {
         "it" : {
@@ -1624,6 +2072,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Crea un quaderno per iniziare a scrivere, oppure importa un PDF su cui scrivere."
+          }
+        }
+      }
+    },
+    "Create Notebook" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crea quaderno"
           }
         }
       }
@@ -1700,12 +2158,32 @@
         }
       }
     },
+    "Date" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Data"
+          }
+        }
+      }
+    },
     "Date Created" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Data di creazione"
+          }
+        }
+      }
+    },
+    "Decimals" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decimali"
           }
         }
       }
@@ -1751,6 +2229,26 @@
         }
       }
     },
+    "Delete “%@”?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminare “%@”?"
+          }
+        }
+      }
+    },
+    "Delete %lld Columns" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina %lld colonne"
+          }
+        }
+      }
+    },
     "Delete %lld folders?" : {
       "localizations" : {
         "it" : {
@@ -1771,12 +2269,42 @@
         }
       }
     },
+    "Delete %lld Rows" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina %lld righe"
+          }
+        }
+      }
+    },
+    "Delete %lld Tables?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminare %lld tabelle?"
+          }
+        }
+      }
+    },
     "Delete All Now…" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Elimina tutti ora…"
+          }
+        }
+      }
+    },
+    "Delete Column" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina colonna"
           }
         }
       }
@@ -1807,6 +2335,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Elimina pagina"
+          }
+        }
+      }
+    },
+    "Delete Row" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina riga"
+          }
+        }
+      }
+    },
+    "Delete Table" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina tabella"
           }
         }
       }
@@ -1847,6 +2395,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deseleziona tutti"
+          }
+        }
+      }
+    },
+    "Divided by" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diviso"
+          }
+        }
+      }
+    },
+    "Division by Zero" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Divisione per zero"
           }
         }
       }
@@ -1917,6 +2485,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Doppio tocco"
+          }
+        }
+      }
+    },
+    "drag" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "trascina"
           }
         }
       }
@@ -2001,6 +2579,16 @@
         }
       }
     },
+    "Edit Formula" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifica formula"
+          }
+        }
+      }
+    },
     "Edit Size" : {
       "localizations" : {
         "it" : {
@@ -2011,12 +2599,32 @@
         }
       }
     },
+    "Edit Table" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifica tabella"
+          }
+        }
+      }
+    },
     "Edit Text" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Modifica testo"
+          }
+        }
+      }
+    },
+    "Empty" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuota"
           }
         }
       }
@@ -2051,6 +2659,16 @@
         }
       }
     },
+    "Equals" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uguale"
+          }
+        }
+      }
+    },
     "Eraser" : {
       "localizations" : {
         "it" : {
@@ -2081,22 +2699,22 @@
         }
       }
     },
-    "Eraser On/Off" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gomma sì/no"
-          }
-        }
-      }
-    },
     "Eraser mode" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tipo di gomma"
+          }
+        }
+      }
+    },
+    "Eraser On/Off" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gomma sì/no"
           }
         }
       }
@@ -2111,29 +2729,19 @@
         }
       }
     },
+    "Euro" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Euro"
+          }
+        }
+      }
+    },
     "Everforest" : {
       "extractionState" : "manual",
       "shouldTranslate" : false
-    },
-    "Export PDF (All Pages)" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esporta PDF (tutte le pagine)"
-          }
-        }
-      }
-    },
-    "Export Page %lld as Image" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esporta pagina %lld come immagine"
-          }
-        }
-      }
     },
     "Export as PDF…" : {
       "localizations" : {
@@ -2151,6 +2759,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Esportazione non riuscita"
+          }
+        }
+      }
+    },
+    "Export Page %lld as Image" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esporta pagina %lld come immagine"
+          }
+        }
+      }
+    },
+    "Export PDF (All Pages)" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esporta PDF (tutte le pagine)"
           }
         }
       }
@@ -2205,12 +2833,12 @@
         }
       }
     },
-    "Finds notebooks by what is written in them: handwriting, typed text, PDFs and scans." : {
+    "Fill with First Cell" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trova i quaderni da quello che c'è scritto: a mano, a tastiera, nei PDF e nelle scansioni."
+            "value" : "Riempi con la prima cella"
           }
         }
       }
@@ -2225,6 +2853,16 @@
         }
       }
     },
+    "Finds notebooks by what is written in them: handwriting, typed text, PDFs and scans." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trova i quaderni da quello che c'è scritto: a mano, a tastiera, nei PDF e nelle scansioni."
+          }
+        }
+      }
+    },
     "First Page" : {
       "localizations" : {
         "it" : {
@@ -2235,12 +2873,32 @@
         }
       }
     },
+    "Fit Height to Contents" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adatta altezza al contenuto"
+          }
+        }
+      }
+    },
     "Fit Width" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Adatta alla larghezza"
+          }
+        }
+      }
+    },
+    "Fit Width to Contents" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adatta larghezza al contenuto"
           }
         }
       }
@@ -2335,6 +2993,26 @@
         }
       }
     },
+    "Formula or value" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formula o valore"
+          }
+        }
+      }
+    },
+    "Formulas that use it follow the new name." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le formule che la usano seguono il nuovo nome."
+          }
+        }
+      }
+    },
     "Fountain Pen" : {
       "localizations" : {
         "it" : {
@@ -2351,6 +3029,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Targhetta"
+          }
+        }
+      }
+    },
+    "Functions" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Funzioni"
           }
         }
       }
@@ -2401,6 +3089,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dà il testo di un quaderno: scrittura a mano, testo digitato, PDF e scansioni."
+          }
+        }
+      }
+    },
+    "Go to %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vai a %@"
           }
         }
       }
@@ -2472,6 +3170,26 @@
         }
       }
     },
+    "Header Column" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colonna di intestazione"
+          }
+        }
+      }
+    },
+    "Header Row" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riga di intestazione"
+          }
+        }
+      }
+    },
     "Health" : {
       "localizations" : {
         "it" : {
@@ -2488,6 +3206,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cuore"
+          }
+        }
+      }
+    },
+    "Hide folders inside" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nascondi le cartelle interne"
           }
         }
       }
@@ -2519,16 +3247,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nascondi barra laterale"
-          }
-        }
-      }
-    },
-    "Hide folders inside" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nascondi le cartelle interne"
           }
         }
       }
@@ -2599,6 +3317,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Anteprima della punta"
+          }
+        }
+      }
+    },
+    "How many cells meet a condition" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quante celle rispettano una condizione"
+          }
+        }
+      }
+    },
+    "How many numbers there are" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quanti numeri ci sono"
           }
         }
       }
@@ -2699,12 +3437,32 @@
         }
       }
     },
+    "Impossible Number" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Numero impossibile"
+          }
+        }
+      }
+    },
     "In Notebooks" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nei quaderni"
+          }
+        }
+      }
+    },
+    "Incomplete Formula" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formula incompleta"
           }
         }
       }
@@ -2740,12 +3498,12 @@
         }
       }
     },
-    "Insert PDF…" : {
+    "Insert after Page %lld" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inserisci PDF…"
+            "value" : "Inserisci dopo la pagina %lld"
           }
         }
       }
@@ -2760,12 +3518,22 @@
         }
       }
     },
-    "Insert after Page %lld" : {
+    "Insert PDF…" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inserisci dopo la pagina %lld"
+            "value" : "Inserisci PDF…"
+          }
+        }
+      }
+    },
+    "Insert Table" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserisci tabella"
           }
         }
       }
@@ -2796,6 +3564,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Font dell'interfaccia"
+          }
+        }
+      }
+    },
+    "invalid argument" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Richiesta non valida."
+          }
+        }
+      }
+    },
+    "invalid destination" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La destinazione non è valida."
+          }
+        }
+      }
+    },
+    "invalid device or folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cartella non è valida."
           }
         }
       }
@@ -2911,6 +3712,26 @@
         }
       }
     },
+    "Keep the Notebooks Also in “%@”?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenere i quaderni anche in “%@”?"
+          }
+        }
+      }
+    },
+    "Keep the Notebooks on This iPad?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenere i quaderni su questo iPad?"
+          }
+        }
+      }
+    },
     "Keep the Notebooks on This iPhone?" : {
       "localizations" : {
         "it" : {
@@ -2931,12 +3752,22 @@
         }
       }
     },
-    "Keep the Notebooks on This iPad?" : {
+    "Keep Them There Too" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tenere i quaderni su questo iPad?"
+            "value" : "Tienili anche lì"
+          }
+        }
+      }
+    },
+    "Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Calamo Note is open; also while it is closed with its service, the one that keeps search ready. Secure notes are kept there too, encrypted." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiene gli stessi quaderni in una seconda cartella, per i dispositivi che usano un altro servizio di sincronizzazione. Quello che scrivi da una parte arriva all'altra quando questo Mac è acceso e Calamo Note è aperta; anche quando è chiusa, con il suo servizio, lo stesso che tiene pronta la ricerca. Anche le note sicure ci arrivano, cifrate."
           }
         }
       }
@@ -3073,6 +3904,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lettera"
+          }
+        }
+      }
+    },
+    "Letters" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lettere"
           }
         }
       }
@@ -3259,6 +4100,26 @@
         }
       }
     },
+    "Minus" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meno"
+          }
+        }
+      }
+    },
+    "Missing Cell" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cella mancante"
+          }
+        }
+      }
+    },
     "Mist" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3317,6 +4178,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Altri stili…"
+          }
+        }
+      }
+    },
+    "More…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altre…"
           }
         }
       }
@@ -3383,6 +4254,16 @@
         }
       }
     },
+    "Move Down" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposta giù"
+          }
+        }
+      }
+    },
     "Move Earlier" : {
       "localizations" : {
         "it" : {
@@ -3409,6 +4290,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sposta a sinistra"
+          }
+        }
+      }
+    },
+    "Move or Resize" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposta o ridimensiona"
           }
         }
       }
@@ -3450,6 +4341,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sposta strumenti"
+          }
+        }
+      }
+    },
+    "Move Up" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposta su"
           }
         }
       }
@@ -3599,6 +4500,16 @@
         }
       }
     },
+    "New Table" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuova tabella"
+          }
+        }
+      }
+    },
     "Next Result" : {
       "localizations" : {
         "it" : {
@@ -3660,12 +4571,32 @@
         }
       }
     },
+    "No key could be made." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile creare la chiave."
+          }
+        }
+      }
+    },
     "No Notebooks" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nessun quaderno"
+          }
+        }
+      }
+    },
+    "No password" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna password"
           }
         }
       }
@@ -3690,42 +4621,22 @@
         }
       }
     },
-    "No Secure Notes" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nessuna nota sicura"
-          }
-        }
-      }
-    },
-    "No key could be made." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Non è stato possibile creare la chiave."
-          }
-        }
-      }
-    },
-    "No password" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nessuna password"
-          }
-        }
-      }
-    },
     "No secure notebooks yet" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ancora nessun quaderno sicuro"
+          }
+        }
+      }
+    },
+    "No Secure Notes" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna nota sicura"
           }
         }
       }
@@ -3764,6 +4675,33 @@
       "extractionState" : "manual",
       "shouldTranslate" : false
     },
+    "not a notation notebook" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It is not a Calamo Note notebook."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è un quaderno di Calamo Note."
+          }
+        }
+      }
+    },
+    "Not a Number" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è un numero"
+          }
+        }
+      }
+    },
     "Not found" : {
       "localizations" : {
         "it" : {
@@ -3800,6 +4738,17 @@
         }
       }
     },
+    "notebook already exists" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il quaderno esiste già."
+          }
+        }
+      }
+    },
     "Notebook Library" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3807,6 +4756,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Biblioteca"
+          }
+        }
+      }
+    },
+    "notebook written by a newer version" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il quaderno è stato scritto da una versione più recente di Calamo Note."
           }
         }
       }
@@ -3923,6 +4883,16 @@
         }
       }
     },
+    "Number" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Numero"
+          }
+        }
+      }
+    },
     "Numbered List" : {
       "localizations" : {
         "it" : {
@@ -3933,8 +4903,15 @@
         }
       }
     },
-    "OK" : {
-      "shouldTranslate" : false
+    "Numbers" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Numeri"
+          }
+        }
+      }
     },
     "Off" : {
       "localizations" : {
@@ -3945,6 +4922,9 @@
           }
         }
       }
+    },
+    "OK" : {
+      "shouldTranslate" : false
     },
     "Olive" : {
       "extractionState" : "manual",
@@ -3963,26 +4943,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sulla copertina"
-          }
-        }
-      }
-    },
-    "On this iPhone" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Su questo iPhone"
-          }
-        }
-      }
-    },
-    "On this Mac" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Su questo Mac"
           }
         }
       }
@@ -4007,12 +4967,42 @@
         }
       }
     },
+    "On this iPhone" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su questo iPhone"
+          }
+        }
+      }
+    },
+    "On this Mac" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su questo Mac"
+          }
+        }
+      }
+    },
     "One notebook goes to Recently Deleted for 30 days. Recovering it brings its folder back." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Un quaderno va in Eliminati di recente per 30 giorni. Se lo recuperi, torna anche la sua cartella."
+          }
+        }
+      }
+    },
+    "One value or another, by a condition" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un valore o un altro, secondo una condizione"
           }
         }
       }
@@ -4063,6 +5053,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apre o chiude le opzioni"
+          }
+        }
+      }
+    },
+    "or drag on the page. Tap a cell to write in it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o trascina sulla pagina. Tocca una cella per scriverci."
+          }
+        }
+      }
+    },
+    "or tap a cell to write in it" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o tocca una cella per scriverci"
           }
         }
       }
@@ -4128,6 +5138,16 @@
         }
       }
     },
+    "page %lld" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pagina %lld"
+          }
+        }
+      }
+    },
     "Page %lld" : {
       "localizations" : {
         "it" : {
@@ -4174,22 +5194,22 @@
         }
       }
     },
-    "Papers" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Carte"
-          }
-        }
-      }
-    },
     "Paper…" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Carta…"
+          }
+        }
+      }
+    },
+    "Papers" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carte"
           }
         }
       }
@@ -4284,6 +5304,16 @@
         }
       }
     },
+    "Percentage" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Percentuale"
+          }
+        }
+      }
+    },
     "Periwinkle" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4327,22 +5357,22 @@
         }
       }
     },
-    "Photography" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fotografia"
-          }
-        }
-      }
-    },
     "Photo…" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Foto…"
+          }
+        }
+      }
+    },
+    "Photography" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotografia"
           }
         }
       }
@@ -4386,6 +5416,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prugna"
+          }
+        }
+      }
+    },
+    "Plus" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Più"
           }
         }
       }
@@ -4629,6 +5669,16 @@
         }
       }
     },
+    "Remove from Favorites" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi dai preferiti"
+          }
+        }
+      }
+    },
     "Remove Protection" : {
       "localizations" : {
         "it" : {
@@ -4645,16 +5695,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rimuovi protezione…"
-          }
-        }
-      }
-    },
-    "Remove from Favorites" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rimuovi dai preferiti"
           }
         }
       }
@@ -4699,12 +5739,22 @@
         }
       }
     },
-    "Renames the notebook" : {
+    "Rename Table" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rinomina il quaderno"
+            "value" : "Rinomina tabella"
+          }
+        }
+      }
+    },
+    "Rename Table…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rinomina tabella…"
           }
         }
       }
@@ -4715,6 +5765,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rinomina…"
+          }
+        }
+      }
+    },
+    "Renames the notebook" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rinomina il quaderno"
           }
         }
       }
@@ -4735,6 +5795,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ripristina i predefiniti"
+          }
+        }
+      }
+    },
+    "Result" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Risultato"
           }
         }
       }
@@ -4838,6 +5908,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Angoli arrotondati"
+          }
+        }
+      }
+    },
+    "Rounds to some decimals" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrotonda ad alcuni decimali"
+          }
+        }
+      }
+    },
+    "Row" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riga"
+          }
+        }
+      }
+    },
+    "Row %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riga %@"
           }
         }
       }
@@ -5036,12 +6136,13 @@
         }
       }
     },
-    "Secure Notes" : {
+    "secure notebooks are locked" : {
+      "extractionState" : "manual",
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Note sicure"
+            "value" : "Le note sicure sono bloccate."
           }
         }
       }
@@ -5054,6 +6155,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quaderni protetti che qui non si possono ancora aprire: %lld"
+          }
+        }
+      }
+    },
+    "Secure Notes" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Note sicure"
           }
         }
       }
@@ -5169,6 +6280,16 @@
         }
       }
     },
+    "Show folders inside" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra le cartelle interne"
+          }
+        }
+      }
+    },
     "Show or Hide Pages" : {
       "localizations" : {
         "it" : {
@@ -5200,26 +6321,6 @@
         }
       }
     },
-    "Show Tool Palette" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mostra gli strumenti"
-          }
-        }
-      }
-    },
-    "Show folders inside" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mostra le cartelle interne"
-          }
-        }
-      }
-    },
     "Show the tool tip before the Pencil touches" : {
       "localizations" : {
         "it" : {
@@ -5240,12 +6341,32 @@
         }
       }
     },
+    "Show Tool Palette" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra gli strumenti"
+          }
+        }
+      }
+    },
     "Simple" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Semplici"
+          }
+        }
+      }
+    },
+    "Sine of an angle in degrees" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seno di un angolo in gradi"
           }
         }
       }
@@ -5357,6 +6478,16 @@
         }
       }
     },
+    "Something is missing or out of place in the formula." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nella formula manca qualcosa o è fuori posto."
+          }
+        }
+      }
+    },
     "Sort" : {
       "localizations" : {
         "it" : {
@@ -5403,6 +6534,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quadrata"
+          }
+        }
+      }
+    },
+    "Square root" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Radice quadrata"
           }
         }
       }
@@ -5463,6 +6604,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Passo"
+          }
+        }
+      }
+    },
+    "Stop Keeping Them There" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non tenerli più anche lì"
           }
         }
       }
@@ -5608,6 +6759,66 @@
         }
       }
     },
+    "Table" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabella"
+          }
+        }
+      }
+    },
+    "Table %lld" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabella %lld"
+          }
+        }
+      }
+    },
+    "Table…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabella…"
+          }
+        }
+      }
+    },
+    "Tangent of an angle in degrees" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tangente di un angolo in gradi"
+          }
+        }
+      }
+    },
+    "Tap a cell on any page" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocca una cella in qualsiasi pagina"
+          }
+        }
+      }
+    },
+    "Tap a cell, or drag over several, on any page." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocca una cella, o trascina su più celle, in qualsiasi pagina."
+          }
+        }
+      }
+    },
     "Tasks" : {
       "localizations" : {
         "it" : {
@@ -5710,26 +6921,6 @@
         }
       }
     },
-    "The Mac asks you to allow it: turn on Calamo Note in Login Items." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il Mac chiede il tuo consenso: attiva Calamo Note in Elementi login."
-          }
-        }
-      }
-    },
-    "The PDF could not be read." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Non è stato possibile leggere il PDF."
-          }
-        }
-      }
-    },
     "The camera is not available: %@ Camera access can be changed in Settings > Apps > Calamo Note." : {
       "localizations" : {
         "it" : {
@@ -5762,6 +6953,16 @@
         }
       }
     },
+    "The error comes from %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'errore viene da %@."
+          }
+        }
+      }
+    },
     "The faces or fingers of this device have changed. Unlock with the password." : {
       "localizations" : {
         "it" : {
@@ -5778,6 +6979,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Non è stato possibile leggere il file."
+          }
+        }
+      }
+    },
+    "The folder is not available now." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cartella non è disponibile in questo momento."
           }
         }
       }
@@ -5812,12 +7023,52 @@
         }
       }
     },
+    "The formula depends on its own result." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La formula dipende dal proprio risultato."
+          }
+        }
+      }
+    },
+    "The formula divides by zero. The rest of the table goes on calculating." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La formula divide per zero. Il resto della tabella continua a calcolare."
+          }
+        }
+      }
+    },
     "The key" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "La chiave"
+          }
+        }
+      }
+    },
+    "The largest number" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il numero più grande"
+          }
+        }
+      }
+    },
+    "The Mac asks you to allow it: turn on Calamo Note in Login Items." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il Mac chiede il tuo consenso: attiva Calamo Note in Elementi login."
           }
         }
       }
@@ -5892,12 +7143,32 @@
         }
       }
     },
+    "The PDF could not be read." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile leggere il PDF."
+          }
+        }
+      }
+    },
     "The service that syncs your notebooks can keep the version from before a notebook was made secure, not encrypted, among the files it lets you recover: usually for 30 days." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il servizio che sincronizza i tuoi quaderni può conservare, tra i file che permette di recuperare, la versione non cifrata di prima che un quaderno fosse reso sicuro: di solito per 30 giorni."
+          }
+        }
+      }
+    },
+    "The smallest number" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il numero più piccolo"
           }
         }
       }
@@ -5984,6 +7255,16 @@
         }
       }
     },
+    "There is no function or table with this name." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non c'è una funzione o una tabella con questo nome."
+          }
+        }
+      }
+    },
     "There is no notebook with this id." : {
       "localizations" : {
         "it" : {
@@ -5994,12 +7275,32 @@
         }
       }
     },
+    "There is no such number, or it is too large." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo numero non esiste, o è troppo grande."
+          }
+        }
+      }
+    },
     "There is no text to add." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Non c'è testo da aggiungere."
+          }
+        }
+      }
+    },
+    "There is text where a number is needed." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "C'è testo dove serve un numero."
           }
         }
       }
@@ -6030,26 +7331,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Trovano i tuoi quaderni dal titolo e dal contenuto, e possono crearne di nuovi o aggiungere testo. Il sistema tiene un indice su questo dispositivo."
-          }
-        }
-      }
-    },
-    "This PDF has no pages." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Questo PDF non ha pagine."
-          }
-        }
-      }
-    },
-    "This PDF is protected with a password." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Questo PDF è protetto da una password."
           }
         }
       }
@@ -6114,12 +7395,53 @@
         }
       }
     },
+    "This notebook can not have more tables." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo quaderno non può avere altre tabelle."
+          }
+        }
+      }
+    },
     "This notebook has no pages." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Questo quaderno non ha pagine."
+          }
+        }
+      }
+    },
+    "this notebook is locked" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo quaderno è bloccato."
+          }
+        }
+      }
+    },
+    "This PDF has no pages." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo PDF non ha pagine."
+          }
+        }
+      }
+    },
+    "This PDF is protected with a password." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo PDF è protetto da una password."
           }
         }
       }
@@ -6150,6 +7472,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tempo"
+          }
+        }
+      }
+    },
+    "Times" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per"
           }
         }
       }
@@ -6215,6 +7547,16 @@
         }
       }
     },
+    "To" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A"
+          }
+        }
+      }
+    },
     "Tokyo Night" : {
       "extractionState" : "manual",
       "shouldTranslate" : false
@@ -6235,6 +7577,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Strumenti"
+          }
+        }
+      }
+    },
+    "Totals from Here Down" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Totali da qui in giù"
           }
         }
       }
@@ -6320,6 +7672,27 @@
         }
       }
     },
+    "unknown cover" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copertina sconosciuta."
+          }
+        }
+      }
+    },
+    "Unknown Name" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome sconosciuto"
+          }
+        }
+      }
+    },
     "Unlock" : {
       "localizations" : {
         "it" : {
@@ -6360,16 +7733,6 @@
         }
       }
     },
-    "Unlocked" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sbloccate"
-          }
-        }
-      }
-    },
     "Unlock…" : {
       "localizations" : {
         "it" : {
@@ -6380,12 +7743,32 @@
         }
       }
     },
+    "Unlocked" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sbloccate"
+          }
+        }
+      }
+    },
     "Untitled" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Senza titolo"
+          }
+        }
+      }
+    },
+    "Use “%@”?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usare “%@”?"
           }
         }
       }
@@ -6408,16 +7791,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Usa questa cartella"
-          }
-        }
-      }
-    },
-    "Use “%@”?" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Usare “%@”?"
           }
         }
       }
@@ -6517,6 +7890,16 @@
         }
       }
     },
+    "What can be done with the table" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Che cosa si può fare con la tabella"
+          }
+        }
+      }
+    },
     "What do you want to add?" : {
       "localizations" : {
         "it" : {
@@ -6600,6 +7983,16 @@
         }
       }
     },
+    "Without the sign" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senza il segno"
+          }
+        }
+      }
+    },
     "Work" : {
       "localizations" : {
         "it" : {
@@ -6620,6 +8013,16 @@
         }
       }
     },
+    "Write by Hand" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrivi a mano"
+          }
+        }
+      }
+    },
     "Write with one finger, scroll and zoom with two" : {
       "localizations" : {
         "it" : {
@@ -6636,6 +8039,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mano con cui scrivi"
+          }
+        }
+      }
+    },
+    "wrong password" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La password non è giusta."
           }
         }
       }
@@ -6676,288 +8090,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Riduci"
-          }
-        }
-      }
-    },
-    "invalid argument" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Richiesta non valida."
-          }
-        }
-      }
-    },
-    "invalid destination" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La destinazione non è valida."
-          }
-        }
-      }
-    },
-    "invalid device or folder" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La cartella non è valida."
-          }
-        }
-      }
-    },
-    "not a notation notebook" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It is not a Calamo Note notebook."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Non è un quaderno di Calamo Note."
-          }
-        }
-      }
-    },
-    "notebook already exists" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il quaderno esiste già."
-          }
-        }
-      }
-    },
-    "notebook written by a newer version" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il quaderno è stato scritto da una versione più recente di Calamo Note."
-          }
-        }
-      }
-    },
-    "page %lld" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "pagina %lld"
-          }
-        }
-      }
-    },
-    "secure notebooks are locked" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le note sicure sono bloccate."
-          }
-        }
-      }
-    },
-    "this notebook is locked" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Questo quaderno è bloccato."
-          }
-        }
-      }
-    },
-    "unknown cover" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copertina sconosciuta."
-          }
-        }
-      }
-    },
-    "wrong password" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La password non è giusta."
-          }
-        }
-      }
-    },
-    "“%@” is not a PDF or a notebook." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@” non è un PDF né un quaderno."
-          }
-        }
-      }
-    },
-    "“%@” is not a readable notebook." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@” non è un quaderno leggibile."
-          }
-        }
-      }
-    },
-    "“%@” is still being downloaded. Try again in a moment." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@” è ancora in fase di scaricamento. Riprova tra un momento."
-          }
-        }
-      }
-    },
-    "“%@” was being changed by another device. Try again in a moment." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@” era in corso di modifica su un altro dispositivo. Riprova tra un momento."
-          }
-        }
-      }
-    },
-    "“%@” was not added: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "“%1$@” was not added: %2$@"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@” non è stato aggiunto: %@"
-          }
-        }
-      }
-    },
-    "Also in Another Folder" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anche in un'altra cartella"
-          }
-        }
-      }
-    },
-    "Stop Keeping Them There" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Non tenerli più anche lì"
-          }
-        }
-      }
-    },
-    "Keep Them There Too" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tienili anche lì"
-          }
-        }
-      }
-    },
-    "Keep the Notebooks Also in “%@”?" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tenere i quaderni anche in “%@”?"
-          }
-        }
-      }
-    },
-    "The folder is not available now." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La cartella non è disponibile in questo momento."
-          }
-        }
-      }
-    },
-    "Choose a folder that is not the one of the notebooks, nor inside it or around it." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scegli una cartella che non sia quella dei quaderni, né dentro di essa, né una che la contiene."
-          }
-        }
-      }
-    },
-    "All notebooks but the secure ones are copied there, and those that are there are added here. A notebook removed here goes to the Trash there, an hour later." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tutti i quaderni, tranne quelli sicuri, vengono copiati lì, e quelli che sono lì vengono aggiunti qui. Un quaderno rimosso qui finisce nel Cestino lì, dopo un'ora."
-          }
-        }
-      }
-    },
-    "A small service with no window starts with the Mac. It reads new handwriting and scans as they come from your other devices, so that they are found at once, and answers AI apps also while Calamo Note is closed. It also keeps your notebooks the same in the second folder, if you chose one. What it reads is kept in the notebooks, so that also computers that can not read handwriting find it. Secure notes stay out of it." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Un piccolo servizio senza finestre si avvia con il Mac. Legge la scrittura e le scansioni che arrivano dagli altri tuoi dispositivi, così le trovi subito, e risponde alle app di AI anche quando Calamo Note è chiusa. Tiene anche uguali i quaderni nella seconda cartella, se ne hai scelta una. Quello che legge resta nei quaderni, così lo trovano anche i computer che non sanno leggere la scrittura. Le note sicure ne restano fuori."
-          }
-        }
-      }
-    },
-    "Keeps the same notebooks in a second folder, for devices that use another sync service. What is written on either side reaches the other while this Mac is on and Calamo Note is open; also while it is closed with its service, the one that keeps search ready. Secure notes are kept there too, encrypted." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tiene gli stessi quaderni in una seconda cartella, per i dispositivi che usano un altro servizio di sincronizzazione. Quello che scrivi da una parte arriva all'altra quando questo Mac è acceso e Calamo Note è aperta; anche quando è chiusa, con il suo servizio, lo stesso che tiene pronta la ricerca. Anche le note sicure ci arrivano, cifrate."
-          }
-        }
-      }
-    },
-    "Also While Calamo Note Is Closed" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anche quando Calamo Note è chiusa"
           }
         }
       }
