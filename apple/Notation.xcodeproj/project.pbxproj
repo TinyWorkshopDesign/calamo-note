@@ -137,6 +137,7 @@
 		B9FF8AEB41E9846BFE4E9C10 /* PencilSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776911190133FD96FDBE2A66 /* PencilSettings.swift */; };
 		BB7B374E41EE311CEC87867F /* Exporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38931A5D4BF324735E12D52F /* Exporter.swift */; };
 		BC70B9ED6F71DC34D4F0A1F2 /* LibraryLocationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 832D32DF0857F2B9A32D55E9 /* LibraryLocationView.swift */; };
+		C24792F146EE9BA28CF277C0 /* PencilTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 269AF7DBDD28734597E6EAAA /* PencilTrace.swift */; };
 		C2F1F90DD4ACC60F4E4095E7 /* Thumbnails.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20F3826748C1D084495558F /* Thumbnails.swift */; };
 		C5248F7EE4AA7B8086392587 /* FolderLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95E38AEC54F2EAE5F38E1F8A /* FolderLibrary.swift */; };
 		CA38A6E3139243948C9F9D4D /* SiriIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB92F37C6D4ADEF33348B378 /* SiriIntents.swift */; };
@@ -266,6 +267,7 @@
 		24F95DC77E25551E946965FA /* ThumbnailProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailProvider.swift; sourceTree = "<group>"; };
 		26647049B7DA1F187598252C /* NotationThumbnails.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotationThumbnails.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		268D63E2786F1850E0EFFFFB /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		269AF7DBDD28734597E6EAAA /* PencilTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilTrace.swift; sourceTree = "<group>"; };
 		287281E37B6FE111D2075662 /* CoverZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverZoom.swift; sourceTree = "<group>"; };
 		2CC3453642000FB938AAC579 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		2CF3641E2CF58DA676488CDD /* CoreVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreVault.swift; sourceTree = "<group>"; };
@@ -364,6 +366,7 @@
 				38931A5D4BF324735E12D52F /* Exporter.swift */,
 				B4102C6B259231C3E51C3D8C /* OverviewView.swift */,
 				EBEF7F845010D03EEB1AE02C /* PaperTexture.swift */,
+				269AF7DBDD28734597E6EAAA /* PencilTrace.swift */,
 				61A2D064E9D00406CE8FE5B9 /* Renderer.swift */,
 				9BD5BBFC5E88BB80A2DF450E /* RulerView.swift */,
 				C2792B653500DC5EBB775F9B /* TextBoxEditor.swift */,
@@ -788,6 +791,7 @@
 				75100506D56EE54453C1D5EC /* PaperTexture.swift in Sources */,
 				9B08517A7AB5955037B4AF16 /* PdfAssets.swift in Sources */,
 				B9FF8AEB41E9846BFE4E9C10 /* PencilSettings.swift in Sources */,
+				C24792F146EE9BA28CF277C0 /* PencilTrace.swift in Sources */,
 				EEE2B2FAD6BF3A0317855AAE /* Platform.swift in Sources */,
 				E47EF9C17D1BD2F12EAA88BD /* PointerDevice.swift in Sources */,
 				3D1CFA8E85FF23795FB60513 /* RecentlyDeletedView.swift in Sources */,
