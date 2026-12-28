@@ -36,11 +36,23 @@ pub struct Mesh {
 pub const LAYER_HIGHLIGHTER: u32 = 0;
 pub const LAYER_ACTIVE_HIGHLIGHTER: u32 = (1 << 20) - 1;
 pub const LAYER_PEN: u32 = 1 << 20;
-pub const LAYER_ACTIVE_PEN: u32 = (1 << 22) - 2;
+pub const LAYER_ACTIVE_PEN: u32 = (1 << 22) - 2 - SOFT_LAYERS;
+
+/// Depths a pencil stroke takes, instead of one: its centre line is nearer than its edges. Where
+/// the stroke meets itself the darker part is what stays; with one depth the first part drawn
+/// would keep the others off its edges too, that are nearly transparent, and leave a halo.
+pub const SOFT_LAYERS: u32 = 64;
 
 /// Depth for a draw ordinal: later ordinals are nearer (smaller depth).
 pub fn layer_depth(ordinal: u32) -> f32 {
     1.0 - (ordinal as f32 + 1.0) / (1u32 << 22) as f32
+}
+
+fn set_layers(vertices: &mut [Vertex], ordinal: u32, soft: u32) {
+    let (far, near) = (layer_depth(ordinal), layer_depth(ordinal + soft - 1));
+    for v in vertices {
+        v.z = if v.material == 1 { near + (far - near) * v.edge.abs() } else { far };
+    }
 }
 
 impl Mesh {
@@ -77,6 +89,17 @@ impl Mesh {
             v.material = material;
             v.texture_scale = texture_scale;
         }
+    }
+
+    /// Appends a stroke at a draw ordinal; a pencil's takes `soft` of them (see `SOFT_LAYERS`).
+    pub fn append_layer(&mut self, other: &Mesh, ordinal: u32, soft: u32) {
+        let first = self.vertices.len();
+        self.append(other, 0.0);
+        set_layers(&mut self.vertices[first..], ordinal, soft);
+    }
+
+    pub fn set_layer(&mut self, ordinal: u32) {
+        set_layers(&mut self.vertices, ordinal, SOFT_LAYERS);
     }
 
     pub fn set_depth(&mut self, z: f32) {
@@ -187,7 +210,7 @@ pub fn tessellate_stroke(points: &[InkPoint], style: &StrokeStyle) -> Mesh {
         })
         .collect();
     let mut mesh = match style.dash {
-        Dash::Solid => tessellate_ribbon(&pts),
+        Dash::Solid => tessellate_ribbon(&pts, ink::material(style) == 1),
         Dash::Dashed | Dash::Dotted => tessellate_pattern(&pts, style.dash),
     };
     mesh.set_material(ink::material(style), ink::texture_scale(style));
@@ -205,7 +228,7 @@ fn lerp_profile(a: &ProfilePoint, b: &ProfilePoint, t: f32) -> ProfilePoint {
 fn tessellate_pattern(pts: &[ProfilePoint], dash: Dash) -> Mesh {
     let mut mesh = Mesh::new();
     if pts.len() < 2 {
-        return tessellate_ribbon(pts);
+        return tessellate_ribbon(pts, false);
     }
     let width = 2.0 * pts.iter().map(|p| p.2).sum::<f32>() / pts.len() as f32;
     let (on, off) = match dash {
@@ -235,7 +258,7 @@ fn tessellate_pattern(pts: &[ProfilePoint], dash: Dash) -> Mesh {
             let cut = lerp_profile(&a, &b, left / len);
             if drawing {
                 piece.push(cut);
-                mesh.append(&tessellate_ribbon(&piece), 0.0);
+                mesh.append(&tessellate_ribbon(&piece, false), 0.0);
                 piece.clear();
             } else if dash == Dash::Dotted {
                 mesh.disc(cut.0, cut.1, cut.2, cut.3);
@@ -252,13 +275,14 @@ fn tessellate_pattern(pts: &[ProfilePoint], dash: Dash) -> Mesh {
         }
     }
     if drawing && piece.len() > 1 {
-        mesh.append(&tessellate_ribbon(&piece), 0.0);
+        mesh.append(&tessellate_ribbon(&piece, false), 0.0);
     }
     mesh
 }
 
-/// Ribbon through (x, y, radius, packed color) points.
-pub fn tessellate_ribbon(input: &[(f32, f32, f32, u32)]) -> Mesh {
+/// Ribbon through (x, y, radius, packed color) points; `soft`: with vertices along the centre
+/// line too, for what changes from there to the edges.
+pub fn tessellate_ribbon(input: &[(f32, f32, f32, u32)], soft: bool) -> Mesh {
     let mut mesh = Mesh::new();
     if input.is_empty() {
         return mesh;
@@ -298,13 +322,23 @@ pub fn tessellate_ribbon(input: &[(f32, f32, f32, u32)]) -> Mesh {
     };
     let normal = |d: (f32, f32)| (-d.1, d.0);
 
-    let mut prev: Option<(u32, u32)> = None;
-    let connect = |mesh: &mut Mesh, prev: &mut Option<(u32, u32)>, l: u32, r: u32| {
-        if let Some((pl, pr)) = *prev {
-            mesh.tri(pl, pr, r);
-            mesh.tri(pl, r, l);
+    // Left edge, centre and right edge; without a centre it is the left one again.
+    let mut prev: Option<(u32, u32, u32)> = None;
+    let station = |mesh: &mut Mesh, (x, y, _, color): ProfilePoint, dx: f32, dy: f32| {
+        let l = mesh.push_edge(x + dx, y + dy, color, 1.0);
+        let r = mesh.push_edge(x - dx, y - dy, color, -1.0);
+        (l, if soft { mesh.push_edge(x, y, color, 0.0) } else { l }, r)
+    };
+    let connect = |mesh: &mut Mesh, prev: &mut Option<(u32, u32, u32)>, (l, c, r): (u32, u32, u32)| {
+        if let Some((pl, pc, pr)) = *prev {
+            mesh.tri(pc, pr, r);
+            mesh.tri(pc, r, c);
+            if soft {
+                mesh.tri(pl, pc, c);
+                mesh.tri(pl, c, l);
+            }
         }
-        *prev = Some((l, r));
+        *prev = Some((l, c, r));
     };
 
     for i in 0..n {
@@ -312,9 +346,8 @@ pub fn tessellate_ribbon(input: &[(f32, f32, f32, u32)]) -> Mesh {
         if i == 0 || i == n - 1 {
             let d = if i == 0 { dir(0) } else { dir(n - 2) };
             let nm = normal(d);
-            let l = mesh.push_edge(x + nm.0 * r, y + nm.1 * r, color, 1.0);
-            let rr = mesh.push_edge(x - nm.0 * r, y - nm.1 * r, color, -1.0);
-            connect(&mut mesh, &mut prev, l, rr);
+            let s = station(&mut mesh, q[i], nm.0 * r, nm.1 * r);
+            connect(&mut mesh, &mut prev, s);
             mesh.disc(x, y, r, color);
             continue;
         }
@@ -328,18 +361,14 @@ pub fn tessellate_ribbon(input: &[(f32, f32, f32, u32)]) -> Mesh {
             let ml = (mx * mx + my * my).sqrt().max(1e-6);
             let m = (mx / ml, my / ml);
             let s = r / (m.0 * n0.0 + m.1 * n0.1).max(0.5);
-            let l = mesh.push_edge(x + m.0 * s, y + m.1 * s, color, 1.0);
-            let rr = mesh.push_edge(x - m.0 * s, y - m.1 * s, color, -1.0);
-            connect(&mut mesh, &mut prev, l, rr);
+            let s = station(&mut mesh, q[i], m.0 * s, m.1 * s);
+            connect(&mut mesh, &mut prev, s);
         } else {
             // Sharp turn: end the incoming ribbon, round join, start the outgoing one.
-            let l = mesh.push_edge(x + n0.0 * r, y + n0.1 * r, color, 1.0);
-            let rr = mesh.push_edge(x - n0.0 * r, y - n0.1 * r, color, -1.0);
-            connect(&mut mesh, &mut prev, l, rr);
+            let s = station(&mut mesh, q[i], n0.0 * r, n0.1 * r);
+            connect(&mut mesh, &mut prev, s);
             mesh.disc(x, y, r, color);
-            let l = mesh.push_edge(x + n1.0 * r, y + n1.1 * r, color, 1.0);
-            let rr = mesh.push_edge(x - n1.0 * r, y - n1.1 * r, color, -1.0);
-            prev = Some((l, rr));
+            prev = Some(station(&mut mesh, q[i], n1.0 * r, n1.1 * r));
         }
     }
     mesh
@@ -571,6 +600,26 @@ mod tests {
             }
         }
         assert!(template_mesh(PageTemplate::Dotted, 595.0, 842.0).indices.len() > template_mesh(PageTemplate::Lined, 595.0, 842.0).indices.len());
+    }
+
+    #[test]
+    fn pencil_is_nearest_along_its_centre() {
+        let style = StrokeStyle::new(Tool::Pencil, Color(0x38383cff), 2.4);
+        let pts: Vec<InkPoint> = (0..40).map(|i| InkPoint::new(i as f32, (i as f32 * 0.4).sin() * 5.0, 0.2)).collect();
+        let m = tessellate_stroke(&pts, &style);
+        assert!(valid(&m));
+        let mut page = Mesh::new();
+        let pen = tessellate_stroke(&pts, &StrokeStyle::new(Tool::Pen, Color(0x000000ff), 2.0));
+        page.append_layer(&m, LAYER_PEN, SOFT_LAYERS);
+        page.append_layer(&pen, LAYER_PEN + SOFT_LAYERS, SOFT_LAYERS);
+        let (pencil, pen) = page.vertices.split_at(m.vertices.len());
+        let edges: Vec<f32> = pencil.iter().filter(|v| v.edge != 0.0).map(|v| v.z).collect();
+        let centre: Vec<f32> = pencil.iter().filter(|v| v.edge == 0.0).map(|v| v.z).collect();
+        assert!(centre.len() > 30 && edges.iter().all(|&e| e == layer_depth(LAYER_PEN)));
+        assert!(centre.iter().all(|&c| c < edges[0] - 1e-5));
+        // All of what comes later is over all of it.
+        assert!(pen.iter().all(|v| v.z == pen[0].z && v.z < centre[0]));
+        assert!(layer_depth(LAYER_ACTIVE_PEN + SOFT_LAYERS) > 0.0);
     }
 
     #[test]

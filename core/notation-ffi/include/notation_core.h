@@ -320,6 +320,8 @@ bool nt_text_delete(NtNotebook *nb, const char *id);
 // JSON list of the ids of the selected ones: draw them with the live transform.
 char *nt_selection_texts(const NtNotebook *nb);
 
+// A stroke that belongs to no notebook, as it would be drawn on a page.
+NtMesh *nt_stroke_mesh(const NtSample *samples, size_t count, NtStyle style);
 NtMesh *nt_polyline_mesh(const float *xy, size_t count, float width, float dash, float gap, uint32_t color);
 
 #ifdef __cplusplus

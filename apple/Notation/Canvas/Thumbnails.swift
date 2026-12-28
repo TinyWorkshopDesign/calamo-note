@@ -105,6 +105,15 @@ final class Thumbnails: @unchecked Sendable {
         return ctx.makeImage()
     }
 
+    /// A stroke with the canvas renderer, on nothing: a sample of a tool. `scale`: pixels per point.
+    func sample(_ samples: [InkSample], style: InkStyle, size: CGSize, scale: CGFloat) -> CGImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        let w = max(1, Int(size.width * scale)), h = max(1, Int(size.height * scale))
+        guard let renderer, let ink = GPUMesh(Core.strokeMesh(samples, style: style), device: renderer.device) else { return nil }
+        return draw(width: w, height: h, transparent: true, with: renderer) { $0.draw(ink, scale: Float(scale), offset: .zero, ink: true) }
+    }
+
     /// The paper alone, with its ruling.
     func renderPaper(page: PageInfo, pixelWidth w: Int) -> CGImage? {
         render(page, ink: nil, pixelWidth: w, transparent: false, texts: false)
@@ -117,30 +126,36 @@ final class Thumbnails: @unchecked Sendable {
         let device = renderer.device
         let paper = page.paper
         let h = max(1, Int((CGFloat(w) * paper.height / paper.width).rounded()))
+        return draw(width: w, height: h, transparent: transparent, with: renderer) { frame in
+            let scale = Float(CGFloat(w) / paper.width)
+            let key = "\(page.template.rawValue)-\(paper.width)x\(paper.height)-\(paper.color)-\(paper.spacing)"
+            if backgrounds[key] == nil {
+                backgrounds[key] = GPUMesh(Core.paperMesh(page.template, paper), device: device)
+            }
+            if !transparent, let t = backgrounds[key] {
+                frame.draw(t, scale: scale, offset: .zero, ink: false)
+            }
+            if texts, !page.texts.isEmpty {
+                let rect = CGRect(origin: .zero, size: paper.size)
+                let texture = TextDrawing.texture(region: rect, width: w, height: h, device: device) { TextDrawing.draw(page.texts, in: $0) }
+                if let texture { frame.drawTexture(texture, rect: rect, at: PagePlacement(scale: scale, offset: .zero), overlay: true) }
+            }
+            if let ink, let ink = GPUMesh(ink, device: device) {
+                frame.draw(ink, scale: scale, offset: .zero, ink: true)
+            }
+        }
+    }
+
+    private func draw(width w: Int, height h: Int, transparent: Bool, with renderer: Renderer, _ content: (Renderer.Frame) -> Void) -> CGImage? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.colorFormat, width: w, height: h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
-        guard let target = device.makeTexture(descriptor: d),
+        guard let target = renderer.device.makeTexture(descriptor: d),
               let frame = renderer.beginFrame(target: target, drawable: nil,
                                               clear: transparent ? MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
                                                                  : MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1))
         else { return nil }
-        let scale = Float(CGFloat(w) / paper.width)
-        let key = "\(page.template.rawValue)-\(paper.width)x\(paper.height)-\(paper.color)-\(paper.spacing)"
-        if backgrounds[key] == nil {
-            backgrounds[key] = GPUMesh(Core.paperMesh(page.template, paper), device: device)
-        }
-        if !transparent, let t = backgrounds[key] {
-            frame.draw(t, scale: scale, offset: .zero, ink: false)
-        }
-        if texts, !page.texts.isEmpty {
-            let rect = CGRect(origin: .zero, size: paper.size)
-            let texture = TextDrawing.texture(region: rect, width: w, height: h, device: device) { TextDrawing.draw(page.texts, in: $0) }
-            if let texture { frame.drawTexture(texture, rect: rect, at: PagePlacement(scale: scale, offset: .zero), overlay: true) }
-        }
-        if let ink, let ink = GPUMesh(ink, device: device) {
-            frame.draw(ink, scale: scale, offset: .zero, ink: true)
-        }
+        content(frame)
         frame.commitAndWait()
 
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
