@@ -419,7 +419,7 @@ struct NotebookView: View {
                 }
                 if d.integer(forKey: "testTextMenu") > 0 { canvas.canvas?.simulateTextMenu(d.integer(forKey: "testTextMenu")) }
                 // `-testTables all|error|large` adds tables with invented data (once); `-testCell <Table!B2>`
-                // takes a cell, `-testDraft <text>` types in it, `-testKeyboard NO` without the keyboard;
+                // takes a cell, `-testDraft <text>` types in it, `-testKeyboard NO` without the keyboard, `-testByHand YES` as with the Pencil;
                 // `-testTableSteps YES` writes in tables of its own, and says what went wrong, also in tables.txt in the caches folder.
                 if let which = d.string(forKey: "testTables") { canvas.canvas?.addSampleTables(which) }
                 if let cell = d.string(forKey: "testCell") {

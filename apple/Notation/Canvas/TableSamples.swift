@@ -61,6 +61,8 @@ extension CanvasView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self, let tables else { return }
             if !keyboard { tables.stopTyping() }
+            // As when it is tapped with the Pencil.
+            if UserDefaults.standard.bool(forKey: "testByHand") { tables.open(t, at: p, byHand: true) }
             if let id = tables.cell { revealCell(t.id, id) }
             if let text { tables.insert(text) }
         }
