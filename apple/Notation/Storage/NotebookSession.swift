@@ -32,6 +32,9 @@ final class NotebookSession: NSObject, ObservableObject {
         var activeCanceller: Bool {
             cancelsTouchesInView && (state == "began" || state == "changed" || state == "ended")
         }
+
+        /// For `PencilTrace.labels`.
+        var label: String { "\(className)|\(scope)|\(category)|\(state)|\(cancelsTouchesInView)|\(pencilListed)" }
     }
 
     // Aggregate distances in page points. No locations, wall times or notebook identifiers.
@@ -100,7 +103,22 @@ final class NotebookSession: NSObject, ObservableObject {
     var pencilCounts = PencilCounts()
     private static let countsURL = URL.cachesDirectory.appendingPathComponent("PencilCounts.json")
 
+    // For PencilTrace. A visit is counted at its first ink from the Pencil.
+    let openedAt = ProcessInfo.processInfo.systemUptime
+    lazy var traceVisit = PencilTraceRecorder.shared.opened()
+
+    private static var isPrepared = false
+
     static func preparePencilCounts() {
+        guard !isPrepared else { return }
+        isPrepared = true
+        PencilTraceRecorder.shared.launched()
+        // Also without an open notebook: the app may not come back.
+        for name in [UIApplication.willTerminateNotification, UIApplication.didEnterBackgroundNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { PencilTraceRecorder.shared.save(waiting: true) }
+            }
+        }
         if !FileManager.default.fileExists(atPath: countsURL.path) {
             try? Data("[]".utf8).write(to: countsURL, options: [.atomic, .completeFileProtection])
         }
@@ -189,6 +207,7 @@ final class NotebookSession: NSObject, ObservableObject {
         flush()
         #if PENCIL_DIAGNOSTICS
         savePencilCounts()
+        PencilTraceRecorder.shared.save()
         #endif
         if core.hasPending {
             guard locking && isSecure else { return false }

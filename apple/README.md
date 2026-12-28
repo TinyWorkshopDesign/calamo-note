@@ -736,7 +736,7 @@ Keep a tally of short and missing marks, without erasing or undoing.
 The build creates an empty array in the app cache on first launch. On close
 or background it writes the last three non-secure notebook visits with Pencil
 contact, oldest first. Backgrounding updates the same visit. Each visit holds
-totals and up to 100 recent ink summaries. There are no coordinates, absolute
+totals and up to 100 recent ink summaries. This file has no coordinates, absolute
 timestamps, notebook or device identifiers, or diagnostic network requests. Retrieve before further drawing or cache
 eviction. With the iPad connected and unlocked, copy just this file to a new
 temporary directory on the Mac.
@@ -788,3 +788,31 @@ rule out system cancellation. Direct touch may be a finger or palm. Zoom, drag, 
 coincidence only. Compare a continuous Pencil-to-Pen change with closing and
 reopening before Pen, then with backgrounding and returning before Pen. Keep
 the zoom fixed during each series and repeat after a completed pinch.
+
+#### Days of normal use
+
+The same build also keeps `Library/Application Support/PencilTrace.json`
+(`Canvas/PencilTrace.swift`), for a defect that does not appear on request. It
+survives relaunches and any number of visits, is not in backups, and is never sent.
+Copy it with the command above and this `--source`, quoted for the space.
+
+- `cancelled` holds the last 200 contacts that were cancelled or whose ink was
+  `lost`: not committed, or under 70% of the path received. `short` holds the
+  last 100 that ended with at most two samples, or within 150 ms and 5 page points.
+  Dots and commas are there too. The file is limited to 512 KB. The oldest
+  short ones go first, and `dropped` counts what was removed.
+- Each has its measures, the time since the first screen of the app and since the
+  notebook was opened (without the time the device sleeps), screen points from the
+  left, top, right and bottom edges of the window, up to five previous strokes, the
+  fingers or palms UIKit reported, and the recognizers at start and end as indexes
+  in `labels`. A palm rejected by the system before delivery is not seen.
+- `firstSamples` has up to 24 samples: ms, distance from the first one in hundredths
+  of a page point, force in thousandths. `earlyLength` is the path in the first 84 ms.
+  Neither tells a direction or a shape. No page, notebook, text or date is recorded.
+- `totals` counts the strokes of each tool. `stillStart` counts normal ones that
+  moved at most 1.5 points in the first 84 ms, like the cancelled contacts seen so far.
+- Secure notebooks are not recorded. Totals are written on closing or leaving the
+  app, incidents at once. An unreadable file is set aside as
+  `PencilTrace.unreadable.json`.
+
+Check the record on the Mac with `scripts/test-pencil-trace.sh`.

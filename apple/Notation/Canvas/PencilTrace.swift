@@ -1,0 +1,287 @@
+#if PENCIL_DIAGNOSTICS
+import Foundation
+
+/// Technical record of suspicious Pencil strokes over days of normal use. Every list
+/// and the file have a limit. Movement is kept only as a distance from where the
+/// contact began, so what was written cannot be drawn again from it.
+struct PencilTrace: Codable {
+    static let maxCancelled = 200, maxShort = 100, maxBytes = 512 * 1024
+    static let maxSamples = 24, maxPrevious = 5, maxLabels = 256
+    /// The cancelled contacts seen so far lasted 42 to 84 ms and moved about one point.
+    static let earlyMS = 84, stillLength = 1.5
+    static let shortMS = 150, shortLength = 5.0
+
+    /// Lengths are in page points.
+    struct Stroke: Codable, Equatable {
+        var tool = ""
+        var durationMS = 0, samples = 0, moves = 0
+        var inputLength = 0.0
+        var committedLength: Double?
+        /// Path in the first `earlyMS`.
+        var earlyLength = 0.0
+        /// First hover callback after touch-down, if one came during the contact.
+        var hoverMS: Int?
+        var cancelled = false, snapped = false, direct = false
+
+        /// Why it is kept in full; nil for a normal stroke.
+        var reason: String? {
+            if cancelled { return "cancelled" }
+            guard let committedLength else { return "lost" }
+            if !snapped, inputLength > PencilTrace.shortLength, committedLength < inputLength * 0.7 { return "lost" }
+            if samples <= 2 || (durationMS < PencilTrace.shortMS && inputLength < PencilTrace.shortLength) { return "short" }
+            return nil
+        }
+    }
+
+    struct Previous: Codable, Equatable {
+        var stroke: Stroke
+        /// From its end to the start of the suspicious one.
+        var gapMS: Int
+        var sameVisit: Bool
+    }
+
+    /// Fingers and palms, as far as UIKit reports them to the app. A palm the system
+    /// rejected before delivery cannot be seen.
+    struct Direct: Codable, Equatable {
+        var atStart = 0, atEnd = 0, most = 0
+        var largestRadius = 0.0
+        /// Since the last one seen on the canvas before the stroke, and whether it was cancelled.
+        var sinceLastMS: Int?
+        var lastWasCancelled = false
+    }
+
+    /// What is known when the Pencil touches the page.
+    struct Start: Codable, Equatable {
+        /// In the app since its first screen, and in the notebook since it was opened.
+        /// Time the device sleeps does not count.
+        var sinceLaunchMS = 0, sinceOpenMS = 0
+        /// Contact of the Pencil in this visit.
+        var contact = 0
+        var backgrounds = 0
+        /// Screen points from the left, top, right and bottom edge of the window.
+        var edges: [Int] = []
+        /// Relative to the page fitting the window.
+        var zoom = 1.0
+        var zooming = false, dragging = false
+    }
+
+    struct Incident: Codable, Equatable {
+        var reason: String
+        var launch: Int, visit: Int
+        var start: Start
+        var stroke: Stroke
+        var direct: Direct
+        /// Indexes in `labels`; -1 when that list is full.
+        var recognizersAtStart: [Int], recognizersAtEnd: [Int]
+        var inactiveAtEnd = false, detachedAtEnd = false
+        /// The first ones: ms, distance from the first in hundredths of a point, force in thousandths.
+        var firstSamples: [[Int]]
+        /// The nearest is the last.
+        var previous: [Previous]
+    }
+
+    struct Totals: Codable, Equatable {
+        var normal = 0, cancelled = 0, short = 0, lost = 0
+        /// Of the normal ones.
+        var durationMS = 0, samples = 0, length = 0.0
+        var direct = 0, hover = 0
+        /// Normal strokes that began as still as the cancelled ones and went on.
+        var stillStart = 0
+    }
+
+    var version = 1
+    var launches = 0, visits = 0
+    var totals: [String: Totals] = [:]
+    /// "class|where|category|state|cancels touches|lists Pencil"
+    var labels: [String] = []
+    var cancelled: [Incident] = [], short: [Incident] = []
+    /// Older incidents removed to stay within the limits.
+    var dropped = 0
+
+    mutating func label(_ text: String) -> Int {
+        let text = String(text.prefix(160))
+        if let i = labels.firstIndex(of: text) { return i }
+        guard labels.count < Self.maxLabels else { return -1 }
+        labels.append(text)
+        return labels.count - 1
+    }
+
+    mutating func count(_ s: Stroke) {
+        var t = totals[s.tool] ?? Totals()
+        switch s.reason {
+        case "cancelled": t.cancelled += 1
+        case "lost": t.lost += 1
+        case "short": t.short += 1
+        default:
+            t.normal += 1
+            t.durationMS += s.durationMS
+            t.samples += s.samples
+            t.length += s.inputLength
+            if s.direct { t.direct += 1 }
+            if s.hoverMS != nil { t.hover += 1 }
+            if s.durationMS > Self.earlyMS, s.earlyLength <= Self.stillLength { t.stillStart += 1 }
+        }
+        totals[s.tool] = t
+    }
+
+    /// Dots are short too, and frequent: they never push out the cancelled strokes.
+    mutating func add(_ incident: Incident) {
+        if incident.reason == "short" {
+            short.append(incident)
+            if short.count > Self.maxShort { short.removeFirst(); dropped += 1 }
+        } else {
+            cancelled.append(incident)
+            if cancelled.count > Self.maxCancelled { cancelled.removeFirst(); dropped += 1 }
+        }
+    }
+
+    func encoded(limit: Int = maxBytes) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var copy = self
+        var data = try encoder.encode(copy)
+        while data.count > limit, !(copy.short.isEmpty && copy.cancelled.isEmpty) {
+            if copy.short.isEmpty {
+                let n = max(1, copy.cancelled.count / 10)
+                copy.cancelled.removeFirst(n)
+                copy.dropped += n
+            } else {
+                let n = max(1, copy.short.count / 5)
+                copy.short.removeFirst(n)
+                copy.dropped += n
+            }
+            data = try encoder.encode(copy)
+        }
+        return data
+    }
+}
+
+/// Measures one contact while it lasts.
+struct PencilProbe {
+    let start: PencilTrace.Start
+    let recognizers: [String]
+    var direct = PencilTrace.Direct()
+    private(set) var firstSamples: [[Int]] = []
+    private(set) var earlyLength = 0.0
+    private var first: (x: Double, y: Double, time: TimeInterval)?
+    private var last: (x: Double, y: Double)?
+
+    init(start: PencilTrace.Start, recognizers: [String]) {
+        self.start = start
+        self.recognizers = recognizers
+    }
+
+    mutating func add(x: Double, y: Double, pressure: Double, time: TimeInterval) {
+        let origin = first ?? (x, y, time)
+        first = origin
+        let ms = PencilTrace.ms(time - origin.time)
+        if let last, ms <= PencilTrace.earlyMS { earlyLength += hypot(x - last.x, y - last.y) }
+        last = (x, y)
+        guard firstSamples.count < PencilTrace.maxSamples else { return }
+        firstSamples.append([ms, PencilTrace.int(hypot(x - origin.x, y - origin.y) * 100), PencilTrace.int(pressure * 1000)])
+    }
+
+    mutating func sees(directs count: Int, radius: Double) {
+        direct.most = max(direct.most, count)
+        direct.largestRadius = max(direct.largestRadius, (radius * 10).rounded() / 10)
+    }
+}
+
+extension PencilTrace {
+    static func int(_ value: Double) -> Int { value.isFinite ? Int(max(-1e9, min(1e9, value.rounded()))) : -1 }
+    static func ms(_ seconds: TimeInterval) -> Int { int(max(0, seconds) * 1000) }
+}
+
+/// Keeps the trace in memory and writes it away from the main thread.
+@MainActor
+final class PencilTraceRecorder {
+    /// Not in Caches, which the system may empty between one day and the next.
+    static let shared = PencilTraceRecorder(url: URL.applicationSupportDirectory.appendingPathComponent("PencilTrace.json"))
+
+    private let url: URL
+    private let queue = DispatchQueue(label: "pencil trace", qos: .utility)
+    private(set) var trace = PencilTrace()
+    private var isLoaded = false, isDirty = false
+    private(set) var launchedAt = ProcessInfo.processInfo.systemUptime
+    private var recent: [(stroke: PencilTrace.Stroke, end: TimeInterval, visit: Int)] = []
+
+    init(url: URL) { self.url = url }
+
+    func launched() {
+        launchedAt = ProcessInfo.processInfo.systemUptime
+        trace.launches += 1
+        isDirty = true
+        save()
+    }
+
+    /// The number of the new visit.
+    func opened() -> Int {
+        load()
+        guard isLoaded else { return 0 }
+        trace.visits += 1
+        isDirty = true
+        return trace.visits
+    }
+
+    func finished(_ stroke: PencilTrace.Stroke, probe: PencilProbe, visit: Int, began: TimeInterval, ended: TimeInterval,
+                  recognizersAtEnd: [String], inactive: Bool, detached: Bool) {
+        load()
+        guard isLoaded else { return }
+        trace.count(stroke)
+        isDirty = true
+        if let reason = stroke.reason {
+            let previous = recent.map {
+                PencilTrace.Previous(stroke: $0.stroke, gapMS: PencilTrace.ms(began - $0.end), sameVisit: $0.visit == visit)
+            }
+            trace.add(PencilTrace.Incident(
+                reason: reason, launch: trace.launches, visit: visit, start: probe.start, stroke: stroke, direct: probe.direct,
+                recognizersAtStart: probe.recognizers.map { trace.label($0) }, recognizersAtEnd: recognizersAtEnd.map { trace.label($0) },
+                inactiveAtEnd: inactive, detachedAtEnd: detached, firstSamples: probe.firstSamples, previous: previous))
+            save()
+        }
+        recent.append((stroke, ended, visit))
+        if recent.count > PencilTrace.maxPrevious { recent.removeFirst() }
+    }
+
+    /// Continues what earlier launches wrote. A file that cannot be read now, as before
+    /// the first unlock, is left alone and tried again later: nothing is recorded until then.
+    private func load() {
+        guard !isLoaded else { return }
+        guard FileManager.default.fileExists(atPath: url.path) else { isLoaded = true; return }
+        guard let data = try? Data(contentsOf: url) else { return }
+        isLoaded = true
+        guard var old = try? JSONDecoder().decode(PencilTrace.self, from: data), old.version == trace.version else {
+            // Kept aside rather than lost, and out of the way of the new one.
+            let aside = url.deletingPathExtension().appendingPathExtension("unreadable.json")
+            try? FileManager.default.removeItem(at: aside)
+            do { try FileManager.default.moveItem(at: url, to: aside) } catch { isLoaded = false }
+            return
+        }
+        // Launches are the only thing counted before the first successful reading.
+        old.launches += trace.launches
+        trace = old
+    }
+
+    /// `waiting` when the app may be about to end.
+    func save(waiting: Bool = false) {
+        load()
+        if isLoaded, isDirty {
+            isDirty = false
+            let copy = trace, url = url
+            queue.async {
+                guard let data = try? copy.encoded() else { return }
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                #if os(iOS)
+                try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                #else
+                try? data.write(to: url, options: .atomic)
+                #endif
+                var values = URLResourceValues(), file = url
+                values.isExcludedFromBackup = true
+                try? file.setResourceValues(values)
+            }
+        }
+        if waiting { queue.sync {} }
+    }
+}
+#endif
