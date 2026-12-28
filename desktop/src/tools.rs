@@ -14,11 +14,13 @@ pub enum Kind {
     Lasso,
     /// Writes in a box where the page is touched.
     Text,
+    /// Draws tables, and writes in their cells.
+    Table,
 }
 
 const SEPIA: u32 = 0x502C17FF;
 
-pub const KINDS: [Kind; 6] = [Kind::Pen, Kind::Pencil, Kind::Highlighter, Kind::Eraser, Kind::Lasso, Kind::Text];
+pub const KINDS: [Kind; 7] = [Kind::Pen, Kind::Pencil, Kind::Highlighter, Kind::Eraser, Kind::Lasso, Kind::Text, Kind::Table];
 
 /// Of text, with their names in the catalog of texts.
 pub const TEXT_COLORS: [(u32, &str); 10] = [
@@ -52,6 +54,7 @@ impl Kind {
             Kind::Eraser => "Eraser",
             Kind::Lasso => "Lasso",
             Kind::Text => "Text",
+            Kind::Table => "Table",
         }
     }
 
@@ -63,7 +66,7 @@ impl Kind {
             Kind::Pen => &[0x1C1C1EFF, 0x1E4FD8FF, 0xD2281EFF, 0x1E8C3AFF, 0x8E44ADFF],
             Kind::Pencil => &[0x38383CFF, 0x111114FF, 0x1E4FD8FF, 0xD2281EFF, 0x8B5A2BFF],
             Kind::Highlighter => &[0xFFD60A66, 0x34C75966, 0xFF6FAE66, 0x5AC8FA66, 0xFF9F0A66],
-            Kind::Eraser | Kind::Lasso | Kind::Text => &[],
+            Kind::Eraser | Kind::Lasso | Kind::Text | Kind::Table => &[],
         }
     }
 
@@ -74,7 +77,7 @@ impl Kind {
             Kind::Pencil => [1.4, 2.4, 5.0],
             Kind::Highlighter => [8.0, 14.0, 24.0],
             Kind::Eraser => [5.0, 12.0, 28.0],
-            Kind::Lasso | Kind::Text => [1.0; 3],
+            Kind::Lasso | Kind::Text | Kind::Table => [1.0; 3],
         }
     }
 }
@@ -211,7 +214,7 @@ impl Tools {
             Kind::Pen => PENS[self.pen.min(PENS.len() - 1)].0,
             Kind::Pencil => Tool::Pencil,
             Kind::Highlighter => Tool::Highlighter,
-            Kind::Eraser | Kind::Lasso | Kind::Text => return None,
+            Kind::Eraser | Kind::Lasso | Kind::Text | Kind::Table => return None,
         };
         Some(StrokeStyle::new(tool, Color(self.color()?), self.size(self.kind)))
     }

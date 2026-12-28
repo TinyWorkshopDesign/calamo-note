@@ -62,7 +62,7 @@ fn red() -> Color32 {
 }
 
 /// A title, Cancel on the left and the action on the right. True: the action.
-fn header(ui: &mut Ui, title: &str, action: &str, enabled: bool, cancel: &mut bool) -> bool {
+pub fn header(ui: &mut Ui, title: &str, action: &str, enabled: bool, cancel: &mut bool) -> bool {
     let mut done = false;
     ui.horizontal(|ui| {
         if ui.button(tr("Cancel")).clicked() {
@@ -79,7 +79,7 @@ fn header(ui: &mut Ui, title: &str, action: &str, enabled: bool, cancel: &mut bo
 }
 
 /// A question with buttons, one under the other; the index of the one clicked.
-fn ask(ctx: &egui::Context, title: &str, message: &str, buttons: &[(&str, bool)]) -> Option<Option<usize>> {
+pub fn ask(ctx: &egui::Context, title: &str, message: &str, buttons: &[(&str, bool)]) -> Option<Option<usize>> {
     let mut answer = None;
     let modal = egui::Modal::new(egui::Id::unique("question")).frame(sheet_frame(ctx)).show(ctx, |ui| {
         ui.set_width(360.0_f32.min(ctx.content_rect().width() - 40.0));

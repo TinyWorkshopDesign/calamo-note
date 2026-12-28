@@ -46,6 +46,8 @@ pub fn find<'a>(text: &'a str, query: &str) -> impl Iterator<Item = (usize, usiz
 pub enum Place {
     /// In a text box: letters of its text.
     Text { id: String, range: (usize, usize) },
+    /// In a cell of a table, by its place.
+    Cell { table: String, row: usize, column: usize },
     /// In an imported page or in handwriting: rectangles in page points, one per line.
     Page { rects: Vec<[f32; 4]> },
 }
@@ -117,7 +119,7 @@ impl Search {
     }
 
     /// Finds the results again; `shown`: the page in sight, where the first one is looked for.
-    pub fn update(&mut self, pages: &[PageInfo], notebook: &Notebook, documents: Option<&Sender<pdf::Job>>, shown: usize) {
+    pub fn update(&mut self, pages: &[PageInfo], tables: &[Arc<crate::tables::Table>], notebook: &Notebook, documents: Option<&Sender<pdf::Job>>, shown: usize) {
         self.dirty = false;
         let before = self.current.and_then(|i| self.hits.get(i)).map(|h| (h.page.clone(), h.place.clone()));
         self.hits.clear();
@@ -164,6 +166,16 @@ impl Search {
                 for range in find(text, &self.query).take(LIMIT - self.hits.len()) {
                     let (before, found, after) = around(text, range);
                     self.hits.push(Hit { page: page.id.clone(), place: Place::Text { id: t.id.clone(), range }, before, found, after });
+                }
+            }
+            for t in tables.iter().filter(|t| t.page == page.id) {
+                for (row, column, text) in t.texts() {
+                    if self.hits.len() >= LIMIT { break; }
+                    // Once for each cell: all of it is marked.
+                    if let Some(range) = find(text, &self.query).next() {
+                        let (before, found, after) = around(text, range);
+                        self.hits.push(Hit { page: page.id.clone(), place: Place::Cell { table: t.id.clone(), row, column }, before, found, after });
+                    }
                 }
             }
         }
@@ -297,7 +309,7 @@ mod tests {
         book.add_text(serde_json::from_value(text).unwrap()).unwrap();
         let mut search = Search::new();
         search.query = "E".into();
-        search.update(&book.info().pages, &book, None, 0);
+        search.update(&book.info().pages, &[], &book, None, 0);
         assert_eq!(search.hits.len(), LIMIT);
         assert_eq!(search.hits.last().unwrap().found, "é");
         std::fs::remove_dir_all(dir).unwrap();
@@ -312,21 +324,21 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut s = Search::new();
         s.query = "test".into();
-        s.update(&pages, &book, Some(&tx), 0);
+        s.update(&pages, &[], &book, Some(&tx), 0);
         let pdf::Job::Text { key } = rx.try_recv().unwrap() else { panic!() };
         s.text_done(key.clone(), None);
-        s.update(&pages, &book, Some(&tx), 0);
+        s.update(&pages, &[], &book, Some(&tx), 0);
         assert!(rx.try_recv().is_err());
         s.package_changed();
-        s.update(&pages, &book, Some(&tx), 0);
+        s.update(&pages, &[], &book, Some(&tx), 0);
         assert!(rx.try_recv().is_ok());
         s.package_changed();
         s.text_done(key.clone(), None);
-        s.update(&pages, &book, Some(&tx), 0);
+        s.update(&pages, &[], &book, Some(&tx), 0);
         assert!(rx.try_recv().is_ok());
         s.text_done(key, Some(Arc::new(PageText::default())));
         s.package_changed();
-        s.update(&pages, &book, Some(&tx), 0);
+        s.update(&pages, &[], &book, Some(&tx), 0);
         assert!(rx.try_recv().is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }

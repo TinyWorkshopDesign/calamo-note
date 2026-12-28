@@ -20,6 +20,8 @@ pub const FOOTER: f32 = 32.0;
 /// The tools, across, and between them and the edge.
 const DOCK: f32 = 52.0;
 const GAP: f32 = 8.0;
+/// What the options of tables add to them.
+const OPTIONS: f32 = 47.0;
 
 /// Where everything is in a window.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -196,9 +198,17 @@ fn under_header(app: &mut App, ui: &mut Ui, p: Places, on_cover: bool) {
     let searches = app.canvas.as_ref().is_some_and(|c| c.search.is_some());
     let writes = app.config.settings.tools.kind == Kind::Text;
     let top = app.config.settings.desk.tools == Edge::Top;
-    let from = p.inside.top() + GAP + if top { DOCK + GAP } else { 0.0 };
+    let tables = app.config.settings.tools.kind == Kind::Table;
+    let from = p.inside.top() + GAP + if top { DOCK + GAP + if tables { OPTIONS } else { 0.0 } } else { 0.0 };
     app.bar_height = if top { from - GAP } else { p.inside.top() };
-    if on_cover || !searches && !writes {
+    let ppp = ui.ctx().pixels_per_point();
+    let opens = app.canvas.as_ref().is_some_and(|c| c.sheet.open.is_some());
+    if let Some(c) = &mut app.canvas {
+        c.sheet.covered_bottom = if tables && app.config.settings.desk.tools == Edge::Bottom { OPTIONS * ppp } else { 0.0 };
+    }
+    // Beside the pages there is no room for the options of tables.
+    let beside = tables && app.config.settings.desk.tools.is_vertical();
+    if on_cover || !searches && !writes && !beside && !(tables && opens) {
         return;
     }
     let bar = egui::Area::new(egui::Id::unique("bar")).fixed_pos(pos2(p.inside.center().x, from)).pivot(Align2::CENTER_TOP).order(egui::Order::Middle).show(ui.ctx(), |ui| {
@@ -218,6 +228,18 @@ fn under_header(app: &mut App, ui: &mut Ui, p: Places, on_cover: bool) {
                     ui.spacing_mut().item_spacing.x = 3.0;
                     page_ui::text_options(app, ui);
                 });
+            }
+            if searches && (beside || tables && opens) {
+                ui.separator();
+            }
+            if tables && opens {
+                crate::table_ui::bar(app, ui, room);
+            }
+            if beside {
+                if opens {
+                    ui.separator();
+                }
+                fitting(ui, "table options", room, |ui| crate::table_ui::options(app, ui));
             }
         });
     });
@@ -363,19 +385,64 @@ fn dock(app: &mut App, ui: &mut Ui, inside: Rect) {
             // Colors and sizes are in the tool itself where they do not fit.
             let wide = room > 610.0;
             let layout = if vertical { Layout::top_down(Align::Center) } else { Layout::left_to_right(Align::Center) };
-            if vertical {
-                ui.set_width(40.0);
-            } else {
-                ui.set_height(40.0);
+            let mut row = |app: &mut App, ui: &mut Ui| {
+                if vertical {
+                    ui.set_width(40.0);
+                } else {
+                    ui.set_height(40.0);
+                }
+                ui.with_layout(layout, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(2.0);
+                    grip = Some(grip_button(app, ui, vertical));
+                    let id = ui.scope_id().with("scroll");
+                    let hidden = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
+                    let most = room - 26.0;
+                    let area = if vertical { egui::ScrollArea::vertical().max_height(most).min_scrolled_height(most) } else { egui::ScrollArea::horizontal().max_width(most).min_scrolled_width(most) };
+                    area.id_salt(id).scroll_bar_visibility(hidden).show(ui, |ui| ui.with_layout(layout, |ui| tools(app, ui, edge, wide, !vertical && room > 740.0)));
+                });
+            };
+            if vertical || app.config.settings.tools.kind != Kind::Table {
+                return row(app, ui);
             }
-            ui.with_layout(layout, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::splat(2.0);
-                grip = Some(grip_button(app, ui, vertical));
-                let id = ui.scope_id().with("scroll");
-                let hidden = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
-                let most = room - 26.0;
-                let area = if vertical { egui::ScrollArea::vertical().max_height(most).min_scrolled_height(most) } else { egui::ScrollArea::horizontal().max_width(most).min_scrolled_width(most) };
-                area.id_salt(id).scroll_bar_visibility(hidden).show(ui, |ui| ui.with_layout(layout, |ui| tools(app, ui, edge, wide, !vertical && room > 740.0)));
+            // The options of tables are towards the pages, over or under the tools.
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let id = egui::Id::unique("table options width");
+                let line = |ui: &mut Ui, width: f32| {
+                    let (r, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+                    ui.painter().hline(r.x_range(), r.center().y, (1.0, theme::now().border));
+                };
+                // Each in the middle of the other, as wide as they were.
+                let (first, second): (f32, f32) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+                let width = first.max(second);
+                let mut now = (0.0, 0.0);
+                let options = |app: &mut App, ui: &mut Ui| {
+                    let r = ui.horizontal(|ui| {
+                        ui.add_space((width - first) / 2.0);
+                        ui.scope(|ui| fitting(ui, "table options", room, |ui| crate::table_ui::options(app, ui))).response.rect.width()
+                    });
+                    r.inner
+                };
+                let mut tools = |app: &mut App, ui: &mut Ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space((width - second) / 2.0);
+                        ui.scope(|ui| row(app, ui)).response.rect.width()
+                    }).inner
+                };
+                if edge == Edge::Bottom {
+                    now.0 = options(app, ui);
+                    line(ui, width);
+                    now.1 = tools(app, ui);
+                } else {
+                    now.1 = tools(app, ui);
+                    line(ui, width);
+                    now.0 = options(app, ui);
+                }
+                if now != (first, second) {
+                    ui.ctx().data_mut(|d| d.insert_temp(id, now));
+                    ui.ctx().request_repaint();
+                }
             });
         });
     });
@@ -450,6 +517,7 @@ fn tools(app: &mut App, ui: &mut Ui, edge: Edge, wide: bool, named: bool) {
             Kind::Eraser => Icon::Eraser,
             Kind::Lasso => Icon::Lasso,
             Kind::Text => Icon::Text,
+            Kind::Table => Icon::Table,
         };
         let was = tools.kind == kind;
         let button = tool_button(ui, icon, &tr(kind.name()), was, named && was);
@@ -458,7 +526,7 @@ fn tools(app: &mut App, ui: &mut Ui, edge: Edge, wide: bool, named: bool) {
             app.canvas.as_mut().into_iter().for_each(|c| c.tool_changed(kind, time));
         }
         // Touched again, it shows what else there is.
-        if (matches!(kind, Kind::Pen | Kind::Eraser) || !wide && !matches!(kind, Kind::Lasso | Kind::Text)) && was {
+        if (matches!(kind, Kind::Pen | Kind::Eraser) || !wide && !matches!(kind, Kind::Lasso | Kind::Text | Kind::Table)) && was {
             let beside = match edge {
                 Edge::Left => egui::RectAlign::RIGHT_START,
                 Edge::Right => egui::RectAlign::LEFT_START,
@@ -484,7 +552,7 @@ fn tools(app: &mut App, ui: &mut Ui, edge: Edge, wide: bool, named: bool) {
             });
         }
     }
-    if wide && !matches!(tools.kind, Kind::Lasso | Kind::Text) {
+    if wide && !matches!(tools.kind, Kind::Lasso | Kind::Text | Kind::Table) {
         separator(ui, vertical);
         colors(tools, ui);
         if !tools.kind.colors(tools.sepia).is_empty() {

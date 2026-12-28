@@ -156,6 +156,8 @@ pub struct FirstPage {
     /// The page of an imported document (RGBA, not premultiplied).
     pub document: Option<Vec<u8>>,
     pub ink: Mesh,
+    /// Over the paper and the document, under the ink.
+    pub tables: Vec<crate::tables::Table>,
     /// False while the document is not there: another device is still sending it.
     pub is_complete: bool,
 }
@@ -196,7 +198,8 @@ fn drawn(mut nb: Notebook, page: notation_core::notebook::PageInfo, scale: f32, 
         crate::pdf::page_picture(bytes, b.page, page.rotation / 90 % 4, size, pixels)
     });
     let is_complete = document.is_some() || page.background.is_none();
-    Some(FirstPage { size, pixels, paper: mesh::paper_mesh(page.template, &crate::page_ui::screen_paper(&page, sepia)), document, ink: nb.page_mesh(&page.id), is_complete })
+    let tables = if page.tables.is_empty() { Vec::new() } else { nb.tables(Some(&page.id), &crate::lang::locale()).iter().map(crate::tables::Table::new).collect() };
+    Some(FirstPage { size, tables, pixels, paper: mesh::paper_mesh(page.template, &crate::page_ui::screen_paper(&page, sepia)), document, ink: nb.page_mesh(&page.id), is_complete })
 }
 
 /// Starts the thread that reads. `wake` is called when there are news.
@@ -312,7 +315,7 @@ fn work(device: &str, todo: &Receiver<Job>, tell: impl Fn(News)) {
                 let page = FirstPage {
                     size: (paper.width, paper.height),
                     pixels: page_pixels(paper, scale),
-                    paper: mesh::paper_mesh(template, &paper), document: None, ink: Mesh::default(), is_complete: true,
+                    paper: mesh::paper_mesh(template, &paper), document: None, ink: Mesh::default(), tables: Vec::new(), is_complete: true,
                 };
                 tell(News::FirstPage { key, page: Some(page) });
             }

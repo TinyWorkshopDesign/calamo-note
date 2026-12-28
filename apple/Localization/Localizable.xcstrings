@@ -1829,6 +1829,17 @@
         }
       }
     },
+    "Click a cell, or drag over several, on any page." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic su una cella, o trascina su più celle, in qualsiasi pagina."
+          }
+        }
+      }
+    },
     "Clear" : {
       "localizations" : {
         "it" : {
@@ -2675,6 +2686,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Modifica tabella"
+          }
+        }
+      }
+    },
+    "Enter confirms · Esc cancels" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invio conferma · Esc annulla"
           }
         }
       }
@@ -5173,6 +5195,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "o trascina sulla pagina. Tocca una cella per scriverci."
+          }
+        }
+      }
+    },
+    "or drag on the page. Click a cell to write in it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o trascina sulla pagina. Fai clic su una cella per scriverci."
           }
         }
       }

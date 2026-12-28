@@ -5,6 +5,7 @@ use crate::cover_art;
 use crate::fonts;
 use crate::gfx::{Draw, Gfx, Place};
 use crate::library::{Entry, FirstPage, Job, Library};
+use crate::tables::{self, Table, View};
 use egui::{Align, Color32, ColorImage, FontFamily, FontId, Galley, Painter, Pos2, Rect, TextureHandle, TextureId, Vec2, pos2, vec2};
 use notation_core::cover::{self, CoverImage, TitleArea};
 use notation_core::Cover;
@@ -26,7 +27,8 @@ enum Picture {
     Missing,
     Cover { texture: TextureHandle, area: TitleArea },
     /// Width over height of the page; whether all that is on it was there.
-    Page { id: TextureId, shape: f32, is_complete: bool },
+    /// With tables, what is over them is another picture.
+    Page { id: TextureId, shape: f32, is_complete: bool, tables: Vec<Table>, ink: Option<TextureId> },
 }
 
 struct Item {
@@ -41,7 +43,33 @@ struct Item {
 /// A page with all that changes how it looks.
 pub fn state(p: &PageInfo) -> String {
     let document = p.background.as_ref().map(|b| format!("{}:{}:{}", b.asset, b.page, p.rotation));
-    format!("{} r{} {:?} {} {}x{} {:?} {document:?}", p.id, p.revision ^ p.ink, p.template, p.stroke_count, p.paper.width, p.paper.height, crate::page_ui::screen_paper(p, crate::theme::now().sepia).color)
+    format!("{} r{} t{} {:?} {} {}x{} {:?} {document:?}", p.id, p.revision ^ p.ink, p.tables_revision, p.template, p.stroke_count, p.paper.width, p.paper.height, crate::page_ui::screen_paper(p, crate::theme::now().sepia).color)
+}
+
+/// A page drawn small: all in one picture or, with tables, its ink in another over them.
+pub fn page_pictures(gfx: &mut Gfx, renderer: &mut egui_wgpu::Renderer, size: (u32, u32), [mut below, ink]: [Vec<Draw>; 2], has_tables: bool) -> [Option<TextureId>; 2] {
+    let mut make = |draws: &[Draw], transparent: bool| {
+        let view = gfx.small_picture(size);
+        if transparent { gfx.render_ink(&view, size, draws) } else { gfx.render(&view, size, [1.0; 3], draws, None) }
+        renderer.register_native_texture(&gfx.device, &view, wgpu::FilterMode::Linear)
+    };
+    if !has_tables {
+        below.extend(ink);
+        return [Some(make(&below, false)), None];
+    }
+    [Some(make(&below, false)), (!ink.is_empty()).then(|| make(&ink, true))]
+}
+
+/// The tables of a page shown small, its corner at `origin`, `k` points for one of the page.
+pub fn small_tables<'a>(painter: &Painter, tables: impl IntoIterator<Item = &'a Table>, page: &PageInfo, origin: Pos2, k: f32, clip: Rect) {
+    let colors = tables::Colors::on(crate::page_ui::screen_paper(page, crate::theme::now().sepia).color);
+    let mut shapes = Vec::new();
+    for t in tables {
+        tables::draw(t, &colors, Default::default(), &View { origin, k }, clip.intersect(painter.clip_rect()), 1.0, painter.ctx(), &mut shapes);
+    }
+    for s in shapes {
+        painter.with_clip_rect(s.clip_rect).add(s.shape);
+    }
 }
 
 #[derive(Default)]
@@ -146,10 +174,16 @@ impl Covers {
                     t.draw(painter, rect, &area);
                 }
             }
-            Picture::Page { id, shape, .. } => {
+            Picture::Page { id, shape, tables, ink, .. } => {
                 let size = if rect.width() / shape <= rect.height() { vec2(rect.width(), rect.width() / shape) } else { vec2(rect.height() * shape, rect.height()) };
                 let page = Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, rect.bottom() - size.y), size);
                 painter.image(*id, page, all, Color32::WHITE);
+                if let Some(first) = e.info.pages.first() {
+                    small_tables(painter, tables, first, page.min, page.width() / first.paper.width, page);
+                }
+                if let Some(ink) = ink {
+                    painter.image(*ink, page, all, Color32::WHITE);
+                }
                 // Over the ink, as on the page when it is open.
                 if let Some(first) = e.info.pages.first() {
                     let painter = painter.with_clip_rect(page.intersect(painter.clip_rect()));
@@ -175,16 +209,19 @@ impl Covers {
             let _ = jobs.send(Job::Page { key, dir: e.dir.clone(), page: p.id.clone(), sepia: crate::theme::now().sepia, width });
             Item { title: None, picture: Picture::Asked, fonts: 0, page: Some((e.info.id.clone(), state)) }
         });
-        let Picture::Page { id, .. } = &item.picture else {
+        let Picture::Page { id, tables, ink, .. } = &item.picture else {
             painter.rect_filled(rect, crate::theme::CORNER, crate::theme::now().button);
             return true;
         };
         let tall = wide * p.paper.height / p.paper.width;
         let (across, down) = (rect.width() / wide, rect.height() / tall);
         let part = Rect::from_min_max(pos2((1.0 - across) / 2.0, 0.0), pos2((1.0 + across) / 2.0, down));
-        painter.add(egui::epaint::RectShape::filled(rect, crate::theme::CORNER, Color32::WHITE).with_texture(*id, part));
-        let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
         let corner = pos2(rect.center().x - wide / 2.0, rect.top());
+        let picture = |id| egui::epaint::RectShape::filled(rect, crate::theme::CORNER, Color32::WHITE).with_texture(id, part);
+        painter.add(picture(*id));
+        small_tables(painter, tables, p, corner, wide / p.paper.width, rect);
+        ink.iter().for_each(|ink| { painter.add(picture(*ink)); });
+        let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
         for t in &p.texts {
             crate::page_ui::draw_text(&painter, t, corner, wide / p.paper.width, on_pages);
         }
@@ -210,16 +247,13 @@ impl Covers {
             return;
         };
         let size = page.pixels;
-        let view = gfx.small_picture(size);
         let place = Place { scale: size.0 as f32 / page.size.0, x: 0.0, y: 0.0 };
         let document = page.document.as_ref().and_then(|d| gfx.upload_image(d, size, [0.0, 0.0, page.size.0, page.size.1]));
-        let draws: Vec<Draw> = [(gfx.upload(&page.paper), false), (document, false), (gfx.upload(&page.ink), true)]
-            .into_iter()
-            .filter_map(|(mesh, ink)| Some(Draw { mesh: mesh?, place, ink, clip: None }))
-            .collect();
-        gfx.render(&view, size, [1.0; 3], &draws, None);
-        let id = renderer.register_native_texture(&gfx.device, &view, wgpu::FilterMode::Linear);
-        item.picture = Picture::Page { id, shape: page.size.0 / page.size.1, is_complete: page.is_complete };
+        let below = [gfx.upload(&page.paper), document].into_iter().flatten().map(|mesh| Draw { mesh, place, ink: false, clip: None }).collect();
+        let ink = gfx.upload(&page.ink).map(|mesh| Draw { mesh, place, ink: true, clip: None }).into_iter().collect();
+        let [id, ink] = page_pictures(gfx, renderer, size, [below, ink], !page.tables.is_empty());
+        let Some(id) = id else { return };
+        item.picture = Picture::Page { id, shape: page.size.0 / page.size.1, is_complete: page.is_complete, tables: page.tables, ink };
     }
 
     /// Fonts were given to egui again.
@@ -242,8 +276,9 @@ impl Covers {
                 Some((id, now)) => library.notebooks.iter().filter(|e| &e.info.id == id).any(|e| e.info.pages.iter().any(|p| state(p) == *now)),
             };
             let stays = there && !matches!(item.picture, Picture::Page { is_complete: false, .. });
-            if let (false, Picture::Page { id, .. }) = (stays, &item.picture) {
+            if let (false, Picture::Page { id, ink, .. }) = (stays, &item.picture) {
                 renderer.free_texture(id);
+                ink.iter().for_each(|ink| renderer.free_texture(ink));
             }
             stays
         });

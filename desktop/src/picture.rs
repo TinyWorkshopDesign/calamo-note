@@ -7,6 +7,7 @@
 //!   tap X,Y FINGERS           that many fingers, for a moment
 //!   size WxH                  the window becomes this big
 //!   right X,Y                 the right button of the mouse
+//!   shift                     the next stroke is with this key down
 //!   key [Ctrl+][Shift+]NAME   and `text TEXT`
 //!   open TITLE                a notebook of the list
 //!   wait SECONDS (of its clock), sleep SECONDS (really, for what others write meanwhile)
@@ -109,6 +110,10 @@ impl Stage {
             "eraser" => Source::Eraser,
             "mouse" => Source::Mouse,
             "finger" => Source::Finger(0),
+            "shift" => {
+                self.app.modifiers = egui::Modifiers::SHIFT;
+                return Some(());
+            }
             "pinch" => {
                 let (at, factor) = rest.split_once(' ')?;
                 let (at, factor) = (numbers(at)?, factor.parse::<f32>().ok()?);

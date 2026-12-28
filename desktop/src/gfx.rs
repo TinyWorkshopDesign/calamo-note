@@ -40,10 +40,19 @@ pub struct Draw {
 
 /// The interface, as egui left it.
 pub struct Overlay<'a> {
+    /// Under the ink: the tables, drawn with the pages.
+    pub under: Under<'a>,
     pub renderer: &'a mut egui_wgpu::Renderer,
     pub jobs: &'a [egui::ClippedPrimitive],
     pub textures: &'a egui::TexturesDelta,
     pub pixels_per_point: f32,
+}
+
+/// What egui draws between the meshes, after the first `after` of them.
+pub struct Under<'a> {
+    pub renderer: &'a mut egui_wgpu::Renderer,
+    pub jobs: &'a [egui::ClippedPrimitive],
+    pub after: usize,
 }
 
 struct Targets {
@@ -214,6 +223,12 @@ impl Gfx {
         Ok(Gfx { device, queue, format, adapter: name, present_adapter: adapter, flat, ink, image, image_layout: paper_layout, image_sampler, uniform_layout, paper, uniforms, targets: None })
     }
 
+    /// For `Under`: draws with the samples and the depth of the pages.
+    pub fn under_renderer(&self) -> egui_wgpu::Renderer {
+        let options = egui_wgpu::RendererOptions { msaa_samples: SAMPLES, depth_stencil_format: Some(DEPTH), ..Default::default() };
+        egui_wgpu::Renderer::new(&self.device, self.format, options)
+    }
+
     /// None for an empty mesh.
     pub fn upload(&self, mesh: &Mesh) -> Option<Arc<GpuMesh>> {
         if mesh.is_empty() {
@@ -309,6 +324,11 @@ impl Gfx {
         self.render_over(target, size, wgpu::Color { r: clear[0], g: clear[1], b: clear[2], a: 1.0 }, draws, overlay);
     }
 
+    /// Meshes alone, for the interface to show over something else.
+    pub fn render_ink(&mut self, target: &wgpu::TextureView, size: (u32, u32), draws: &[Draw]) {
+        self.render_over(target, size, wgpu::Color::TRANSPARENT, draws, None);
+    }
+
     /// Meshes alone in a picture `size` pixels large, RGBA not premultiplied;
     /// `transparent`: where nothing is drawn, else on white.
     pub fn draw_picture(&mut self, size: (u32, u32), draws: &[Draw], transparent: bool) -> Result<Vec<u8>, String> {
@@ -327,12 +347,22 @@ impl Gfx {
         Ok(pixels)
     }
 
-    fn render_over(&mut self, target: &wgpu::TextureView, size: (u32, u32), clear: wgpu::Color, draws: &[Draw], overlay: Option<Overlay>) {
+    fn render_over(&mut self, target: &wgpu::TextureView, size: (u32, u32), clear: wgpu::Color, draws: &[Draw], mut overlay: Option<Overlay>) {
         self.prepare(size, draws);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let clear = wgpu::LoadOp::Clear(clear);
+        if let Some(o) = &mut overlay {
+            let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [size.0, size.1], pixels_per_point: o.pixels_per_point };
+            // Only texts and plain shapes: of the textures it needs that of the letters.
+            for (id, deltas) in o.textures.set.iter().filter(|t| *t.0 == egui::TextureId::default()) {
+                for delta in deltas {
+                    o.under.renderer.update_texture(&self.device, &self.queue, *id, delta);
+                }
+            }
+            o.under.renderer.update_buffers(&self.device, &self.queue, &mut encoder, o.under.jobs, &screen);
+        }
         if let Some(targets) = &self.targets {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("page"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &targets.color,
@@ -347,8 +377,14 @@ impl Gfx {
                 }),
                 ..Default::default()
             });
+            let mut pass = pass.forget_lifetime();
             pass.set_bind_group(1, &self.paper, &[]);
             for (i, d) in draws.iter().enumerate() {
+                if let Some(o) = overlay.as_ref().filter(|o| o.under.after == i && !o.under.jobs.is_empty()) {
+                    let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [size.0, size.1], pixels_per_point: o.pixels_per_point };
+                    o.under.renderer.render(&mut pass, o.under.jobs, &screen);
+                    pass.set_viewport(0.0, 0.0, size.0 as f32, size.1 as f32, 0.0, 1.0);
+                }
                 let Some([x, y, w, h]) = pixels(d.clip, size) else { continue };
                 pass.set_scissor_rect(x, y, w, h);
                 match &d.mesh.image {
@@ -365,6 +401,10 @@ impl Gfx {
                 pass.set_vertex_buffer(0, d.mesh.vertices.slice(..));
                 pass.set_index_buffer(d.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..d.mesh.count, 0, 0..1);
+            }
+            if let Some(o) = overlay.as_ref().filter(|o| o.under.after >= draws.len() && !o.under.jobs.is_empty()) {
+                let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [size.0, size.1], pixels_per_point: o.pixels_per_point };
+                o.under.renderer.render(&mut pass, o.under.jobs, &screen);
             }
         }
         if let Some(o) = overlay {

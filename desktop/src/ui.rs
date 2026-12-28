@@ -170,7 +170,9 @@ fn notebook(app: &mut App, ui: &mut Ui) {
     if let Some(c) = &mut app.canvas {
         c.update_search();
     }
+    crate::table_ui::tables(app, ui);
     page_ui::texts(app, ui);
+    crate::table_ui::marks(app, ui);
     crate::search_ui::marks(app, ui);
     page_ui::editor(app, ui);
     crate::desk::show(app, ui);
@@ -180,6 +182,7 @@ fn notebook(app: &mut App, ui: &mut Ui) {
     page_ui::selection_bar(app, ui);
     page_ui::page_menu(app, ui);
     page_ui::paper_sheet(app, ui);
+    crate::table_ui::over(app, ui);
 }
 
 pub fn add_page(app: &mut App) {
@@ -189,7 +192,10 @@ pub fn add_page(app: &mut App) {
 
 pub fn show_pages(app: &mut App) {
     let time = app.time;
-    app.canvas.as_mut().into_iter().for_each(|c| c.finish_text(time));
+    app.canvas.as_mut().into_iter().for_each(|c| {
+        c.finish_text(time);
+        c.close_table();
+    });
     app.pages_shown = true;
 }
 
@@ -256,7 +262,7 @@ pub fn more(app: &mut App, ui: &mut Ui, pages: bool) {
                         ui.close();
                     }
                     if c.pages.len() > 1 && ui.add(egui::Button::new(RichText::new(tr("Delete Page")).color(Color32::from_rgb(0xE5, 0x3B, 0x35))).frame_when_inactive(false)).clicked() {
-                        changed = c.notebook.delete_page(&page.id);
+                        c.delete_page(&page.id);
                         ui.close();
                     }
                     if changed {
