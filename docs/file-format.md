@@ -147,7 +147,14 @@ symbol still in the library.
 - `design`: a design of `core/notation-core/src/cover.rs`, or `photo`; `""`
   shows the first page (the default). Readers also show the first page for a
   design they do not know.
+  The motifs `rosette`, `waves`, `orbit` and `leaf` share six colors: `#135954`,
+  `#b55334`, `#283f65`, `#766539`, `#62364c` and `#513120`. They write the title
+  under the drawing (`plain`) unless another `label` is given.
 - `color`, optional: one of the design's colors, by default its first.
+- `automatic` is true only when the app chose the cover. Omit it for manual
+  choices. When absent, keep the design even if the color is missing. A theme
+  may substitute artwork for an automatic cover without changing the file.
+  Older readers ignore this field and use the stored design and color.
 - `label`, optional: how the title is shown: `label`, `plate`, `slip`, `band`,
   `plain` (on the cover itself) or `none`; the first three with rounded corners
   when `-round` is added. By default as the design prefers.

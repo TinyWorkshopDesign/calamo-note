@@ -49,6 +49,19 @@ struct ToolSlot: Codable, Identifiable, Equatable {
         }
     }
 
+    /// Drawn for the app; see `InkTool.glyph` for the types of pen.
+    var glyph: String? {
+        switch kind {
+        case .pen: return penType.glyph
+        case .pencil: return "GlyphPencil"
+        case .highlighter: return "GlyphHighlighter"
+        case .eraser: return "GlyphEraser"
+        case .lasso: return "GlyphLasso"
+        case .select: return "GlyphSelect"
+        case .text: return "GlyphText"
+        }
+    }
+
     var title: String {
         switch kind {
         case .pen: return penType.title
@@ -127,7 +140,14 @@ final class ToolState: ObservableObject {
     /// Three sizes offered for each kind.
     @Published private var sizesByKind = ToolState.defaultSizes
     /// The options of the selected tool are open in the bar; working on the page closes them.
-    @Published var showsOptions = false
+    @Published var showsOptions = false {
+        didSet { if !showsOptions { optionsPart = .all } }
+    }
+    /// All of them from the tool itself, or those of one of the small controls after the tools.
+    enum OptionsPart { case all, colors, line }
+    @Published private(set) var optionsPart = OptionsPart.all
+    /// Opened by holding a tool.
+    let picker = ToolPicker()
     /// The ruler lies over the page, whatever the tool.
     @Published var showsRuler = false
     /// The size slider is being dragged: show the size preview.
@@ -197,8 +217,18 @@ final class ToolState: ObservableObject {
     /// The options of the tool are open, and it has some.
     var hasOptions: Bool { showsOptions && kind != .lasso && kind != .select }
 
+    /// What to show of the options: not every tool has both parts.
+    var shownPart: OptionsPart { kind == .text || kind == .eraser || (optionsPart == .colors && colors.isEmpty) ? .all : optionsPart }
+
+    func toggleOptions(_ part: OptionsPart = .all) {
+        if showsOptions, optionsPart == part { return showsOptions = false }
+        optionsPart = part
+        showsOptions = true
+    }
+
     func select(id: UUID) {
         guard id != selectedID, let slot = slot(id) else { return }
+        optionsPart = .all
         previousID = selectedID
         if ![.eraser, .lasso, .text, .select].contains(slot.kind) { lastInkID = id }
         selectedID = id
@@ -209,7 +239,7 @@ final class ToolState: ObservableObject {
     /// on an iPhone they open with the tool, and close with the first line.
     func tapped(_ slot: ToolSlot) {
         if slot.id == selectedID {
-            showsOptions.toggle()
+            toggleOptions()
         } else {
             select(id: slot.id)
             if isPhone, PencilSettings.fingerDraws { showsOptions = true }
@@ -406,6 +436,12 @@ final class ToolState: ObservableObject {
             if kind == .text { return format(.color(colors[newValue])) }
             current.color = colors[newValue]
         }
+    }
+
+    /// Writes in a color that is not one of the swatches, which stay as they are.
+    var ink: UInt32 {
+        get { kind == .text ? shownLook.style.color : current.color }
+        set { if kind == .text { format(.color(newValue)) } else { current.color = newValue } }
     }
 
     /// Replaces swatch `index` of the current kind with `rgba` (alpha set per

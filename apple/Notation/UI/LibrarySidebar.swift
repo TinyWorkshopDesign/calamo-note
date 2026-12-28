@@ -14,6 +14,15 @@ struct LibrarySidebar: View {
     /// Dropped to be made secure.
     @State private var toProtect: [NotebookSummary] = []
 
+    @State private var icon = AppIconChoice.nib
+
+    /// In a list that has the field: the secure notes and the deleted ones are not searched.
+    private func search() {
+        if current == .secure || current == .deleted { go(.main) } else { go(current) }
+        // Once it is shown.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { AppActions.shared.library.send(.find) }
+    }
+
     private var closed: Set<String> { Set(closedPaths.split(separator: "\n").map(String.init)) }
 
     var body: some View {
@@ -21,7 +30,17 @@ struct LibrarySidebar: View {
         let folders = store.folders, closed = closed
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 12) {
+                    Image(icon.rawValue + "Preview").resizable().frame(width: 36, height: 36)
+                        .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                    Text(verbatim: "Calamo Note").themeTitle(.headline)
+                }
+                .padding(.leading, 6)
+                .padding(.bottom, 14)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
                 row(.main, loc("Notebooks"), icon: "books.vertical", count: store.listed.count, dropFiles: { store.take($0, into: "") }) { store.drop($0, into: "") }
+                SidebarRow(name: loc("Search"), glyph: "GlyphSearch", isCurrent: false, action: search)
                 row(.recents, loc("Recents"), icon: "clock")
                 row(.favorites, loc("Favorites"), icon: "star", count: store.listed.filter(\.info.favorite).count) { items in
                     let dropped = store.notebooks(in: items)
@@ -55,6 +74,9 @@ struct LibrarySidebar: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
+        .themedScreen(\.rail)
+        .onAppear { icon = .current }
+        .onReceive(NotificationCenter.default.publisher(for: AppIconChoice.changed)) { _ in icon = .current }
         .navigationTitle("Library")
         .barTitleFont()
         .navigationBarTitleDisplayMode(.inline)
@@ -68,8 +90,10 @@ struct LibrarySidebar: View {
     }
 
     private func folderRow(_ f: NotebookFolder, hasInside: Bool, isClosed: Bool) -> some View {
-        SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.image ?? Image(systemName: "folder.fill"), color: FolderColor.color(f.color),
-                   count: store.contents(of: f).count, isCurrent: current == .folder(f.path), role: .folders,
+        let count = store.contents(of: f).count, isCurrent = current == .folder(f.path)
+        // Those with a symbol of their own are known by it.
+        return SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.image, folder: isCurrent ? .open : count > 0 ? .full : .empty, color: FolderColor.color(f.color),
+                   count: count, isCurrent: isCurrent, role: .folders,
                    level: NotebookFolder.depth(f.path) - 1, isClosed: hasInside ? isClosed : nil,
                    toggle: { setClosed(f.path, !isClosed) }, drop: { store.drop($0, into: f.path) },
                    dropFiles: { store.take($0, into: f.path) }) { go(.folder(f.path)) }
@@ -94,7 +118,10 @@ struct LibrarySidebar: View {
 
 private struct SidebarRow: View {
     var name: String
-    var icon: Image
+    /// Of the system; nil: a folder.
+    var icon: Image?
+    var glyph: String?
+    var folder = FolderState.empty
     var color = Color.accentColor
     var count = 0
     var isCurrent: Bool
@@ -110,6 +137,7 @@ private struct SidebarRow: View {
     var dropFiles: (([NSItemProvider]) -> Bool)?
     var action: () -> Void
     @State private var targeted = false
+    @Environment(\.palette) private var palette
 
     var body: some View {
         if let drop {
@@ -129,11 +157,14 @@ private struct SidebarRow: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(spacing: 10) {
-                    icon
-                        .font(.system(size: 17))
+                    Group {
+                        if let icon { icon.font(.system(size: 17)) } else {
+                            Image(glyph ?? (targeted ? FolderState.open : folder).glyph).resizable().frame(width: 22, height: 22)
+                        }
+                    }
                         .foregroundStyle(color)
                         .frame(width: 26)
-                    Text(name).appFont(.body, weight: isCurrent ? .semibold : .regular, for: role).lineLimit(1)
+                    Text(name).appFont(.body, weight: isCurrent ? .semibold : .regular, for: role).lineLimit(1).foregroundStyle(isCurrent ? .theme(\.accent) : .theme(\.ink))
                     Spacer(minLength: 4)
                     if count > 0 { Text("\(count)").appFont(.subheadline, digits: true).foregroundStyle(.secondary) }
                 }
@@ -157,7 +188,7 @@ private struct SidebarRow: View {
                 .accessibilityLabel(isClosed ? "Show folders inside" : "Hide folders inside")
             }
         }
-        .background(targeted ? Color.accentColor.opacity(0.25) : isCurrent ? Color.primary.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .background(targeted ? Color.accentColor.opacity(0.25) : isCurrent ? Color(rgb: palette.selection) : .clear, in: RoundedRectangle(cornerRadius: 12))
         .hoverEffect(.highlight)
     }
 }

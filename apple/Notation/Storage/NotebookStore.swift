@@ -381,7 +381,8 @@ final class NotebookStore: ObservableObject {
                 entries = FolderLibrary.read(url)
                 for item in items where item.pathExtension == ext {
                     let packageURL = root.appendingPathComponent(item.lastPathComponent, isDirectory: true)
-                    let vault = Core.identify(item)?.vault
+                    guard let identity = Core.identify(item) else { skippedPackage = true; continue }
+                    let vault = identity.vault
                     // Read-only: this notebook instance never flushes.
                     guard let nb = try? CoreNotebook.openListed(at: item, device: Thumbnails.readerDevice) else {
                         skippedPackage = true
@@ -398,11 +399,11 @@ final class NotebookStore: ObservableObject {
                     if isService {
                         // Nobody looks at it.
                         add(NotebookSummary(url: packageURL, info: info))
-                    } else if let ready = cached[packageURL], ready.key == key {
+                    } else if let ready = cached[packageURL], ready.key == key, vault == nil || ready.isCover {
                         rendered[packageURL] = ready
                         add(NotebookSummary(url: packageURL, info: info, thumbnail: ready.image, showsCover: ready.isCover))
                     } else {
-                        let (image, isCover, complete) = Thumbnails.shared.picture(nb, info: info, package: item)
+                        let (image, isCover, complete) = Thumbnails.shared.picture(nb, info: info, package: item, allowFirstPage: vault == nil && !isLocked)
                         if let image, complete { rendered[packageURL] = (key, image, isCover) }
                         add(NotebookSummary(url: packageURL, info: info, thumbnail: image, showsCover: isCover))
                     }
@@ -844,7 +845,7 @@ final class NotebookStore: ObservableObject {
 
     /// Copies the picture of a photo cover into the package. Like every asset it
     /// is never changed; an old one stays, another device may still show it.
-    private static func store(_ draft: CoverDraft, in package: URL) throws -> CoverInfo {
+    static func store(_ draft: CoverDraft, in package: URL) throws -> CoverInfo {
         guard draft.cover.isPhoto, let photo = draft.photo else { return draft.cover }
         var cover = draft.cover
         let path = "\(PdfAssets.directory)/\(UUID().uuidString).jpg"
@@ -1244,6 +1245,9 @@ final class NotebookStore: ObservableObject {
         }
     }
 
+    /// A notebook became secure: what the screens kept of it has to go.
+    var onProtected: ((String) -> Void)?
+
     /// Encrypts notebooks with the password there is, without asking for it, or (`isSecure`
     /// false, once unlocked) takes the protection away. They stay in their folders. Each
     /// becomes a new one, checked before the old is removed; other devices see it the same way.
@@ -1274,6 +1278,7 @@ final class NotebookStore: ObservableObject {
                     throw CoreError(message: loc("“\(nb.title)” was being changed by another device. Try again in a moment."))
                 }
                 removePackage(nb)
+                if isSecure { onProtected?(nb.info.id) }
                 notebooks.removeAll { $0.url == nb.url }
                 // In its place at once, with the padlock or without.
                 var new = isSecure ? nb.closed : nb

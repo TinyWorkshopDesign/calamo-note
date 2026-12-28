@@ -31,14 +31,15 @@ struct RotateMenuItems: View {
     }
 }
 
-/// All pages as thumbnails: tap to go there, drag to reorder, long press for
+/// The cover and all pages as thumbnails: tap to go there, drag to reorder, long press for
 /// insert, duplicate and delete.
 struct PageManagerView: View {
     @ObservedObject var session: NotebookSession
+    @ObservedObject var thumbnails: PageThumbnails
     var current: Int
+    var openCover: () -> Void
     var open: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var thumbnails: [String: (key: String, image: UIImage)] = [:]
 
     private let columns = [GridItem(.adaptive(minimum: 140, maximum: 180), spacing: 20)]
 
@@ -46,12 +47,21 @@ struct PageManagerView: View {
         NavigationStack {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 24) {
+                    Button(action: openCover) {
+                        VStack(spacing: 6) {
+                            CoverThumbnail(session: session, thumbnails: thumbnails, width: 200 * Covers.aspectRatio).frame(height: 200)
+                            Text("Cover").appFont(.caption1).foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     ForEach(Array(session.info.pages.enumerated()), id: \.element.id) { index, page in
                         cell(page, index: index)
                     }
                 }
                 .padding(20)
             }
+            .background(.theme(\.background))
             .navigationTitle("Pages")
             .barTitleFont()
             .navigationBarTitleDisplayMode(.inline)
@@ -70,8 +80,7 @@ struct PageManagerView: View {
 
     private func cell(_ page: PageInfo, index: Int) -> some View {
         VStack(spacing: 6) {
-            thumbnail(page)
-                .aspectRatio(page.paper.width / page.paper.height, contentMode: .fit)
+            PageThumbnail(session: session, thumbnails: thumbnails, page: page)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
                 .overlay(RoundedRectangle(cornerRadius: 4)
                     .stroke(index == current ? Color.accentColor : Color.gray.opacity(0.3), lineWidth: index == current ? 3 : 1))
@@ -81,94 +90,16 @@ struct PageManagerView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { open(index) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Page \(index + 1)")
+        .accessibilityAddTraits(index == current ? [.isButton, .isSelected] : .isButton)
         .draggable(page.id)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first, id != page.id else { return false }
             session.movePage(id, to: index)
             return true
         }
-        .contextMenu {
-            Button {
-                session.insertPage(after: page.id)
-            } label: {
-                Label("Insert Page After", systemImage: "plus.rectangle.portrait")
-            }
-            Button {
-                session.duplicatePage(page.id)
-            } label: {
-                Label("Duplicate", systemImage: "plus.square.on.square")
-            }
-            if page.background != nil {
-                Menu {
-                    RotateMenuItems(session: session, page: page)
-                } label: {
-                    Label("Rotate", systemImage: "rotate.right")
-                }
-            }
-            if index > 0 {
-                Button {
-                    session.movePage(page.id, to: index - 1)
-                } label: {
-                    Label("Move Earlier", systemImage: "arrow.left")
-                }
-            }
-            if index < session.info.pages.count - 1 {
-                Button {
-                    session.movePage(page.id, to: index + 1)
-                } label: {
-                    Label("Move Later", systemImage: "arrow.right")
-                }
-            }
-            if session.info.pages.count > 1 {
-                Button(role: .destructive) {
-                    session.deletePage(page.id)
-                } label: {
-                    Label("Delete", systemImage: "trash")
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func thumbnail(_ page: PageInfo) -> some View {
-        let key = "\(page.revision)-\(page.template.rawValue)-\(page.paper.width)x\(page.paper.height)-\(page.paper.color)-\(page.paper.spacing)"
-        if let t = thumbnails[page.id], t.key == key {
-            Image(uiImage: t.image).resizable()
-        } else {
-            Color.white
-                .task(id: key) {
-                    let image: UIImage?
-                    if let bg = page.background {
-                        // The document page is drawn off the main thread; only its ink is added here.
-                        let paper = await PdfThumbnailer.shared.image(package: session.url, background: bg, paper: page.paper,
-                                                                      pixelWidth: Self.thumbnailWidth)
-                        guard !Task.isCancelled else { return }
-                        image = paper.flatMap { Thumbnails.shared.addInk(session.core, page: page, to: $0) }
-                            .map { UIImage(cgImage: $0, scale: 2, orientation: .up) }
-                    } else {
-                        await Task.yield()
-                        image = Thumbnails.shared.render(session.core, page: page, package: session.url,
-                                                         pixelWidth: Self.thumbnailWidth, imageScale: 2)
-                    }
-                    if let image { store(image, key: key, for: page.id) }
-                }
-        }
-    }
-
-    private static let thumbnailWidth = 320
-    /// Thumbnails kept (about 0.6 MB each); more than fit on a screen.
-    private static let thumbnailLimit = 80
-
-    /// Keeps a thumbnail; in long notebooks the ones farthest from it are dropped.
-    private func store(_ image: UIImage, key: String, for id: String) {
-        thumbnails[id] = (key, image)
-        guard thumbnails.count > Self.thumbnailLimit else { return }
-        let order = Dictionary(uniqueKeysWithValues: session.info.pages.enumerated().map { ($1.id, $0) })
-        let here = order[id] ?? 0
-        let distance = { (id: String) in order[id].map { abs($0 - here) } ?? Int.max }
-        for old in thumbnails.keys.sorted(by: { distance($0) > distance($1) }).prefix(Self.thumbnailLimit / 4) {
-            thumbnails[old] = nil
-        }
+        .contextMenu { PageMenuItems(session: session, page: page, index: index) }
     }
 }
 
@@ -217,7 +148,7 @@ struct PaperSettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section("Template") {
                     TemplateChooser(template: Binding(get: { page?.template ?? .blank },
                                                       set: { session.setTemplate($0, page: pageID) }))

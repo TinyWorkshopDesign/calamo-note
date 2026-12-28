@@ -17,10 +17,7 @@ pub fn open(app: &mut App) {
     }
     c.finish_text(app.time);
     c.clear_selection();
-    if c.search.is_none() {
-        c.search = Some(Search::new());
-    }
-    app.ctx.memory_mut(|m| m.request_focus(field()));
+    c.search.get_or_insert_with(Search::new).focus_query = true;
 }
 
 pub fn close(app: &mut App) {
@@ -31,6 +28,13 @@ pub fn close(app: &mut App) {
 
 fn field() -> egui::Id {
     egui::Id::unique("search field")
+}
+
+/// Search commands still belong to the notebook while its query has focus.
+/// In particular, leave word selection and ordinary typing to the text field.
+pub fn shortcut(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key) -> bool {
+    modifiers.ctrl && !modifiers.alt && (key == egui::Key::G || modifiers.shift && key == egui::Key::F)
+        && ctx.memory(|m| m.has_focus(field()))
 }
 
 /// The line of the search under the bar.
@@ -46,6 +50,10 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
     // In a narrow window the field is shorter.
     let window = ui.ctx().content_rect().width();
     let response = ui.add(egui::TextEdit::singleline(&mut s.query).id(field()).hint_text(tr("Search")).desired_width((window - 330.0).clamp(80.0, 200.0)).margin(egui::Margin::symmetric(4, 8)));
+    // The first pass of a newly opened area only measures it and discards focus.
+    if ui.is_visible() && std::mem::take(&mut s.focus_query) {
+        response.request_focus();
+    }
     if s.query != before {
         // Typing again starts from the first result.
         (s.dirty, s.current, s.chosen) = (true, None, false);
@@ -117,8 +125,12 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
             }
         });
     });
+    let everywhere = icon_button(ui, Icon::Books, &tr("Search All Notebooks"), true, false).clicked();
     if ui.button(tr("Done")).clicked() {
         closes = true;
+    }
+    if everywhere {
+        return app.search_everywhere();
     }
     if closes {
         close(app);
@@ -183,4 +195,27 @@ fn letters(galley: &egui::Galley, range: (usize, usize)) -> Vec<Rect> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Key, Modifiers};
+
+    #[test]
+    fn notebook_search_keeps_its_shortcuts_while_typing() {
+        let ctx = egui::Context::default();
+        let ctrl = Modifiers::CTRL;
+        let both = ctrl | Modifiers::SHIFT;
+        ctx.memory_mut(|m| m.request_focus(field()));
+        assert!(ctx.egui_wants_keyboard_input());
+        assert!(shortcut(&ctx, both, Key::F));
+        assert!(shortcut(&ctx, ctrl, Key::G));
+        assert!(shortcut(&ctx, both, Key::G));
+        assert!(!shortcut(&ctx, Modifiers::NONE, Key::P));
+        assert!(!shortcut(&ctx, both, Key::ArrowLeft));
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique("library search")));
+        assert!(!shortcut(&ctx, both, Key::F));
+        assert!(!shortcut(&ctx, ctrl, Key::G));
+    }
 }

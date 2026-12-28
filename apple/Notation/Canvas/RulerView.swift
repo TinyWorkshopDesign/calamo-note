@@ -25,8 +25,8 @@ final class RulerView: UIView, UIGestureRecognizerDelegate {
     private static let snapStep = CGFloat.pi / 12
     private static let snapReach = 2 * CGFloat.pi / 180
 
-    /// Pencil touches on the ruler.
-    var onPencil: ((Set<UITouch>, UIEvent?, UITouch.Phase) -> Void)?
+    /// The system took these touches away from the view.
+    var onTaken: ((Set<UITouch>) -> Void)?
     /// A tap on the angle, or a right click anywhere (superview coordinates).
     var onMenu: ((CGPoint) -> Void)?
     var onGrab: (() -> Void)?
@@ -55,7 +55,7 @@ final class RulerView: UIView, UIGestureRecognizerDelegate {
 
     /// Off while the Pencil is down: a resting hand must not move the ruler.
     var isMovable = true {
-        didSet { gestureRecognizers?.forEach { if !($0 is UIHoverGestureRecognizer) { $0.isEnabled = isMovable } } }
+        didSet { gestureRecognizers?.forEach { if !($0 is UIHoverGestureRecognizer || $0 is PencilInput) { $0.isEnabled = isMovable } } }
     }
 
     init() {
@@ -168,15 +168,11 @@ final class RulerView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: - Touches
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, event, .began) }
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, event, .moved) }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, event, .ended) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, event, .cancelled) }
-
-    private func forward(_ touches: Set<UITouch>, _ event: UIEvent?, _ phase: UITouch.Phase) {
-        let pencil = touches.filter { $0.type == .pencil }
-        if !pencil.isEmpty { onPencil?(pencil, event, phase) }
-    }
+    // The Pencil has a recognizer of the canvas here. Nothing goes on to the views behind.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { onTaken?(touches) }
 
     @objc private func panned(_ g: UIPanGestureRecognizer) {
         guard let superview else { return }

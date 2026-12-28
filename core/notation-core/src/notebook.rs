@@ -4,8 +4,8 @@
 use crate::cover::Cover;
 use crate::document::{redo_form, Document, Page, StrokeEntry};
 use crate::erase::{self, Eraser};
-use crate::ink::{RawSample, StrokeBuilder};
-use crate::mesh::{self, Mesh, Vertex};
+use crate::ink::{self, RawSample, StrokeBuilder};
+use crate::mesh::{self, Mesh};
 use crate::model::{Background, InkPoint, PageTemplate, Paper, Stroke, StrokeStyle};
 use crate::geometry::{point_in_polygon, Affine, Rect, V2};
 use crate::model::Color;
@@ -741,7 +741,7 @@ impl Notebook {
         };
         let mut m = mesh::tessellate_stroke(&pts, &a.style);
         let layer = if a.style.tool.is_highlighter() { mesh::LAYER_ACTIVE_HIGHLIGHTER } else { mesh::LAYER_ACTIVE_PEN };
-        m.set_depth(mesh::layer_depth(layer));
+        m.set_layer(layer);
         m
     }
 
@@ -862,11 +862,13 @@ impl Notebook {
             }
         }
         let (mut hl, mut pen) = (mesh::LAYER_HIGHLIGHTER, mesh::LAYER_PEN);
+        // Fewer only on a page with more than fifty thousand strokes.
+        let soft = ((mesh::LAYER_ACTIVE_PEN - mesh::LAYER_PEN) / strokes.len().max(1) as u32).clamp(1, mesh::SOFT_LAYERS);
         for highlighters in [true, false] {
             for s in strokes.iter().filter(|s| s.style.tool.is_highlighter() == highlighters) {
                 let ordinal = if highlighters { &mut hl } else { &mut pen };
-                out.append(&self.stroke_meshes[&s.id].1,mesh::layer_depth(*ordinal));
-                *ordinal += 1;
+                out.append_layer(&self.stroke_meshes[&s.id].1, *ordinal, soft);
+                *ordinal += if ink::material(&s.style) == 1 { soft } else { 1 };
             }
         }
         out
@@ -1058,13 +1060,12 @@ impl Notebook {
         for id in &ids {
             let Some(e) = self.doc.strokes.get(id) else { continue };
             let m = stroke_mesh(&mut self.stroke_meshes, e);
-            let base = out.vertices.len() as u32;
-            let z = mesh::layer_depth(if e.stroke.style.tool.is_highlighter() { mesh::LAYER_ACTIVE_HIGHLIGHTER } else { mesh::LAYER_ACTIVE_PEN });
-            out.vertices.extend(m.vertices.iter().map(|v| {
-                let (x, y) = t.apply((v.x, v.y));
-                Vertex { x, y, z, ..*v }
-            }));
-            out.indices.extend(m.indices.iter().map(|i| i + base));
+            let base = out.vertices.len();
+            let layer = if e.stroke.style.tool.is_highlighter() { mesh::LAYER_ACTIVE_HIGHLIGHTER } else { mesh::LAYER_ACTIVE_PEN };
+            out.append_layer(m, layer, mesh::SOFT_LAYERS);
+            for v in &mut out.vertices[base..] {
+                (v.x, v.y) = t.apply((v.x, v.y));
+            }
         }
         out
     }

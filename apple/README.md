@@ -40,7 +40,11 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/UI/` | notebook list, bars, tool presets, choice of the app icon |
 | `Notation/Canvas/Exporter.swift` | pages as PDF or PNG |
 | `QuickLook/` | the extensions that draw icons and previews of notebooks in Finder and Files |
-| `Notation/Assets.xcassets` | app icons, written by `scripts/render-app-icons.swift`: do not edit by hand |
+| `Notation/UI/Theme.swift` | the themes and their colors, and the choice of one |
+| `Notation/UI/ToolDock.swift`, `Notation/UI/ToolPicker.swift` | the bar of the tools, that attaches to the four sides; the choice made by holding one |
+| `Notation/UI/PagesRail.swift`, `Notation/UI/CoverEditor.swift` | the cover and the pages beside the canvas, and the cover being changed |
+| `Notation/UI/LastPages.swift` | the page to go on writing from, and the pictures of pages in the library |
+| `Notation/Assets.xcassets` | written by `scripts/sync-apple-art.py` (icon, tools, folders, cover of Leonardo) and `scripts/render-app-icons.swift` (the other icons): do not edit by hand |
 
 ## Build
 
@@ -73,6 +77,21 @@ xcrun devicectl device install app --device <device id> \
 
 XCFramework of the core for other uses: `scripts/build-core-apple.sh xcframework`.
 Core tests: `cd core && CARGO_TARGET_DIR=~/.cache/build/notation/cargo cargo test`.
+
+## The Pencil on the canvas
+
+The canvas gets the Pencil from a gesture recognizer that never recognizes
+(`Canvas/PencilInput.swift`), not from the touches of the view: with the hand on the screen
+iPadOS 27.4 at times takes the Pencil away from the view just after it touched, as for a
+system gesture, and lines stopped after a few points. The recognizer keeps getting it until it
+is lifted. The mouse and fingers that draw still come from the view.
+
+What the Pencil does ends, and is kept, also when the scene becomes inactive, when the
+recognizer loses the contact too, and when a contact taken away had begun within 30
+points of an edge of the window, where the gestures of the system begin.
+
+`scripts/test-pencil-input.sh` checks this on the simulator of an iPad, with touches that
+pass for a Pencil and a recognizer that takes them away as the system does.
 
 ## Storage and iCloud
 
@@ -207,6 +226,12 @@ that there can be more. `MacWindow` still keeps it to one: two could open the sa
 and write to the same log. With the window the open notebook is saved and closed and the
 secure notes are locked; a notebook that can not be saved is kept for the next window.
 
+With more scenes declared, the system also gives a scene to each sheet and popover, and to the
+search field of the toolbar. `MacWindow` leaves those alone, and looks only at scenes with the
+role of a window of the app: when it closed them too, the settings opened empty.
+`scripts/test-sheets.sh mac` and `scripts/test-sheets.sh <simulator id>` read the settings and the
+sheet for a new notebook from a picture of the window, in Release builds.
+
 ### A signed build for the Mac
 
 Touch ID needs the keychain, and that a signature; the service should have one too:
@@ -327,7 +352,7 @@ for Calamo Note alone in the system settings.
 | `-showNew YES` | open the sheet for a new notebook |
 | `-showCover <title>` | open the cover of the notebook with that title |
 | `-coverDemo YES` | make a folder with a notebook for every cover design |
-| `-showSettings <screen>` | open the settings: `main`, `library`, `secure`, `assistants`, `interfaceFont`, `folderFont` or `icon` |
+| `-showSettings <screen>` | open the settings: `main`, `library`, `secure`, `assistants`, `theme`, `interfaceFont`, `folderFont` or `icon` |
 | `-font.interface <font>`, `-font.folders <font>` | use a font, e.g. `rounded`, `serif`, `"Avenir Next"` (`interface` for folders: the same) |
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
@@ -355,7 +380,8 @@ for Calamo Note alone in the system settings.
 | `-showOptions YES` | open the options of the selected tool |
 | `-showRuler <degrees>` | lay the ruler on the page at that angle |
 | `-testRulerInk YES` | with `-showRuler`: draw shaky strokes along its edges, and one away from it |
-| `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze) |
+| `-testPencil YES` | draw a sheet of pencil lines: pressures, sizes, small writing, leans and crossings |
+| `-showPalette YES` | open the floating tool palette (the simulator cannot squeeze); `-paletteAt <x>,<y>` for a Pencil there on the canvas |
 
 ## Bars
 
@@ -366,6 +392,13 @@ for Calamo Note alone in the system settings.
 - Tap the selected tool to open its options under the tools: colors, three
   sizes, type and line. They close when you write, scroll or tap on the page, or
   tap the tool again. Tap a selected color or size to change it.
+- After the tools, on every side, two small controls show the color and the line in use. Each opens
+  only its part of the options, and closes it: the colors, or the sizes and the types of line.
+- Hold a tool to choose its type in one movement, with the Pencil or a finger
+  (`UI/ToolPicker.swift`): slide without lifting, what is under the tip is marked, lift to choose
+  it. Lifted anywhere else nothing changes; lifted on the tool itself the list stays, for a tap.
+  One recognizer on the tool follows the touch to its end, and the list covers the notebook, so the
+  canvas gets none of it. On the Mac it is a menu.
 - The page number appears at the bottom for a moment when the page changes.
 - In dark mode the surroundings of the pages are dark; paper keeps its color.
 
@@ -386,7 +419,8 @@ for Calamo Note alone in the system settings.
 - `isPhone` (`Core/Platform.swift`) is only for what depends on the device.
 - The iPhone Duo keeps its own bars in a strip at one side. Commands go there as items of
   the system's toolbar, so the page has the whole height. Closed and upright, the strip has
-  the tools too: tap the one in use for its options.
+  the tools too: tap the one in use for its options, hold one to choose its type. They are views
+  (`SideTool`) and not buttons of the system, which would keep the touch for themselves; tools beyond the sixth are in the menu.
 - Half open like a laptop, the iPhone Duo has the page above the fold and a closer view of
   it below, to write on. A frame above shows which part that is: tap or drag to move it.
   While a text is written the canvas goes above and the keyboard below. Half open like a
@@ -414,7 +448,11 @@ for Calamo Note alone in the system settings.
   (strong pressure and tilt response, tapered ends).
 - Pencil: graphite on a procedural paper tooth (`Canvas/PaperTexture.swift`,
   fixed to the page). Pressure sets coverage: light strokes only catch the
-  tooth's peaks, firm strokes fill the valleys; edges thin out. Below normal
+  tooth's peaks, firm strokes fill the valleys. The tooth shades the line without
+  breaking it, over an even film, and both fade out from the centre to the edges.
+  The centre line of a stroke is nearer than its edges (`SOFT_LAYERS` in the core), so
+  that where it meets itself the darker part stays. The shader is the same in
+  `desktop/src/ink.wgsl`: change both. Below normal
   writing angles the lead touches with an ellipse elongated in the lean
   direction (azimuth), so shading is wide across the lean, narrower along it,
   and lighter.
@@ -516,14 +554,40 @@ All width and opacity curves are in `core/notation-core/src/ink.rs`.
   labels, square or rounded corners. Or a photo, or the first page.
 - While choosing, a long press or a right click on a cover shows it large; a
   tap, a click or Esc closes it.
-- New notebooks get a plain cover, a different color each time; imported and
-  scanned ones, and those from before covers, show their first page.
+- New notebooks get a cover with a motif, another motif and color each time, with
+  `automatic` in the file until someone chooses: another design, a color, how the
+  title is shown, or the same design again. The sheet shows it as the list will.
+  Imported and scanned ones, and those from before covers, show their first page.
+- In an open notebook the cover comes before the pages: tap it to change its title,
+  color and motif in place. Leaving with changes asks whether to save them.
+- Narrower than 80 points, a cover with a motif has a few thick lines and no title.
+- With the theme Leonardo, `automatic` covers show a winch. Only the picture on the
+  screen changes. Covers without the mark, as all of those of before, never do.
 - The core draws the covers (`core/notation-core/src/cover.rs`), so other shells
   get the same ones; `Canvas/Covers.swift` lays out the title and the label
   is drawn around it: short titles get large letters, long ones a larger label
   and, at its limit, smaller letters. On slips it runs down, and Japanese or
   Chinese titles are set vertically. Nothing is stored but the choice; the paper
   of each notebook is slightly different.
+
+## Themes
+
+Theme in the settings (`UI/Theme.swift`), a choice of each device: System, Apple Light
+and Dark, Leonardo, Gruvbox, Catppuccin, Nord, Tokyo Night and Everforest. They color
+the app and the desk around the page, not what is written. With Leonardo white paper is
+shown warm; files and exports keep it white, and the colors of strokes do not change.
+New views take `.theme(\.role)` for their colors, and forms are a `ThemedForm`.
+
+## Tools and pages
+
+- The bar of the tools is dragged by its grip to any of the four sides. Tapping the
+  grip offers the same places in a menu, as do View > Move Tools, the arrow keys on the
+  grip and the actions of VoiceOver. Wide windows, narrow ones and low ones each
+  remember their own.
+- The cover and the pages are in a rail beside the canvas, or a strip above it in
+  narrow windows; Show or Hide Pages is ⌥⌘S. Pages are drawn when the pen is up.
+- The library offers to go on from the last page used on this device, and search
+  results show their page. Neither is kept or drawn for secure notebooks.
 
 ## Settings
 
@@ -542,7 +606,9 @@ Sizes follow the text size set in the system. New text in the app takes
 
 App Icon in the settings changes the icon: Nib (default),
 Blueprint, Anime, Terminal, Ribbon, Page, Dots, each with light, dark and tinted
-versions. They are drawn in code; after changing `scripts/render-app-icons.swift`:
+versions. Nib, the drawings of the tools and of the folders are shared with the Linux
+app, in `assets/calamo-v2`; after changing them run `scripts/sync-apple-art.py`. The
+other icons are drawn in code; after changing `scripts/render-app-icons.swift`:
 
 ```sh
 swiftc -O scripts/render-app-icons.swift -o ~/.cache/build/notation/render-app-icons
@@ -669,3 +735,139 @@ Handwriting (`core/notation-core/src/writing.rs`, `Storage/Handwriting.swift`):
 - Width: `width × (0.3 + 0.95·(1 − e^(−p/0.12))) × (1 + 0.6·tilt)` with `p` the
   normalized force, so the measured writing range 0.01-0.23 maps to about 0.38-1.1×
   the nominal width.
+
+### Local Pencil diagnostics on iPad
+
+For a signed development build only, use the iPad command above with
+`-configuration Debug` and add the following argument to xcodebuild.
+
+```sh
+'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PENCIL_DIAGNOSTICS'
+```
+
+Launch normally without a debugger. Use a disposable, non-secure notebook.
+Draw ten equal, quick vertical lines in each pass at the same zoom. Return to
+the library after **each** pass and reopen the notebook for the next one.
+Keep a tally of short and missing marks, without erasing or undoing.
+
+1. Pencil tool, palm raised.
+2. Pencil tool, palm resting on the screen.
+3. Pen tool, palm resting on the screen.
+
+The build creates an empty array in the app cache on first launch. On close
+or background it writes the last three non-secure notebook visits with Pencil
+contact, oldest first. Backgrounding updates the same visit. Each visit holds
+totals and up to 100 recent ink summaries. This file has no coordinates, absolute
+timestamps, notebook or device identifiers, or diagnostic network requests. Retrieve before further drawing or cache
+eviction. With the iPad connected and unlocked, copy just this file to a new
+temporary directory on the Mac.
+
+```sh
+out=$(mktemp -d)
+xcrun devicectl device copy from --device "<physical iPad ID>" \
+  --domain-type appDataContainer --domain-identifier design.tinyworkshop.notation \
+  --source Library/Caches/PencilCounts.json --destination "$out/PencilCounts.json"
+cat "$out/PencilCounts.json"
+```
+
+- Compare intended contacts with `began` at the canvas and `ink` accepted by
+  the core. `moves` counts move callbacks. `samples` counts actual ink samples
+  including the initial and final batches, excluding predictions.
+- `noMoveEnds` and `atMostTwoSamples` help identify dots. `unmatchedMoveSamples`
+  and `unmatchedEndSamples` count samples ignored without a matching touch.
+  `afterSnap` counts samples ignored by the core after successful shape recognition.
+  A zero-force batch is still ingested. `delayedBatches` exceed the hold interval.
+- Compare `ended + cancelled` with `committed` and `flushed`. Cancellation keeps
+  received ink. A successful flush records the cumulative number committed,
+  including any subsequently undone. `undoTaps` counts two-finger shortcuts.
+- `missingLiveMesh` checks the final live mesh. `missingPageMesh` counts failed
+  uploads of nonempty page meshes. Neither verifies pixels on the display.
+  Reopen to check persistence. Only after collecting the file, check pinch,
+  finger scrolling, tool changes and deliberate hold-to-snap separately.
+
+
+Each new summary records the contact number within the visit and the tool at
+touch-down. A gap in numbering can include a non-ink tool or a contact denied
+before ink began. Compare duration, sample count and `inputLength` with
+`committedLength` in page points. The input path uses actual samples including
+the final batch, after ruler projection. The core path includes smoothing,
+quantization and intentional shape recognition. Its length is measured at
+commit. The per-stroke `flushed` flag confirms a successful log write, without
+reading the notebook back. A cancelled prefix can therefore be short in both
+measurements and still be saved correctly.
+
+Compare `recognizersAtStart` and `recognizersAtEnd` for both successful and
+cancelled contacts. Each snapshot covers the recognizers UIKit associates
+with that touch, including their class, view scope, state and cancellation
+setting. `pencilListed` reports explicit membership in the allowed touch
+types. Class names serve only as diagnostic labels. No instance descriptions
+or view contents are read. `activeCancellers` summarizes recognizers that
+cancel touches and appear active at the final callback. This is a snapshot,
+not a causal trace. Missing snapshot fields identify older builds where
+`activeCancellers` was populated only on cancellation. An empty list cannot
+rule out system cancellation. Direct touch may be a finger or palm. Zoom, drag, hover, background transitions and window state indicate
+coincidence only. Compare a continuous Pencil-to-Pen change with closing and
+reopening before Pen, then with backgrounding and returning before Pen. Keep
+the zoom fixed during each series and repeat after a completed pinch.
+
+#### Days of normal use
+
+The same build also keeps `Library/Application Support/PencilTrace.json`
+(`Canvas/PencilTrace.swift`), for a defect that does not appear on request. It
+survives relaunches and any number of visits, is not in backups, and is never sent.
+Copy it with the command above and this `--source`, quoted for the space.
+
+- `cancelled` holds the last 200 contacts that were cancelled or whose ink was
+  `lost`: not committed, or under 70% of the path received. `short` holds the
+  last 100 that ended with at most two samples, or within 150 ms and 5 page points.
+  Dots and commas are there too. The file is limited to 512 KB. The oldest
+  short ones go first, and `dropped` counts what was removed.
+- Each has its measures, the time since the first screen of the app and since the
+  notebook was opened (without the time the device sleeps), screen points from the
+  left, top, right and bottom edges of the window, up to five previous strokes, the
+  fingers or palms UIKit reported, and the recognizers at start and end as indexes
+  in `labels`. A palm rejected by the system before delivery is not seen.
+- `firstSamples` has up to 24 samples: ms, distance from the first one in hundredths
+  of a page point, force in thousandths. `earlyLength` is the path in the first 84 ms.
+  Neither tells a direction or a shape. No page, notebook, text or date is recorded.
+- `rescued` strokes went on after the system took the Pencil from the view. They are kept in full
+  with the cancelled ones and counted in `totals` and `visitLog`. `takenMS` and `takenLength`
+  tell when it did and how long the line was: earlier builds ended it there.
+- `contacts` has a row for each of the last 4000 Pencil contacts at most, also the normal ones:
+  visit, contact, outcome, x and y in the window to the nearest 5 points, index in
+  `places`, most fingers or palms reported, ms since the previous Pencil contact ended,
+  distance from where it ended in screen points, ms since a finger or palm was last seen on
+  the canvas (-1 for none; rows of older builds end before these three). The size of the window in `places` gives
+  the distance from the other two edges.
+  Outcomes: 0 normal, 1 cancelled, 2 short, 3 lost, 4 rescued. Without ink: 10 while another
+  Pencil contact was going on, 11 while another touch was, 12 refused, 13 in a text box,
+  14 outside the pages, 15 a tool without ink, 16 not begun by the core.
+- `places` has the orientation (`UIInterfaceOrientation`), the window (x, y, width,
+  height) and the screen in points, whether the window fills it, and the deferred
+  edges. When the file is full, the rows go after the short ones and before the cancelled.
+- `totals` counts the strokes of each tool. `stillStart` counts normal ones that
+  moved at most 1.5 points in the first 84 ms, like the cancelled contacts seen so far.
+- Secure notebooks are not recorded. Totals are written on closing or leaving the
+  app, incidents at once. An unreadable file is set aside as
+  `PencilTrace.unreadable.json`.
+
+- `stale` counts samples of earlier contacts that came with a stroke and were left
+  out (`Canvas/ContactSamples.swift`, checked by `scripts/test-contact-samples.sh`).
+  Records without it are from builds that drew them.
+
+##### Visits
+
+`visitLog` has the last 300 visits with the counts of their strokes and of the
+contacts without ink (`noInk`). `defers` is whether the notebook asked the system to
+defer its gestures at the edges of the screen, and `received` the edges (`UIRectEdge`,
+15 for all) of the view controller UIKit asks, read at the contacts. One earlier build
+asked on every other visit: strokes were cancelled as well, so later ones never ask.
+
+##### Contacts that go on after a cancellation
+
+One build had two passive recognizers, on the view that draws and on the window, to see whether a
+contact cancelled for the canvas goes on for them. `witness` is what they saw: samples before and
+after, for how long and how far, how it ended, and in a visit how many ended how. All three
+cancelled contacts went on for both until the Pencil was lifted.
+
+Check the record on the Mac with `scripts/test-pencil-trace.sh`.

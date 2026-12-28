@@ -89,6 +89,17 @@
         }
       }
     },
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      },
+      "shouldTranslate" : false
+    },
     "%lld" : {
       "shouldTranslate" : false
     },
@@ -103,12 +114,72 @@
       },
       "shouldTranslate" : false
     },
+    "%lld d ago" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld g fa"
+          }
+        }
+      }
+    },
+    "%lld h ago" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld h fa"
+          }
+        }
+      }
+    },
+    "%lld in total" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld in totale"
+          }
+        }
+      }
+    },
+    "%lld min ago" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld min fa"
+          }
+        }
+      }
+    },
     "%lld Notebooks" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld quaderni"
+          }
+        }
+      }
+    },
+    "%lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld di %2$lld"
           }
         }
       }
@@ -627,6 +698,17 @@
         }
       }
     },
+    "All Notebooks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutta la biblioteca"
+          }
+        }
+      }
+    },
     "All Pages" : {
       "localizations" : {
         "it" : {
@@ -694,6 +776,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Aspetto"
+          }
+        }
+      }
+    },
+    "Apple Dark" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple scuro"
+          }
+        }
+      }
+    },
+    "Apple Light" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple chiaro"
           }
         }
       }
@@ -812,12 +916,45 @@
         }
       }
     },
+    "At the Bottom" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In basso"
+          }
+        }
+      }
+    },
+    "At the Top" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In alto"
+          }
+        }
+      }
+    },
     "Auto-Deselect Eraser" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lascia la gomma dopo l'uso"
+          }
+        }
+      }
+    },
+    "Back" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indietro"
           }
         }
       }
@@ -1046,6 +1183,10 @@
         }
       }
     },
+    "Catppuccin" : {
+      "extractionState" : "manual",
+      "shouldTranslate" : false
+    },
     "Center" : {
       "localizations" : {
         "it" : {
@@ -1266,6 +1407,33 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Computer"
+          }
+        }
+      }
+    },
+    "Continue Writing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua a scrivere"
+          }
+        }
+      }
+    },
+    "Continue Writing: %@, page %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Continue Writing: %1$@, page %2$lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua a scrivere: %1$@, pagina %2$lld"
           }
         }
       }
@@ -1693,6 +1861,16 @@
         }
       }
     },
+    "Don't Save" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non salvare"
+          }
+        }
+      }
+    },
     "Done" : {
       "localizations" : {
         "it" : {
@@ -1739,6 +1917,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Doppio tocco"
+          }
+        }
+      }
+    },
+    "Drag to an edge, or activate to choose one" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trascina verso un bordo, oppure attiva per sceglierne uno"
           }
         }
       }
@@ -1922,6 +2110,10 @@
           }
         }
       }
+    },
+    "Everforest" : {
+      "extractionState" : "manual",
+      "shouldTranslate" : false
     },
     "Export PDF (All Pages)" : {
       "localizations" : {
@@ -2254,6 +2446,10 @@
         }
       }
     },
+    "Gruvbox" : {
+      "extractionState" : "manual",
+      "shouldTranslate" : false
+    },
     "Handwriting" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2292,6 +2488,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cuore"
+          }
+        }
+      }
+    },
+    "Hide Pages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nascondi pagine"
           }
         }
       }
@@ -2693,6 +2900,17 @@
         }
       }
     },
+    "Just now" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adesso"
+          }
+        }
+      }
+    },
     "Keep the Notebooks on This iPhone?" : {
       "localizations" : {
         "it" : {
@@ -2794,6 +3012,17 @@
         }
       }
     },
+    "Leaf" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Foglia"
+          }
+        }
+      }
+    },
     "Leave Them Where They Are" : {
       "localizations" : {
         "it" : {
@@ -2833,6 +3062,10 @@
           }
         }
       }
+    },
+    "Leonardo" : {
+      "extractionState" : "manual",
+      "shouldTranslate" : false
     },
     "Letter" : {
       "localizations" : {
@@ -3078,6 +3311,16 @@
         }
       }
     },
+    "More Styles…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altri stili…"
+          }
+        }
+      }
+    },
     "Moss" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3085,6 +3328,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Muschio"
+          }
+        }
+      }
+    },
+    "Motif" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motivo"
           }
         }
       }
@@ -3189,6 +3443,17 @@
         }
       }
     },
+    "Move Tools" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposta strumenti"
+          }
+        }
+      }
+    },
     "Music" : {
       "localizations" : {
         "it" : {
@@ -3252,6 +3517,17 @@
         }
       }
     },
+    "New" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuovo"
+          }
+        }
+      }
+    },
     "New Folder" : {
       "localizations" : {
         "it" : {
@@ -3298,6 +3574,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nuovo quaderno"
+          }
+        }
+      }
+    },
+    "New notebooks have warm paper, and pens start from sepia. What is written stays as it is." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I nuovi quaderni hanno la carta calda e le penne partono dal seppia. Quello che è scritto resta com’è."
           }
         }
       }
@@ -3473,6 +3760,10 @@
         }
       }
     },
+    "Nord" : {
+      "extractionState" : "manual",
+      "shouldTranslate" : false
+    },
     "Not found" : {
       "localizations" : {
         "it" : {
@@ -3505,6 +3796,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quaderno %lld di %lld…"
+          }
+        }
+      }
+    },
+    "Notebook Library" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biblioteca"
           }
         }
       }
@@ -3644,6 +3946,17 @@
         }
       }
     },
+    "Olive" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oliva"
+          }
+        }
+      }
+    },
     "On the Cover" : {
       "localizations" : {
         "it" : {
@@ -3760,6 +4073,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Arancione"
+          }
+        }
+      }
+    },
+    "Orbit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orbita"
           }
         }
       }
@@ -3982,6 +4306,17 @@
         }
       }
     },
+    "Petrol" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Petrolio"
+          }
+        }
+      }
+    },
     "Photo" : {
       "localizations" : {
         "it" : {
@@ -4071,6 +4406,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verticale"
+          }
+        }
+      }
+    },
+    "Position" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posizione"
           }
         }
       }
@@ -4393,6 +4739,17 @@
         }
       }
     },
+    "Resume" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riprendi"
+          }
+        }
+      }
+    },
     "Ribbon" : {
       "localizations" : {
         "it" : {
@@ -4430,6 +4787,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rosa antico"
+          }
+        }
+      }
+    },
+    "Rosette" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rosetta"
           }
         }
       }
@@ -4516,6 +4884,27 @@
         }
       }
     },
+    "Save" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salva"
+          }
+        }
+      }
+    },
+    "Save the changes to the cover?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salvare le modifiche alla copertina?"
+          }
+        }
+      }
+    },
     "Scan" : {
       "localizations" : {
         "it" : {
@@ -4582,6 +4971,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cerca"
+          }
+        }
+      }
+    },
+    "Search All Notebooks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerca in tutti i quaderni"
           }
         }
       }
@@ -4708,6 +5108,16 @@
         }
       }
     },
+    "Sepia" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seppia"
+          }
+        }
+      }
+    },
     "Serif" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4755,6 +5165,27 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Riconoscimento forme"
+          }
+        }
+      }
+    },
+    "Show or Hide Pages" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra o nascondi pagine"
+          }
+        }
+      }
+    },
+    "Show Pages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra pagine"
           }
         }
       }
@@ -5228,6 +5659,17 @@
         }
       }
     },
+    "Terracotta" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terracotta"
+          }
+        }
+      }
+    },
     "Text" : {
       "localizations" : {
         "it" : {
@@ -5490,6 +5932,17 @@
         }
       }
     },
+    "Theme" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tema"
+          }
+        }
+      }
+    },
     "Theme Colors" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5497,6 +5950,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Colori del tema"
+          }
+        }
+      }
+    },
+    "Themes change the app, not your notebooks. With Leonardo white paper looks warm on this device; exports stay white." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I temi cambiano l’app, non i tuoi quaderni. Con Leonardo la carta bianca appare calda su questo dispositivo; le esportazioni restano bianche."
           }
         }
       }
@@ -5752,6 +6215,10 @@
         }
       }
     },
+    "Tokyo Night" : {
+      "extractionState" : "manual",
+      "shouldTranslate" : false
+    },
     "Toolbox" : {
       "localizations" : {
         "it" : {
@@ -5808,6 +6275,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tocco con due dita: annulla · Tocco con tre dita: ripristina"
+          }
+        }
+      }
+    },
+    "Ultramarine" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oltremare"
           }
         }
       }
@@ -5982,6 +6460,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Viola scuro"
+          }
+        }
+      }
+    },
+    "Walnut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noce"
+          }
+        }
+      }
+    },
+    "Warm" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calda"
+          }
+        }
+      }
+    },
+    "Waves" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onde"
           }
         }
       }

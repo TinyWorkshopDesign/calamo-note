@@ -51,7 +51,8 @@ fn mesh_fragment(in: VertexOut) -> @location(0) vec4f {
     let c = in.color;
     // Graphite on paper. `paper` is the height of the paper's tooth with a uniform
     // distribution; the lead only touches the tooth above 1 - coverage, so light
-    // pressure catches the peaks and firm pressure fills the valleys.
+    // pressure catches the peaks and firm pressure fills the valleys. Under the grain
+    // lies an even film, that keeps the centre legible; both fade out at the edges.
     let uv = in.page / (PAPER_TILE * in.texture_scale);
     let h = textureSampleLevel(paper, paper_sampler, uv, 0.0).r;
     let tooth = fwidth(h);
@@ -59,14 +60,14 @@ fn mesh_fragment(in: VertexOut) -> @location(0) vec4f {
     if (in.material != 1u) {
         return c;
     }
-    let e = abs(in.edge);
-    let coverage = c.a * (1.0 - 0.92 * smoothstep(0.0, 1.0, e));
+    let fade = 1.0 - smoothstep(0.0, 1.0, abs(in.edge));
+    let coverage = c.a * mix(0.5, 1.0, fade);
     let threshold = 1.0 - coverage;
-    let w = max(tooth * 0.75, 0.04);
-    let grain = smoothstep(threshold - w, threshold + w, h);
+    // Soft: the tooth shades the line, it does not break it into dots.
+    let w = max(tooth * 0.75, 0.24);
     // Zoomed out the tooth is smaller than a pixel: show its average instead.
-    let a = mix(grain, coverage, saturate((texels - 1.6) / 2.0)) * (1.0 - smoothstep(0.15, 1.0, e));
-    return vec4f(c.rgb, a * 0.92);
+    let grain = mix(smoothstep(threshold - w, threshold + w, h), coverage, saturate((texels - 1.6) / 2.0));
+    return vec4f(c.rgb, mix(grain, c.a, 0.35) * fade * 0.95);
 }
 
 // Pictures of imported pages: the texture coordinates come in `edge` and

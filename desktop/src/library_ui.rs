@@ -7,7 +7,7 @@ use crate::config::SORTS;
 use crate::covers::TALL;
 use crate::dialogs::{Dialog, folder_icon};
 use crate::folders::{self, MAX_DEPTH};
-use crate::icons::{self, Icon};
+use crate::icons::{self, FolderState, Icon};
 use crate::lang::{tr, tr_args, tr_count};
 use crate::library::{Entry, Folder};
 use crate::secure::State;
@@ -17,7 +17,9 @@ use crate::ui::{icon_button, line, title};
 use egui::{Align, Align2, Color32, FontId, Frame, Layout, Margin, Rect, Response, RichText, Sense, StrokeKind, Ui, Vec2, pos2, vec2};
 use std::path::PathBuf;
 
+/// Width of a cover, and in a large window.
 const CARD: f32 = 150.0;
+const LARGE_CARD: f32 = 200.0;
 
 fn red() -> Color32 {
     Color32::from_rgb(0xE5, 0x3B, 0x35)
@@ -48,16 +50,29 @@ enum Kind {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let wide = ui.available_width() > 560.0;
+    let wide = ui.available_width() > 620.0;
+    let window = ui.ctx().content_rect();
+    if crate::desk::has_footer(window) {
+        let mut themes = false;
+        egui::Panel::bottom("keys").exact_size(crate::desk::FOOTER).show_separator_line(false).frame(Frame::new().fill(theme::now().sidebar)).show(ui, |ui| {
+            let at = Rect::from_min_max(pos2(window.left(), window.bottom() - crate::desk::FOOTER), window.max);
+            themes = crate::desk::keys(app, ui, at, &[("Ctrl F", "Search"), ("Ctrl N", "New"), ("Ctrl ,", "Settings"), ("Esc", "Notebook Library")]);
+        });
+        if themes {
+            app.settings = Some(settings::View::on(Screen::Theme));
+        }
+    }
     if wide {
         let fill = ui.visuals().faint_bg_color;
-        egui::Panel::left("folders").resizable(false).exact_size(252.0).frame(Frame::new().fill(fill).inner_margin(12)).show(ui, |ui| sidebar(app, ui));
+        let width = (ui.available_width() * 0.2).clamp(236.0, 272.0);
+        egui::Panel::left("folders").resizable(false).exact_size(width).frame(Frame::new().fill(fill).inner_margin(12)).show(ui, |ui| sidebar(app, ui));
     }
     if app.selection.is_some() {
         let fill = ui.visuals().panel_fill;
         egui::Panel::bottom("selection").frame(Frame::new().fill(fill).inner_margin(Margin::symmetric(24, 10))).show(ui, |ui| selection_bar(app, ui));
     }
-    egui::CentralPanel::default().frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(Margin::symmetric(if wide { 24 } else { 16 }, 16))).show(ui, |ui| match app.place.clone() {
+    egui::CentralPanel::default().frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(Margin::symmetric(if window.width() > 1000.0 { 44 } else if wide { 24 } else { 16 }, 16))).show(ui, |ui| match app.place.clone() {
+        _ if app.finding.is_some() => crate::home::search(app, ui),
         Place::Secure => secure_notes(app, ui, wide),
         Place::Deleted => deleted(app, ui, wide),
         place => items(app, ui, wide, place),
@@ -76,7 +91,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 // MARK: - Header
 
 fn heading(ui: &mut Ui, text: &str, folder: bool) {
-    let family = if folder { crate::fonts::folders_bold() } else { crate::fonts::bold() };
+    let family = if folder { crate::fonts::folders_bold() } else { crate::fonts::title() };
     title_label(ui, RichText::new(text).heading().family(family));
 }
 
@@ -106,7 +121,7 @@ fn places_button(app: &mut App, ui: &mut Ui) {
     let mut go = None;
     egui::Popup::menu(&button).gap(8.0).show(|ui| {
         ui.set_min_width(220.0);
-        for (place, name) in [(Place::Main, "Notebooks"), (Place::Recents, "Recents"), (Place::Favorites, "Favorites")] {
+        for (place, name) in [(Place::Main, "Notebook Library"), (Place::Recents, "Recents"), (Place::Favorites, "Favorites")] {
             if ui.selectable_label(app.place == place, tr(name)).clicked() {
                 go = Some(place);
             }
@@ -142,15 +157,26 @@ fn sort_choices(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// In a narrow window one button for what is used less leaves room for the title.
+/// What is used less, in one button.
 fn more_button(app: &mut App, ui: &mut Ui, selects: bool, sorts: bool) {
     let button = icon_button(ui, Icon::Ellipsis, &tr("More"), true, false);
     egui::Popup::menu(&button).gap(8.0).show(|ui| {
         ui.set_min_width(200.0);
-        if selects && ui.add(egui::Button::new(tr("Select")).frame_when_inactive(false)).clicked() {
+        let plain = |ui: &mut Ui, name: &str| ui.add(egui::Button::new(tr(name)).frame_when_inactive(false)).clicked();
+        if sorts {
+            if cfg!(target_os = "linux") && plain(ui, "Import PDF…") {
+                app.ask_import();
+            }
+            let parent = app.place.folder().to_owned();
+            if folders::depth(&parent) < MAX_DEPTH && plain(ui, "New Folder…") {
+                app.dialog = Some(Dialog::new_folder(&parent, Vec::new(), false));
+            }
+            ui.separator();
+        }
+        if selects && plain(ui, "Select") {
             app.selection = Some(Default::default());
         }
-        if ui.add(egui::Button::new(tr("Settings")).frame_when_inactive(false)).clicked() {
+        if plain(ui, "Settings") {
             app.settings = Some(settings::View::default());
         }
         if sorts {
@@ -160,8 +186,10 @@ fn more_button(app: &mut App, ui: &mut Ui, selects: bool, sorts: bool) {
     });
 }
 
-/// The tools on the right of the title: settings, adding, sorting and choosing.
+/// The tools on the right of the title: adding, searching, sorting and choosing.
 fn tools(app: &mut App, ui: &mut Ui, wide: bool, keys: &[String], adds: bool, extra: impl FnOnce(&mut App, &mut Ui)) {
+    // With their names where the title has room too.
+    let named = ui.available_width() > 640.0;
     let all = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if let Some(selection) = &mut app.selection {
             if ui.button(RichText::new(tr("Done")).strong()).clicked() {
@@ -171,43 +199,23 @@ fn tools(app: &mut App, ui: &mut Ui, wide: bool, keys: &[String], adds: bool, ex
             }
             return;
         }
-        if wide {
-            settings_button(app, ui);
-        } else {
-            more_button(app, ui, !keys.is_empty(), adds);
-            places_button(app, ui);
-        }
-        if wide && !keys.is_empty() && icon_button(ui, Icon::Select, &tr("Select"), true, false).clicked() {
-            app.selection = Some(Default::default());
-        }
-        extra(app, ui);
         if adds {
-            if wide {
-                let sort = icon_button(ui, Icon::Sort, &tr("Sort By"), true, false);
-                egui::Popup::menu(&sort).gap(8.0).show(|ui| {
-                    ui.set_min_width(180.0);
-                    sort_choices(app, ui);
-                });
-            }
-            let add = icon_button(ui, Icon::Plus, &tr("New Notebook"), true, false);
-            let mut new_notebook = false;
-            egui::Popup::menu(&add).gap(8.0).show(|ui| {
-                ui.set_min_width(180.0);
-                if ui.button(tr("New Notebook")).clicked() {
-                    new_notebook = true;
-                }
-                if cfg!(target_os = "linux") && ui.button(tr("Import PDF…")).clicked() {
-                    app.ask_import();
-                }
-                let parent = app.place.folder().to_owned();
-                if folders::depth(&parent) < MAX_DEPTH && ui.button(tr("New Folder…")).clicked() {
-                    app.dialog = Some(Dialog::new_folder(&parent, Vec::new(), false));
-                }
-            });
-            if new_notebook {
+            let name = tr("New Notebook");
+            if if named { crate::home::primary(ui, Icon::Plus, &name) } else { icon_button(ui, Icon::Plus, &name, true, false).clicked() } {
                 app.new_notebook();
             }
         }
+        if app.place != Place::Deleted {
+            let name = tr("Search");
+            if if named { crate::home::pill(ui, Icon::Search, &name, false) } else { icon_button(ui, Icon::Search, &name, true, false).clicked() } {
+                app.find();
+            }
+        }
+        more_button(app, ui, !keys.is_empty(), adds);
+        if !wide {
+            places_button(app, ui);
+        }
+        extra(app, ui);
     });
     keep_width(ui, all.response.rect.width());
 }
@@ -246,22 +254,11 @@ fn items(app: &mut App, ui: &mut Ui, wide: bool, place: Place) {
             Place::Folder(path) => breadcrumb(app, ui, path),
             Place::Recents => heading(ui, &tr("Recents"), false),
             Place::Favorites => heading(ui, &tr("Favorites"), false),
-            _ => heading(ui, &tr("Notebooks"), false),
+            _ => heading(ui, &tr("Notebook Library"), false),
         }
-        tools(app, ui, wide, &keys, place != Place::Recents && place != Place::Favorites, |app, ui| {
-            let open = app.finding.is_some();
-            if icon_button(ui, Icon::Search, &tr("Search"), true, open).clicked() {
-                app.finding = if open { None } else { Some(Default::default()) };
-                if !open {
-                    ui.ctx().memory_mut(|m| m.request_focus(egui::Id::unique("library search")));
-                }
-            }
-        });
+        tools(app, ui, wide, &keys, place != Place::Recents && place != Place::Favorites, |_, _| {});
     });
     ui.add_space(10.0);
-    if found(app, ui) {
-        return;
-    }
     if list.is_empty() {
         let (text, note) = match (&app.library.error, &place) {
             (Some(error), _) => (tr(error), String::new()),
@@ -276,83 +273,29 @@ fn items(app: &mut App, ui: &mut Ui, wide: bool, place: Place) {
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.add_space(6.0);
         let in_folder = matches!(place, Place::Folder(_));
+        if place == Place::Main && app.selection.is_none() {
+            crate::home::resume(app, ui);
+        }
         if !folders.is_empty() {
             let name = if in_folder { tr("Folders") } else { tr("Recent Folders") };
-            ui.label(RichText::new(name).strong());
+            ui.label(RichText::new(name).size(17.0).family(crate::fonts::title()));
             ui.add_space(8.0);
             let items: Vec<Item> = folders.into_iter().map(Item::Folder).collect();
             grid(app, ui, &items, Kind::Normal);
-            if !notebooks.is_empty() {
-                ui.label(RichText::new(tr("Notebooks")).strong());
-                ui.add_space(8.0);
-            }
+        }
+        if !notebooks.is_empty() && (in_folder || place == Place::Main) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Notebooks")).size(17.0).family(crate::fonts::title()));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let count = if in_folder { notebooks.len() } else { app.library.listed().count() };
+                    ui.label(RichText::new(tr_count("%lld in total", count)).small().weak());
+                });
+            });
+            ui.add_space(8.0);
         }
         let items: Vec<Item> = notebooks.into_iter().map(Item::Notebook).collect();
         grid(app, ui, &items, Kind::Normal);
     });
-}
-
-/// The field of the search of all notebooks, and what it found in place of the
-/// list once something is typed. True if the results are shown.
-fn found(app: &mut App, ui: &mut Ui) -> bool {
-    let Some(f) = &mut app.finding else { return false };
-    let response = ui.add(
-        egui::TextEdit::singleline(&mut f.query).id(egui::Id::unique("library search")).hint_text(tr("Titles and contents")).desired_width(f32::INFINITY).margin(Margin::symmetric(8, 8)),
-    );
-    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        app.finding = None;
-        return false;
-    }
-    ui.add_space(10.0);
-    if f.query.trim().is_empty() {
-        return false;
-    }
-    if let Some((done, total)) = f.progress {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(RichText::new(tr("Searching notebooks…")).weak());
-            ui.label(RichText::new(format!("{done}/{total}")).weak().small());
-        });
-    } else if f.found.is_empty() {
-        empty(ui, false, &tr_args("No Results for \"%@\"", &[f.query.trim()]), "");
-        return true;
-    }
-    let mut open: Option<(std::path::PathBuf, Option<usize>)> = None;
-    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        for n in &f.found {
-            ui.add_space(6.0);
-            let title = if n.title.is_empty() { tr("Untitled") } else { n.title.clone() };
-            ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new(title).family(crate::fonts::bold())).frame_when_inactive(false)).clicked() {
-                    open = Some((n.dir.clone(), None));
-                }
-                if !n.matches.is_empty() {
-                    let count = if n.matches.len() == 1 { tr("1 result") } else { tr_count("%lld results", n.matches.len()) };
-                    ui.label(RichText::new(count).weak().small());
-                }
-            });
-            for m in &n.matches {
-                let mut job = egui::text::LayoutJob::default();
-                let weak = ui.visuals().weak_text_color();
-                let strong = ui.visuals().strong_text_color();
-                let font = egui::TextStyle::Body.resolve(ui.style());
-                job.append(&format!("{}  ", tr_args("Page %lld", &[&(m.page + 1).to_string()])), 0.0, egui::TextFormat::simple(egui::FontId::new(font.size * 0.85, font.family.clone()), weak));
-                job.append(&m.before, 0.0, egui::TextFormat::simple(font.clone(), weak));
-                job.append(&m.found, 0.0, egui::TextFormat::simple(egui::FontId::new(font.size, crate::fonts::bold()), strong));
-                job.append(&m.after, 0.0, egui::TextFormat::simple(font, weak));
-                job.wrap.max_rows = 1;
-                job.wrap.max_width = ui.available_width() - 24.0;
-                if ui.add(egui::Button::new(job).frame_when_inactive(false)).clicked() {
-                    open = Some((n.dir.clone(), Some(m.page)));
-                }
-            }
-            ui.separator();
-        }
-    });
-    if let Some((dir, page)) = open {
-        app.open_found(&dir, page);
-    }
-    true
 }
 
 /// The path of a folder, each step leading back to it.
@@ -473,7 +416,7 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
         State::Unlocked => {
             let others = app.library.locked.len();
             if others > 0 {
-                Frame::new().fill(theme::now().card).corner_radius(12).inner_margin(12).show(ui, |ui| {
+                Frame::new().fill(theme::now().card).corner_radius(crate::theme::BIG_CORNER).inner_margin(12).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(if others == 1 { tr("A notebook has another password.") } else { tr_count("%lld notebooks have another password.", others) });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -518,21 +461,23 @@ fn secure_notes(app: &mut App, ui: &mut Ui, wide: bool) {
 fn grid(app: &mut App, ui: &mut Ui, items: &[Item], kind: Kind) {
     // In a narrow window two covers fit side by side.
     let gap = if ui.available_width() < 400.0 { 14.0 } else { 26.0 };
-    let columns = (((ui.available_width() + gap) / (CARD + gap)) as usize).max(1);
+    let has_folders = items.iter().any(|i| matches!(i, Item::Folder(_)));
+    let width = if ui.available_width() > 860.0 && !has_folders { LARGE_CARD } else { CARD };
+    let columns = (((ui.available_width() + gap) / (width + gap)) as usize).max(1);
     for row in items.chunks(columns) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for item in row {
-                card(app, ui, item, kind);
+                card(app, ui, item, kind, width);
             }
         });
         ui.add_space(18.0);
     }
 }
 
-fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
-    let art = if matches!(item, Item::Folder(_)) { CARD * 0.8 } else { CARD * TALL };
-    let (rect, response) = ui.allocate_exact_size(vec2(CARD, art + 46.0), Sense::click());
+fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind, width: f32) {
+    let art = if matches!(item, Item::Folder(_)) { width * 0.8 } else { width * TALL };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, art + 46.0), Sense::click());
     let key = item.key();
     // The recent folders are only a way to them.
     let selectable = !(matches!(item, Item::Folder(_)) && app.place == Place::Main);
@@ -550,7 +495,7 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
             (None, Item::Notebook(_)) => {}
         }
     }
-    let cover = Rect::from_min_size(rect.min, vec2(CARD, art));
+    let cover = Rect::from_min_size(rect.min, vec2(width, art));
     let text = ui.visuals().text_color();
     let name = match item {
         Item::Folder(f) => f.name().to_owned(),
@@ -560,12 +505,18 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
         let highlighted = response.hovered() || response.context_menu_opened() || response.has_focus();
         if highlighted || chosen == Some(true) {
             let strength = if chosen == Some(true) { 0.18 } else { 0.09 };
-            ui.painter().rect_filled(rect.expand(6.0), 12.0, accent().gamma_multiply(strength));
+            ui.painter().rect_filled(rect.expand(6.0), crate::theme::CORNER, accent().gamma_multiply(strength));
         }
         let (detail, family) = match item {
             Item::Folder(f) => {
-                folder_icon(ui, cover, &f.color, &f.symbol);
                 let count = app.folders().count(&f.path, app.library.listed());
+                let state = match chosen {
+                    Some(true) => FolderState::Selected,
+                    _ if highlighted => FolderState::Open,
+                    _ if count > 0 => FolderState::Full,
+                    _ => FolderState::Closed,
+                };
+                folder_icon(ui, cover.shrink(6.0), &f.color, &f.symbol, state);
                 let inside = app.folders().inside(&f.path).len();
                 let detail = match (count, inside) {
                     (0, 0) => tr("Empty Folder"),
@@ -582,9 +533,7 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
                     icons::symbol(ui.painter(), star.shrink(5.0), "star", Color32::from_rgb(0xFF, 0xCC, 0x00));
                 }
                 if e.vault.is_some() {
-                    let lock = Rect::from_center_size(cover.left_bottom() + vec2(20.0, -20.0), Vec2::splat(18.0));
-                    ui.painter().circle_filled(lock.center(), 15.0, Color32::from_black_alpha(140));
-                    icons::draw(ui.painter(), lock, if e.locked { Icon::Lock } else { Icon::LockOpen }, Color32::WHITE);
+                    crate::home::padlock(ui, cover, e.locked);
                 }
                 let detail = match (kind, e.info.pages.len()) {
                     (Kind::Deleted, _) => App::days_left(e),
@@ -596,7 +545,7 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
             }
         };
         if chosen == Some(true) || response.has_focus() {
-            ui.painter().rect_stroke(rect.expand(6.0), 12.0, (2.0, accent()), StrokeKind::Inside);
+            ui.painter().rect_stroke(rect.expand(6.0), crate::theme::CORNER, (2.0, accent()), StrokeKind::Inside);
         }
         if let Some(on) = chosen {
             let c = cover.left_top() + vec2(16.0, 16.0);
@@ -606,8 +555,8 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind) {
                 icons::draw(ui.painter(), Rect::from_center_size(c, Vec2::splat(16.0)), Icon::Check, on_accent());
             }
         }
-        line(ui, pos2(rect.left(), cover.bottom() + 8.0), CARD, &name, FontId::new(14.0, family), text);
-        line(ui, pos2(rect.left(), cover.bottom() + 27.0), CARD, &detail, FontId::proportional(13.0), text.gamma_multiply(0.72));
+        line(ui, pos2(rect.left(), cover.bottom() + 8.0), width, &name, FontId::new(14.0, family), text);
+        line(ui, pos2(rect.left(), cover.bottom() + 27.0), width, &detail, FontId::proportional(13.0), text.gamma_multiply(0.72));
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
     if app.selection.is_some() {
@@ -644,7 +593,7 @@ fn notebook_menu(app: &mut App, ui: &mut Ui, e: &Entry) {
         app.dialog = Some(Dialog::Rename { dir: e.dir.clone(), text: e.info.title.clone() });
     }
     if !e.locked && item(ui, &tr("Cover…")) {
-        app.dialog = Some(Dialog::Cover { entry: e.clone(), draft: e.info.cover.clone(), tab: "" });
+        app.dialog = Some(Dialog::cover(e.clone()));
     }
     let favorite = if e.info.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") };
     if item(ui, &favorite) {
@@ -671,7 +620,7 @@ fn secure_menu(app: &mut App, ui: &mut Ui, e: &Entry) {
         app.dialog = Some(Dialog::Rename { dir: e.dir.clone(), text: e.info.title.clone() });
     }
     if item(ui, &tr("Cover…")) {
-        app.dialog = Some(Dialog::Cover { entry: e.clone(), draft: e.info.cover.clone(), tab: "" });
+        app.dialog = Some(Dialog::cover(e.clone()));
     }
     if item(ui, &tr("Remove Protection…")) {
         app.dialog = Some(Dialog::Unprotect(e.dir.clone()));
@@ -744,10 +693,10 @@ fn move_menu(app: &mut App, ui: &mut Ui, keys: &[String], now: &str) {
             }
             let (rect, response) = ui.allocate_exact_size(vec2(210.0, 28.0), Sense::click());
             if response.hovered() {
-                ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                ui.painter().rect_filled(rect, crate::theme::CORNER, ui.visuals().widgets.hovered.weak_bg_fill);
             }
             let left = rect.left() + 6.0 + f.depth() as f32 * 16.0;
-            folder_icon(ui, Rect::from_center_size(pos2(left + 10.0, rect.center().y), Vec2::splat(18.0)), &f.color, &f.symbol);
+            folder_icon(ui, Rect::from_center_size(pos2(left + 10.0, rect.center().y), Vec2::splat(18.0)), &f.color, &f.symbol, if response.hovered() { FolderState::Open } else { FolderState::Closed });
             line(ui, pos2(left + 26.0, rect.center().y - 8.0), rect.right() - left - 30.0, f.name(), FontId::new(14.0, crate::fonts::folders()), ui.visuals().text_color());
             if response.clicked() {
                 target = Some(f.path.clone());
@@ -849,11 +798,12 @@ fn row(ui: &mut Ui, name: &str, depth: usize, count: usize, selected: bool, look
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     let room = if count > 0 { 34.0 } else { 8.0 };
     if selected || response.hovered() || response.context_menu_opened() {
-        let fill = if selected { ui.visuals().widgets.active.weak_bg_fill } else { ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6) };
-        ui.painter().rect_filled(rect, 9.0, fill);
+        let fill = if selected { theme::now().tint } else { ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6) };
+        ui.painter().rect_filled(rect, crate::theme::CORNER, fill);
     }
+    crate::desk::focus_ring(ui, rect, &response);
     let left = rect.left() + 18.0 + depth as f32 * 16.0;
-    let text = ui.visuals().text_color();
+    let text = if selected { accent() } else { ui.visuals().text_color() };
     let mut toggled = false;
     if let Some(open) = chevron {
         let at = Rect::from_center_size(pos2(left - 9.0, rect.center().y), Vec2::splat(14.0));
@@ -865,12 +815,12 @@ fn row(ui: &mut Ui, name: &str, depth: usize, count: usize, selected: bool, look
     let icon = Rect::from_center_size(pos2(left + 11.0, rect.center().y), Vec2::splat(22.0));
     let family = match look {
         Ok(f) => {
-            folder_icon(ui, icon, &f.color, &f.symbol);
+            folder_icon(ui, icon, &f.color, &f.symbol, if selected { FolderState::Open } else { FolderState::Closed });
             crate::fonts::folders()
         }
         Err(drawing) => {
-            icons::draw(ui.painter(), icon, drawing, accent());
-            egui::FontFamily::Proportional
+            icons::draw(ui.painter(), icon.shrink(1.0), drawing, text);
+            if selected { crate::fonts::bold() } else { egui::FontFamily::Proportional }
         }
     };
     line(ui, pos2(left + 30.0, rect.center().y - 9.0), rect.right() - room - left - 30.0, name, FontId::new(15.0, family), text);
@@ -888,17 +838,27 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
         if ui.add(link).on_hover_text(tr("Notebooks Folder")).clicked() {
             app.settings = Some(settings::View::on(Screen::Folder));
         }
+        if row(ui, &tr("Settings"), 0, 0, false, Err(Icon::Gear), None).0.clicked() {
+            app.settings = Some(settings::View::default());
+        }
     });
+    crate::home::brand(app, ui);
+    ui.add_space(8.0);
     let mut go = None;
+    let finds = app.finding.is_some();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         let favorites = app.library.listed().filter(|e| e.info.favorite).count();
         for (place, name, icon, count) in [
-            (Place::Main, "Notebooks", Icon::Books, app.library.listed().count()),
+            (Place::Main, "Notebook Library", Icon::Books, app.library.listed().count()),
             (Place::Recents, "Recents", Icon::Clock, 0),
             (Place::Favorites, "Favorites", Icon::Star, favorites),
         ] {
-            if row(ui, &tr(name), 0, count, app.place == place, Err(icon), None).0.clicked() {
+            let main = place == Place::Main;
+            if row(ui, &tr(name), 0, count, app.place == place && !finds, Err(icon), None).0.clicked() {
                 go = Some(place);
+            }
+            if main && row(ui, &tr("Search"), 0, 0, finds, Err(Icon::Search), None).0.clicked() {
+                app.find();
             }
         }
         ui.add_space(8.0);
@@ -922,7 +882,7 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
             let has_inside = all.iter().any(|o| folders::parent(&o.path) == f.path);
             let chevron = has_inside.then(|| !closed.contains(&f.path));
             let count = app.folders().count(&f.path, app.library.listed());
-            let selected = app.place == Place::Folder(f.path.clone());
+            let selected = app.place == Place::Folder(f.path.clone()) && !finds;
             let (response, toggled) = row(ui, f.name(), f.depth(), count, selected, Ok(f), chevron);
             if toggled {
                 let closed = &mut app.config.settings.list.closed;
@@ -941,10 +901,10 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
         let unlocked = app.secure_state() == State::Unlocked;
         let secure_count = app.library.secure.len() + app.library.locked.len();
         let lock = if unlocked { Icon::LockOpen } else { Icon::Lock };
-        if row(ui, &tr("Secure Notes"), 0, secure_count, app.place == Place::Secure, Err(lock), None).0.clicked() {
+        if row(ui, &tr("Secure Notes"), 0, secure_count, app.place == Place::Secure && !finds, Err(lock), None).0.clicked() {
             go = Some(Place::Secure);
         }
-        if row(ui, &tr("Recently Deleted"), 0, app.library.deleted.len(), app.place == Place::Deleted, Err(Icon::Trash), None).0.clicked() {
+        if row(ui, &tr("Recently Deleted"), 0, app.library.deleted.len(), app.place == Place::Deleted && !finds, Err(Icon::Trash), None).0.clicked() {
             go = Some(Place::Deleted);
         }
     });

@@ -3,15 +3,21 @@
 mod actions;
 mod app;
 mod app_icon;
+/// The icons, drawn once for all platforms.
+#[path = "../../assets/calamo-v2/native/calamo_paths.rs"]
+mod calamo_paths;
 mod canvas;
 mod config;
+mod cover_art;
 mod covers;
+mod desk;
 mod dialogs;
 mod export;
 mod files;
 mod folders;
 mod fonts;
 mod gfx;
+mod home;
 mod icons;
 mod lang;
 mod library;
@@ -26,6 +32,7 @@ mod secure;
 mod settings;
 mod texts;
 mod theme;
+mod thumbs;
 mod tools;
 mod ui;
 mod window;

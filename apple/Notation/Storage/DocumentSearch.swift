@@ -26,6 +26,9 @@ struct SearchHit: Identifiable, Equatable {
 
     static func id(page: String, at location: Int) -> ID { "\(page)#\(location)" }
 
+    /// The middle of the occurrence on `page`, from 0 at its top to 1.
+    func height(on page: PageInfo) -> CGFloat? { rects(on: page).first.map { $0.midY / max(page.paper.height, 1) } }
+
     /// Where the occurrence is on `page`, which may have been turned since.
     func rects(on page: PageInfo) -> [CGRect] {
         if let box {

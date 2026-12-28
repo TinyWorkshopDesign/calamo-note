@@ -110,11 +110,12 @@ actor DocumentIndex {
             if Task.isCancelled || found.count >= limit { break }
             // Text boxes come before what is in the document.
             for (n, hit) in DocumentText.searchTexts(page, for: query, limit: limit - found.count).enumerated() {
-                found.append(.init(id: hit.id, pageID: page.id, page: number, location: n - 1_000_000, before: hit.before, match: hit.match, after: hit.after))
+                found.append(.init(id: hit.id, pageID: page.id, page: number, location: n - 1_000_000, before: hit.before, match: hit.match, after: hit.after,
+                                   height: hit.height(on: page)))
             }
             if page.ink != 0 {
                 if let writing = await HandwritingReader.shared.known(page, of: id) {
-                    found += LibrarySearch.matches(writing.search(query, on: page, limit: limit - found.count), page: number)
+                    found += LibrarySearch.matches(writing.search(query, on: page, limit: limit - found.count), on: page, number: number)
                 } else {
                     unread.append(.init(number: number, page: page, isWritten: true))
                 }
@@ -207,12 +208,15 @@ final class LibrarySearch: ObservableObject {
         var before: String
         var match: String
         var after: String
+        /// How far down the page it is, from 0 to 1, if that is known.
+        var height: CGFloat?
     }
 
     /// Occurrences in handwriting, between the text boxes and the document.
-    nonisolated static func matches(_ hits: [SearchHit], page: Int) -> [Match] {
+    nonisolated static func matches(_ hits: [SearchHit], on page: PageInfo, number: Int) -> [Match] {
         hits.enumerated().map { n, hit in
-            Match(id: hit.id, pageID: hit.pageID, page: page, location: n - 500_000, before: hit.before, match: hit.match, after: hit.after)
+            Match(id: hit.id, pageID: hit.pageID, page: number, location: n - 500_000, before: hit.before, match: hit.match, after: hit.after,
+                  height: hit.height(on: page))
         }
     }
 
@@ -312,7 +316,7 @@ final class LibrarySearch: ObservableObject {
             let matches: [Match]
             if scan.unread.isWritten {
                 let writing = await HandwritingReader.shared.read(page, in: nb.url)
-                matches = Self.matches(writing?.search(q, on: page, limit: Self.limit) ?? [], page: number)
+                matches = Self.matches(writing?.search(q, on: page, limit: Self.limit) ?? [], on: page, number: number)
             } else if let bg = page.background {
                 await index.recognize(package: nb.url, background: bg)
                 matches = await index.search([(number, page)], of: nb.url, id: nb.info.id, for: q, limit: Self.limit).found

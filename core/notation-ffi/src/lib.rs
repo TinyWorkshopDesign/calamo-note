@@ -11,6 +11,7 @@
 
 use notation_core::cover::{self, Cover, CoverImage};
 use notation_core::geometry::Affine;
+use notation_core::ink::StrokeBuilder;
 use notation_core::library;
 use notation_core::vault;
 use zeroize::Zeroize;
@@ -943,6 +944,19 @@ pub unsafe extern "C" fn nt_stroke_end(nb: *mut NtNotebook) -> bool {
     (*nb).nb.end_stroke().is_some()
 }
 
+/// Measure the committed, quantized stroke, excluding predictions and any input after a snap.
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_end_measured(nb: *mut NtNotebook) -> f64 {
+    let book = &mut (*nb).nb;
+    let Some(id) = book.end_stroke() else { return -1.0 };
+    let points = &book.document().strokes[&id].stroke.points;
+    points.windows(2).map(|p| {
+        let dx = f64::from(p[1].x - p[0].x);
+        let dy = f64::from(p[1].y - p[0].y);
+        dx.hypot(dy)
+    }).sum()
+}
+
 /// Snaps the live stroke to the shape it resembles. False if it is not a shape.
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_snap(nb: *mut NtNotebook) -> bool {
@@ -1130,9 +1144,55 @@ pub unsafe extern "C" fn nt_polyline_mesh(xy: *const f32, count: usize, width: f
     out_mesh(m)
 }
 
+/// A stroke that belongs to no notebook, as it would be drawn on a page (samples of a tool).
+#[no_mangle]
+pub unsafe extern "C" fn nt_stroke_mesh(s: *const NtSample, count: usize, look: NtStyle) -> *mut NtMesh {
+    let mut b = StrokeBuilder::new();
+    for s in samples(s, count) {
+        b.add(&s);
+    }
+    let mut m = mesh::tessellate_stroke(&b.finish(), &style(look));
+    m.set_layer(mesh::LAYER_PEN);
+    out_mesh(m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measured_commit_tracks_the_stored_path() {
+        let dir = std::env::temp_dir().join(format!("notation-length-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = CString::new(dir.join("Test.notation").to_str().unwrap()).unwrap();
+        unsafe {
+            let nb = nt_notebook_create(path.as_ptr(), c"dev".as_ptr(), c"id".as_ptr(), c"Test".as_ptr(), 0);
+            assert!(!nb.is_null());
+            let page = CString::new((*nb).nb.page_ids()[0].clone()).unwrap();
+            let begin = || assert!(nt_stroke_begin(nb, page.as_ptr(), NtStyle { tool: 5, color: 255, width: 2.0, dash: 0, flags: 0 }));
+            let sample = |y| NtSample { x: 10.0, y, pressure: 0.0, altitude: 1.1, azimuth: 0.0, timestamp: 1.0 };
+            begin();
+            assert_eq!(nt_stroke_end_measured(nb), -1.0);
+            begin();
+            nt_stroke_add(nb, &sample(10.0), 1);
+            assert_eq!(nt_stroke_end_measured(nb), 0.0);
+            for snap in [false, true] {
+                begin();
+                nt_stroke_add(nb, [sample(10.0), sample(60.0)].as_ptr(), 2);
+                nt_stroke_predict(nb, &sample(160.0), 1);
+                if snap { assert!(nt_stroke_snap(nb)); }
+                nt_stroke_add(nb, &sample(110.0), 1);
+                assert_eq!(nt_stroke_end_measured(nb), if snap { 50.0 } else { 100.0 });
+            }
+            assert_eq!(nt_notebook_flush(nb), 0);
+            nt_notebook_free(nb);
+            let book = Notebook::open(&dir.join("Test.notation"), "dev").unwrap();
+            let doc = book.document();
+            let ends: Vec<_> = doc.page_strokes(doc.visible_pages().next().unwrap()).map(|s| s.points.last().unwrap().y).collect();
+            assert_eq!(ends, [10.0, 110.0, 60.0]);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn ffi_round_trip() {

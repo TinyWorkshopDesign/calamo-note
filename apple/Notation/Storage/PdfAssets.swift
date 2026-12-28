@@ -198,14 +198,3 @@ enum PdfAssets {
         return texture
     }
 }
-
-/// Small page images for the page manager, one at a time off the main thread.
-/// Requests cancelled while waiting (cells scrolled away) cost nothing.
-actor PdfThumbnailer {
-    static let shared = PdfThumbnailer()
-
-    func image(package: URL, background: BackgroundInfo, paper: PaperInfo, pixelWidth w: Int) -> CGImage? {
-        guard !Task.isCancelled else { return nil }
-        return Thumbnails.paperImage(package: package, background: background, paper: paper, pixelWidth: w)
-    }
-}

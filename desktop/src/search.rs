@@ -61,6 +61,8 @@ pub struct Hit {
 
 #[derive(Default)]
 pub struct Search {
+    /// Focus the query once the floating bar is visible.
+    pub focus_query: bool,
     pub query: String,
     pub hits: Vec<Hit>,
     pub current: Option<usize>,

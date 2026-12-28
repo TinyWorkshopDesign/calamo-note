@@ -20,11 +20,23 @@ use std::collections::BTreeSet;
 /// Paper sizes offered (portrait points), with their names in the catalog of texts.
 const SIZES: [(&str, f32, f32); 5] = [("A4", 595.0, 842.0), ("A5", 420.0, 595.0), ("Letter", 612.0, 792.0), ("Legal", 612.0, 1008.0), ("Square", 595.0, 595.0)];
 /// Paper colors, with their names.
-const PAPERS: [(u32, &str); 5] = [(0xFFFFFFFF, "White"), (0xFBF6E9FF, "Cream"), (0xF1F1F3FF, "Gray"), (0xEEF4FBFF, "Blue"), (0xF0F7EEFF, "Green")];
+const PAPERS: [(u32, &str); 6] = [(0xFFFFFFFF, "White"), (0xFBF6E9FF, "Cream"), (WARM, "Warm"), (0xF1F1F3FF, "Gray"), (0xEEF4FBFF, "Blue"), (0xF0F7EEFF, "Green")];
+
+/// A paper swatch, also used to display white paper in Leonardo.
+pub const WARM: u32 = 0xF8EACAFF;
+
+/// Change only the copy sent to the screen renderer. Imported pages keep their paper.
+pub fn screen_paper(page: &notation_core::notebook::PageInfo, sepia: bool) -> notation_core::Paper {
+    let mut paper = page.paper;
+    if sepia && page.background.is_none() && paper.color == Color(0xFFFFFFFF) {
+        paper.color = Color(WARM);
+    }
+    paper
+}
 
 /// Names above, for the test of the catalog.
 #[cfg(test)]
-pub const NAMES: [&str; 8] = [SIZES[2].0, SIZES[3].0, SIZES[4].0, PAPERS[0].1, PAPERS[1].1, PAPERS[2].1, PAPERS[3].1, PAPERS[4].1];
+pub const NAMES: [&str; 9] = [SIZES[2].0, SIZES[3].0, SIZES[4].0, PAPERS[0].1, PAPERS[1].1, PAPERS[2].1, PAPERS[3].1, PAPERS[4].1, PAPERS[5].1];
 
 /// A4 and A5 are the same in every language.
 fn size_name(name: &str) -> String {
@@ -388,7 +400,7 @@ pub fn selection_bar(app: &mut App, ui: &mut Ui) {
                     }
                 }
                 ui.separator();
-                for &c in Kind::Pen.colors() {
+                for &c in Kind::Pen.colors(false) {
                     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 38.0), Sense::click());
                     ui.painter().circle(rect.center(), 9.0, rgb(c), (1.0, ui.visuals().text_color().gamma_multiply(0.25)));
                     if response.on_hover_text(tr("Recolor")).clicked() {
@@ -426,7 +438,7 @@ fn bubble(ui: &Ui) -> Frame {
         .fill(ui.visuals().window_fill)
         .stroke(ui.visuals().window_stroke)
         .shadow(egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(45) })
-        .corner_radius(16)
+        .corner_radius(crate::theme::BIG_CORNER)
         .inner_margin(Margin::symmetric(10, 4))
 }
 
@@ -593,41 +605,7 @@ pub fn pages(app: &mut App, ui: &mut Ui) {
                             if response.clicked() {
                                 go = Some(i);
                             }
-                            response.context_menu(|ui| {
-                                ui.set_min_width(190.0);
-                                let id = page.id.clone();
-                                let mut changed = false;
-                                if ui.button(tr("Insert Page After")).clicked() {
-                                    c.notebook.add_page_after(Some(&id), None);
-                                    changed = true;
-                                }
-                                if ui.button(tr("Duplicate")).clicked() {
-                                    changed = c.notebook.duplicate_page(&id).is_some();
-                                }
-                                if page.background.is_some() {
-                                    ui.menu_button(tr("Rotate"), |ui| {
-                                        if ui.button(tr("Rotate Right")).clicked() {
-                                            changed = c.notebook.rotate_page(&id, 1, false);
-                                        }
-                                        if ui.button(tr("Rotate Left")).clicked() {
-                                            changed = c.notebook.rotate_page(&id, -1, false);
-                                        }
-                                    });
-                                }
-                                if i > 0 && ui.button(tr("Move Earlier")).clicked() {
-                                    changed = c.notebook.move_page(&id, i - 1);
-                                }
-                                if i + 1 < pages.len() && ui.button(tr("Move Later")).clicked() {
-                                    changed = c.notebook.move_page(&id, i + 1);
-                                }
-                                if pages.len() > 1 && ui.button(RichText::new(tr("Delete")).color(red())).clicked() {
-                                    changed = c.notebook.delete_page(&id);
-                                }
-                                if changed {
-                                    c.edited(time);
-                                    ui.close();
-                                }
-                            });
+                            response.context_menu(|ui| page_actions(ui, c, i, time));
                         }
                     });
                     ui.add_space(gap);
@@ -647,6 +625,45 @@ pub fn pages(app: &mut App, ui: &mut Ui) {
     if close {
         c.thumbnails.clear();
         app.pages_shown = false;
+    }
+}
+
+/// What can be done with page `i`, from its small picture.
+pub fn page_actions(ui: &mut Ui, c: &mut Canvas, i: usize, time: f64) {
+    ui.set_min_width(190.0);
+    let count = c.pages.len();
+    let Some(page) = c.pages.get(i) else { return };
+    let (id, turns) = (page.id.clone(), page.background.is_some());
+    let mut changed = false;
+    if ui.button(tr("Insert Page After")).clicked() {
+        c.notebook.add_page_after(Some(&id), None);
+        changed = true;
+    }
+    if ui.button(tr("Duplicate")).clicked() {
+        changed = c.notebook.duplicate_page(&id).is_some();
+    }
+    if turns {
+        ui.menu_button(tr("Rotate"), |ui| {
+            if ui.button(tr("Rotate Right")).clicked() {
+                changed = c.notebook.rotate_page(&id, 1, false);
+            }
+            if ui.button(tr("Rotate Left")).clicked() {
+                changed = c.notebook.rotate_page(&id, -1, false);
+            }
+        });
+    }
+    if i > 0 && ui.button(tr("Move Earlier")).clicked() {
+        changed = c.notebook.move_page(&id, i - 1);
+    }
+    if i + 1 < count && ui.button(tr("Move Later")).clicked() {
+        changed = c.notebook.move_page(&id, i + 1);
+    }
+    if count > 1 && ui.button(RichText::new(tr("Delete")).color(red())).clicked() {
+        changed = c.notebook.delete_page(&id);
+    }
+    if changed {
+        c.edited(time);
+        ui.close();
     }
 }
 
@@ -711,7 +728,7 @@ pub fn paper_sheet(app: &mut App, ui: &mut Ui) {
                 for (t, name) in TEMPLATES {
                     let (rect, response) = ui.allocate_exact_size(vec2(78.0, 128.0), Sense::click());
                     let r = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(70.0, 99.0));
-                    ui.painter().rect_filled(r, 3.0, rgb(paper.color.0));
+                    ui.painter().rect_filled(r, 3.0, rgb(screen_paper(&page, crate::theme::now().sepia).color.0));
                     template_drawing(ui, r, t);
                     let (w, color) = if template == t { (3.0, accent()) } else { (1.0, Color32::from_gray(190)) };
                     ui.painter().rect_stroke(r, 4.0, (w, color), egui::StrokeKind::Outside);

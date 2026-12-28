@@ -22,6 +22,7 @@ pub struct Settings {
     pub look: Look,
     pub secure: Secure,
     pub list: List,
+    pub desk: Desk,
 }
 
 /// Order of the notebooks in the list; folders are always by name.
@@ -52,6 +53,43 @@ pub struct List {
     pub closed: Vec<String>,
     /// Of the cover proposed for the next notebook.
     pub next_cover: usize,
+    /// The page (its id) a notebook was left at, by the name of its package. Not of secure ones.
+    pub pages: std::collections::BTreeMap<String, String>,
+}
+
+/// The side of the window the tools are at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Edge {
+    Left,
+    Right,
+    Top,
+    #[default]
+    Bottom,
+}
+
+/// With their names in the catalog of texts.
+pub const EDGES: [(Edge, &str); 4] = [(Edge::Left, "Left"), (Edge::Right, "Right"), (Edge::Top, "At the Top"), (Edge::Bottom, "At the Bottom")];
+
+impl Edge {
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+}
+
+/// What is around the pages of a notebook, as it was left.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Desk {
+    pub tools: Edge,
+    /// The cover and the pages, beside the one in sight.
+    pub pages: bool,
+}
+
+impl Default for Desk {
+    fn default() -> Desk {
+        Desk { tools: Edge::Bottom, pages: true }
+    }
 }
 
 /// How pens, the mouse and fingers write: the Drawing menu of a notebook.
@@ -95,7 +133,7 @@ pub const SAME_AS_INTERFACE: &str = "interface";
 
 impl Default for Fonts {
     fn default() -> Fonts {
-        Fonts { interface: String::new(), folders: SAME_AS_INTERFACE.into() }
+        Fonts { interface: "monospaced".into(), folders: SAME_AS_INTERFACE.into() }
     }
 }
 
@@ -267,11 +305,19 @@ mod tests {
         let device = c.settings.device.clone();
         assert!(notation_core::store::is_valid_device_id(&device) && device.len() == 16);
         c.settings.library = Some("/somewhere".into());
+        assert_eq!(c.settings.desk, Desk { tools: Edge::Bottom, pages: true });
+        c.settings.desk = Desk { tools: Edge::Left, pages: false };
+        c.settings.look.appearance = crate::theme::Appearance::TokyoNight;
+        c.settings.list.pages.insert("book".into(), "page".into());
+        c.settings.tools.sepia = true;
         c.save().unwrap();
         assert!(Config::open(Some(dir.clone())).is_err(), "one at a time");
         drop(c);
         let c = Config::open(Some(dir.clone())).unwrap();
         assert_eq!((c.settings.device.clone(), c.settings.library.clone()), (device, Some("/somewhere".into())));
+        assert_eq!(c.settings.list.pages["book"], "page");
+        assert!(!c.settings.tools.sepia, "sepia comes from the current theme");
+        assert_eq!((c.settings.desk.tools, c.settings.desk.pages, c.settings.look.appearance), (Edge::Left, false, crate::theme::Appearance::TokyoNight));
         drop(c);
         fs::write(dir.join("settings.json"), "{").unwrap();
         assert!(Config::open(Some(dir.clone())).is_err(), "broken settings are not replaced");

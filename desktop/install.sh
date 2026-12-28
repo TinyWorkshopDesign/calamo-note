@@ -14,7 +14,7 @@ cargo build --release --locked --manifest-path "$here/Cargo.toml"
 mkdir -p "$HOME/.local/bin" "$data/applications" "$data/icons/hicolor/1024x1024/apps"
 cp "$CARGO_TARGET_DIR/release/notation" "$HOME/.local/bin/.notation.new"
 mv "$HOME/.local/bin/.notation.new" "$HOME/.local/bin/notation"
-cp "$here/../apple/Notation/Assets.xcassets/AppIcon.appiconset/light.png" "$data/icons/hicolor/1024x1024/apps/$id.png"
+cp "$here/../assets/calamo-v2/app/linux-shell.png" "$data/icons/hicolor/1024x1024/apps/$id.png"
 # The one chosen in the settings stays.
 icon="$(sed -n 's/^Icon=//p' "$data/applications/$id.desktop" 2>/dev/null | head -n 1)"
 [ -f "$icon" ] || icon=$id

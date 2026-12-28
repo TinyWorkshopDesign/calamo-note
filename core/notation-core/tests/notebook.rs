@@ -213,6 +213,51 @@ fn favorite_merges_and_does_not_count_as_a_modification() {
 }
 
 #[test]
+fn motif_covers_travel_between_devices_as_the_others() {
+    use notation_core::cover::{catalog, render, seed_of};
+    let dir = temp_dir("motifs");
+    let mut a = Notebook::create(&dir, "aaaa", "nb", "Studies", PageTemplate::Blank).unwrap();
+    let mut b = Notebook::open(&dir, "bbbb").unwrap();
+    for design in catalog().iter().filter(|d| ["rosette", "waves", "orbit", "leaf"].contains(&d.id)) {
+        for v in &design.variants {
+            let cover = Cover { design: design.id.into(), color: format!("#{:06x}", v.color), ..Default::default() };
+            // Only what was always there: nothing new for other readers to understand.
+            assert_eq!(serde_json::to_string(&cover).unwrap(), format!(r##"{{"design":"{}","color":"#{:06x}"}}"##, design.id, v.color));
+            a.set_cover(cover.clone());
+            a.set_title(v.name);
+            a.flush().unwrap();
+            b.reload().unwrap();
+            assert_eq!((b.info().cover, b.info().title), (cover.clone(), v.name.to_string()));
+            assert!(render(&b.info().cover, seed_of(&b.info().id), 60, None).is_some());
+        }
+    }
+    // A title edit preserves the automatic choice. A legacy cover with no color
+    // remains distinct even when it uses exactly the same design.
+    let manual: Cover = serde_json::from_str(r#"{"design":"rosette"}"#).unwrap();
+    assert_eq!(serde_json::to_string(&manual).unwrap(), r#"{"design":"rosette"}"#);
+    let automatic = Cover { automatic: true, ..manual.clone() };
+    a.set_cover(automatic.clone());
+    a.flush().unwrap();
+    b.reload().unwrap();
+    b.set_title("Renamed");
+    b.flush().unwrap();
+    a.reload().unwrap();
+    assert_eq!(a.info().cover, automatic);
+    a.set_cover(manual.clone());
+    a.flush().unwrap();
+    b.reload().unwrap();
+    assert_eq!(b.info().cover, manual);
+    // A design from later on is kept as it is by who can not draw it.
+    let later = Cover { design: "fromTheFuture".into(), color: "#010203".into(), label: "new".into(), ..Default::default() };
+    a.set_cover(later.clone());
+    a.flush().unwrap();
+    b.reload().unwrap();
+    b.set_title("Changed here");
+    b.flush().unwrap();
+    assert_eq!(Notebook::open(&dir, "cccc").unwrap().info().cover, later);
+}
+
+#[test]
 fn cover_is_kept_and_does_not_count_as_a_modification() {
     let dir = temp_dir("cover");
     let mut a = Notebook::create(&dir, "aaaa", "nb", "T", PageTemplate::Genkoyoshi).unwrap();
@@ -851,4 +896,144 @@ fn writing_is_split_in_lines_and_its_key_follows_it() {
     nb.end_stroke().unwrap();
     nb.flush().unwrap();
     assert_eq!(Notebook::open(&dir, "b").unwrap().info().pages[0].ink, ink);
+}
+
+/// Nothing changes on the page when the Pencil lifts: the line that was being drawn is the one kept.
+#[test]
+fn pencil_looks_the_same_live_and_saved() {
+    let dir = temp_dir("pencil-live");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb1", "Sketch", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    assert!(nb.begin_stroke(&page, StrokeStyle::new(Tool::Pencil, Color(0x38383cff), 2.4)));
+    let samples: Vec<RawSample> = (0..120)
+        .map(|i| {
+            let u = i as f32 / 119.0;
+            // From light to firm, and from upright to leaning.
+            RawSample { x: 50.0 + u * 200.0, y: 100.0 + 9.0 * (u * 20.0).sin(), pressure: 0.01 + 0.4 * u, altitude: 1.2 - 0.9 * u, azimuth: 0.6, timestamp: 1.0 + i as f64 / 240.0 }
+        })
+        .collect();
+    nb.add_samples(&samples);
+    let live = nb.active_mesh();
+    nb.end_stroke().unwrap();
+    let same = |a: &notation_core::mesh::Mesh, b: &notation_core::mesh::Mesh| {
+        assert_eq!(a.indices, b.indices);
+        for (v, w) in a.vertices.iter().zip(&b.vertices) {
+            assert!((v.x - w.x).abs() < 0.05 && (v.y - w.y).abs() < 0.05, "{v:?} {w:?}");
+            assert_eq!((v.edge, v.material, v.texture_scale), (w.edge, w.material, w.texture_scale));
+            assert!((v.color >> 24).abs_diff(w.color >> 24) <= 2, "{v:?} {w:?}");
+        }
+    };
+    let kept = nb.page_mesh(&page);
+    same(&live, &kept);
+    nb.flush().unwrap();
+    same(&kept, &Notebook::open(&dir, "deviceA").unwrap().page_mesh(&page));
+}
+
+#[test]
+fn rapid_parallel_strokes_keep_both_ends_and_visible_meshes() {
+    for tool in [Tool::Pen, Tool::Pencil] {
+        check_parallel_lines(tool, 12.0, 2);
+        check_parallel_lines(tool, 360.0, 97);
+    }
+}
+
+fn check_parallel_lines(tool: Tool, length: f32, count: usize) {
+    let dir = temp_dir("parallel");
+    let mut nb = Notebook::create(&dir, "deviceA", "nb", "Lines", PageTemplate::Blank).unwrap();
+    let page = nb.page_ids()[0].clone();
+    let mut time = 10.0;
+    let mut expected = Vec::new();
+    for i in 0..100 {
+        let x = 30.0 + i as f32 * 5.0;
+        let style = StrokeStyle::new(tool, PEN.color, 2.0);
+        assert!(nb.begin_stroke(&page, style));
+        let samples: Vec<_> = (0..count).map(|j| RawSample {
+            x,
+            y: 50.0 + length * j as f32 / (count - 1) as f32,
+            pressure: if i % 2 == 0 || j == 0 || j == count - 1 { 0.0 } else { 0.12 },
+            altitude: 1.1,
+            azimuth: 0.3,
+            timestamp: time + j as f64 / 240.0,
+        }).collect();
+        time = samples.last().unwrap().timestamp + 0.001;
+        nb.add_samples(&samples[..1]);
+        nb.set_predicted(&[RawSample { y: 500.0, ..samples[0] }]);
+        assert!(!nb.active_mesh().is_empty());
+        for batch in samples[1..].chunks(4) {
+            nb.add_samples(batch);
+        }
+        nb.set_predicted(&[]);
+        let live = nb.active_mesh();
+        assert!(live.vertices.iter().any(|v| v.y >= 50.0 + length && v.color >> 24 > 0));
+        expected.push((nb.end_stroke().unwrap(), x, 50.0 + length));
+        if i % 10 == 9 {
+            nb.flush().unwrap();
+        }
+    }
+    let check = |book: &mut Notebook| {
+        let doc = book.document();
+        let lines: Vec<_> = doc.page_strokes(doc.page(&page).unwrap()).collect();
+        assert_eq!(lines.len(), expected.len());
+        for (line, (id, x, end)) in lines.iter().zip(&expected) {
+            assert_eq!(&line.id, id);
+            let first = line.points.first().unwrap();
+            let last = line.points.last().unwrap();
+            assert_eq!((first.x, first.y, last.x, last.y), (*x, 50.0, *x, *end));
+        }
+        let mesh = book.page_mesh(&page);
+        for (_, x, end) in &expected {
+            let mut column = mesh.indices.iter().map(|&i| mesh.vertices[i as usize])
+                .filter(|v| (v.x - x).abs() < 2.5 && v.color >> 24 > 0 && v.z < 1.0);
+            assert!(column.clone().any(|v| v.y <= 50.0) && column.any(|v| v.y >= *end));
+        }
+    };
+    check(&mut nb);
+    check(&mut Notebook::open(&dir, "deviceA").unwrap());
+}
+
+#[test]
+fn pencil_to_pen_keeps_only_the_received_part_of_an_interrupted_line() {
+    // The canvas commits the real prefix on UIKit cancellation, just as on lift.
+    // Run the same batches continuously, across a flush, and after reopening.
+    for transition in ["continuous", "flush", "reopen"] {
+        let dir = temp_dir(&format!("interrupted-{transition}"));
+        let mut nb = Notebook::create(&dir, "deviceA", "nb", "Test", PageTemplate::Blank).unwrap();
+        let page = nb.page_ids()[0].clone();
+        for i in 0..30 {
+            if i == 20 && transition != "continuous" {
+                nb.flush().unwrap();
+                if transition == "reopen" {
+                    nb = Notebook::open(&dir, "deviceA").unwrap();
+                }
+            }
+            let tool = if i < 20 { Tool::Pencil } else { Tool::Pen };
+            assert!(nb.begin_stroke(&page, StrokeStyle::new(tool, PEN.color, 2.0)));
+            let samples: Vec<_> = (0..=48).map(|j| RawSample {
+                x: 30.0 + i as f32 * 8.0,
+                y: 50.0 + j as f32 * 2.0,
+                pressure: 0.1,
+                altitude: 1.1,
+                azimuth: 0.3,
+                timestamp: 0.201 * i as f64 + j as f64 / 240.0,
+            }).collect();
+            nb.add_samples(&samples[..25]);
+            nb.set_predicted(&samples[25..29]);
+            assert!(!nb.active_mesh().is_empty());
+            if i != 24 {
+                nb.add_samples(&samples[25..]);
+            }
+            nb.set_predicted(&[]);
+            assert!(nb.end_stroke().is_some());
+        }
+        nb.flush().unwrap();
+        let again = Notebook::open(&dir, "deviceA").unwrap();
+        let doc = again.document();
+        let strokes: Vec<_> = doc.page_strokes(doc.page(&page).unwrap()).collect();
+        assert_eq!(strokes.len(), 30);
+        for (i, s) in strokes.iter().enumerate() {
+            assert_eq!(s.style.tool, if i < 20 { Tool::Pencil } else { Tool::Pen });
+            assert_eq!(s.points.first().unwrap().y, 50.0);
+            assert_eq!(s.points.last().unwrap().y, if i == 24 { 98.0 } else { 146.0 });
+        }
+    }
 }

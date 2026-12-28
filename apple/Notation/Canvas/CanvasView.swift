@@ -78,14 +78,29 @@ private final class MetalLayerView: UIView {
     }
 }
 
-/// Zoomed content of the scroll view, in document points. It receives the
-/// Pencil touches (the scroll view's gestures only take finger touches).
+/// Zoomed content of the scroll view, in document points. It receives the touches
+/// of the mouse and of fingers that draw; those of the Pencil come from `PencilInput`.
 private final class InkInputView: UIView {
     weak var canvas: CanvasView?
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputBegan(touches, event) }
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputMoved(touches, event) }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputEnded(touches, event, cancelled: false) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { canvas?.inputEnded(touches, event, cancelled: true) }
+
+    private func others(_ touches: Set<UITouch>) -> Set<UITouch>? {
+        let others = touches.filter { $0.type != .pencil }
+        return others.isEmpty ? nil : others
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = others(touches) { canvas?.inputBegan(t, event) }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = others(touches) { canvas?.inputMoved(t, event) }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = others(touches) { canvas?.inputEnded(t, event, cancelled: false) }
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = others(touches) { canvas?.inputEnded(t, event, cancelled: true) }
+        canvas?.pencilTaken(touches)
+    }
 }
 
 private final class WeakDisplayLinkTarget: NSObject {
@@ -99,9 +114,13 @@ private final class WeakDisplayLinkTarget: NSObject {
 final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
     static let pageGap: CGFloat = 24
     static let sideMargin: CGFloat = 24
-    /// Around the pages.
-    static let deskColor = UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(red: 0.115, green: 0.13, blue: 0.155, alpha: 1) : UIColor(red: 0.925, green: 0.937, blue: 0.95, alpha: 1) }
+    /// Around the pages, and of the title.
+    var deskColor = UIColor.systemGray6 { didSet { if deskColor != oldValue { updateDeskColor() } } }
+    var titleColor = UIColor.label { didSet { if titleColor != oldValue { updateTitle() } } }
+    /// White paper is drawn so, here and not in the notebook (0xRRGGBB); nil: white.
+    var paperTone: UInt32? { didSet { if paperTone != oldValue { setNeedsRender() } } }
+    /// The Pencil, or what stands for it, is on the page.
+    var isDrawing: Bool { gesture != nil }
     private var clearColor = MTLClearColor()
 
     weak var delegate: CanvasViewDelegate?
@@ -206,9 +225,149 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     private var hoverPoint: (page: Int, point: CGPoint)?
     /// The same in the view, also outside the pages.
     private var pointer: CGPoint?
+    #if PENCIL_DIAGNOSTICS
+    private var pencilStroke: NotebookSession.PencilStroke?
+    // Transient only, to include the segment between coalesced batches.
+    private var previousPencilPoint: CGPoint?
+    private var pencilProbe: PencilProbe?
+    private var hoverMS: Int?
+    /// When the system took the Pencil from the view, the path until then and the recognizers there.
+    private var taken: (ms: Int, length: Double, recognizers: [NotebookSession.PencilRecognizer])?
+
+    private func pencilTakenFromView(_ t: UITouch) {
+        guard let pencilStroke, taken == nil else { return }
+        taken = (PencilTrace.ms(t.timestamp - touchBeganAt), pencilStroke.inputLength, pencilRecognizers(t))
+    }
+    /// Why the contact that is beginning has no ink, if it ends up without.
+    private var noInk = PencilTrace.NoInk.refused
+    /// The last finger or palm on the canvas. A scroll cancels its touches too.
+    private var lastDirect: (time: TimeInterval, cancelled: Bool)?
+
+    /// Where the last contact of the Pencil ended, in the window.
+    private var previousPencil: (time: TimeInterval, point: CGPoint)?
+
+    private func gap(_ t: UITouch) -> PencilTrace.Gap {
+        let p = t.preciseLocation(in: nil)
+        return .init(previousMS: previousPencil.map { PencilTrace.ms(t.timestamp - $0.time) },
+                     distance: previousPencil.map { PencilTrace.int(hypot(p.x - $0.point.x, p.y - $0.point.y)) },
+                     directMS: lastDirect.map { PencilTrace.ms(t.timestamp - $0.time) })
+    }
+
+    private func noteDirect(_ touches: Set<UITouch>, cancelled: Bool = false) {
+        for t in touches where t.type == .direct { lastDirect = (t.timestamp, cancelled) }
+    }
+
+    private func directTouches(_ event: UIEvent?) -> [UITouch] {
+        (event?.allTouches ?? []).filter { $0.type == .direct && $0.phase != .ended && $0.phase != .cancelled }
+    }
+
+    private func beginProbe(_ t: UITouch, _ event: UIEvent?, session: NotebookSession) {
+        let start = PencilTrace.Start(
+            sinceLaunchMS: PencilTrace.ms(t.timestamp - PencilTraceRecorder.shared.launchedAt),
+            sinceOpenMS: PencilTrace.ms(t.timestamp - session.openedAt),
+            contact: session.pencilCounts.began, backgrounds: session.pencilCounts.backgrounds ?? 0,
+            edges: edges(t),
+            zoom: (Double(scrollView.zoomScale / max(fitZoom, 0.0001)) * 100).rounded() / 100,
+            zooming: scrollView.isZooming, dragging: scrollView.isDragging, gap: gap(t))
+        var probe = PencilProbe(start: start, recognizers: (pencilStroke?.recognizersAtStart ?? []).map(\.label))
+        probe.direct.atStart = directTouches(event).count
+        if let lastDirect {
+            probe.direct.sinceLastMS = PencilTrace.ms(t.timestamp - lastDirect.time)
+            probe.direct.lastWasCancelled = lastDirect.cancelled
+        }
+        probe.place = place()
+        pencilProbe = probe
+    }
+
+    /// From the left, top, right and bottom of the window.
+    private func edges(_ t: UITouch) -> [Int] {
+        let p = t.preciseLocation(in: nil), area = t.window?.bounds ?? .zero
+        return [p.x, p.y, area.width - p.x, area.height - p.y].map { PencilTrace.int(Double($0)) }
+    }
+
+    private func place() -> PencilTrace.Place {
+        guard let window, let scene = window.windowScene else { return .init() }
+        let frame = window.convert(window.bounds, to: scene.screen.coordinateSpace), screen = scene.screen.bounds.size
+        let whole = { (values: [CGFloat]) in values.map { PencilTrace.int(Double($0)) } }
+        return .init(orientation: scene.effectiveGeometry.interfaceOrientation.rawValue,
+                     window: whole([frame.minX, frame.minY, frame.width, frame.height]), screen: whole([screen.width, screen.height]),
+                     fullScreen: whole([frame.width, frame.height]) == whole([screen.width, screen.height]), deferred: deferredEdges())
+    }
+
+    /// After a Pencil contact was handled.
+    private func noteWithoutInk(_ t: UITouch, _ event: UIEvent?) {
+        guard let session, !session.isSecure, pencilProbe?.start.contact != session.pencilCounts.began else { return }
+        PencilTraceRecorder.shared.noInk(noInk, visit: session.traceVisit, number: session.pencilCounts.began,
+                                         edges: edges(t), place: place(), direct: directTouches(event).count, gap: gap(t))
+    }
+
+    /// Of the view controller UIKit asks: from the root of the window to what covers it,
+    /// then down its children.
+    private func deferredEdges() -> Int {
+        guard var c = window?.rootViewController else { return -1 }
+        while let next = c.presentedViewController, !next.isBeingDismissed { c = next }
+        while let next = c.childForScreenEdgesDeferringSystemGestures { c = next }
+        return Int(c.preferredScreenEdgesDeferringSystemGestures.rawValue)
+    }
+
+    private func endProbe(_ stroke: NotebookSession.PencilStroke, _ t: UITouch, _ event: UIEvent?, session: NotebookSession) {
+        guard var probe = pencilProbe else { return }
+        probe.direct.atEnd = directTouches(event).count
+        let hundredths = { (value: Double) in (value * 100).rounded() / 100 }
+        PencilTraceRecorder.shared.finished(
+            PencilTrace.Stroke(tool: stroke.tool, durationMS: stroke.durationMS, samples: stroke.samples, moves: stroke.moves,
+                               inputLength: hundredths(stroke.inputLength), committedLength: stroke.committedLength.map(hundredths),
+                               earlyLength: hundredths(probe.earlyLength), hoverMS: hoverMS, cancelled: stroke.cancelled,
+                               snapped: stroke.snapped, direct: stroke.directContact, stale: probe.stale,
+                               takenMS: taken?.ms, takenLength: taken.map { hundredths($0.length) }),
+            probe: probe, visit: session.traceVisit, began: touchBeganAt, ended: t.timestamp,
+            recognizersAtEnd: (stroke.recognizersAtEnd ?? []).map(\.label), inactive: stroke.inactiveAtEnd, detached: stroke.detachedAtEnd)
+    }
+
+    // Inspect only the recognizers UIKit associates with this contact. Class names
+    // are diagnostic labels only. Never record instance descriptions or view text.
+    private func pencilRecognizers(_ touch: UITouch) -> [NotebookSession.PencilRecognizer] {
+        (touch.gestureRecognizers ?? []).map { g in
+            let category: String
+            if g === scrollView.panGestureRecognizer { category = "pan" }
+            else if g === scrollView.pinchGestureRecognizer { category = "pinch" }
+            else if fingerShortcuts.contains(g) { category = "fingerShortcut" }
+            else if g is UIHoverGestureRecognizer { category = "hover" }
+            else { category = "other" }
+
+            let scope: String
+            if let owner = g.view {
+                if owner === contentView { scope = "content" }
+                else if owner === ruler { scope = "ruler" }
+                else if owner === scrollView { scope = "scroll" }
+                else if owner === self { scope = "canvas" }
+                else if owner is UIWindow { scope = "window" }
+                else if self.isDescendant(of: owner) { scope = "ancestor" }
+                else if owner.isDescendant(of: self) { scope = "descendant" }
+                else { scope = "other" }
+            } else { scope = "detached" }
+
+            let state: String
+            switch g.state {
+            case .possible: state = "possible"
+            case .began: state = "began"
+            case .changed: state = "changed"
+            case .ended: state = "ended"
+            case .cancelled: state = "cancelled"
+            case .failed: state = "failed"
+            @unknown default: state = "unknown"
+            }
+            return NotebookSession.PencilRecognizer(
+                className: String(describing: type(of: g)), scope: scope, category: category, state: state,
+                cancelsTouchesInView: g.cancelsTouchesInView,
+                pencilListed: g.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.pencil.rawValue)))
+        }
+    }
+    #endif
     private weak var activeTouch: UITouch?
     private var fingerShortcuts: [UIGestureRecognizer] = []
     private var touchBeganAt: TimeInterval = 0
+    private var contactSamples = ContactSamples()
     /// A second finger this soon after the first one means scrolling, not writing.
     private static let secondFingerDelay: TimeInterval = 0.3
     private var gesture: Gesture?
@@ -220,7 +379,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Movement (screen points) that still counts as holding still.
     static let holdTolerance: CGFloat = 3
     private var holdAnchor = CGPoint.zero
-    private var lastMoveTime: CFTimeInterval = 0
+    // A coalesced batch may already be older than holdDuration at delivery.
+    // Count stillness from receipt, or snapping can freeze a line halfway through.
+    private var lastMotionReceived: CFTimeInterval = 0
     private var snapTried = false
 
     private let ruler = RulerView()
@@ -234,11 +395,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         textRasters = TextRasters(device: renderer.device)
         super.init(frame: frame)
         documentPages.onChange = { [weak self] in self?.setNeedsRender() }
-        backgroundColor = Self.deskColor
         updateDeskColor()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (canvas: CanvasView, _: UITraitCollection) in
-            canvas.updateDeskColor()
-        }
 
         let ml = metalView.metalLayer
         ml.device = renderer.device
@@ -265,6 +422,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         contentView.canvas = self
         contentView.backgroundColor = .clear
         contentView.isMultipleTouchEnabled = true
+        contentView.addGestureRecognizer(pencilInput())
         scrollView.addSubview(contentView)
 
         titleButton.addAction(UIAction { [weak self] _ in
@@ -324,6 +482,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         setUpRuler()
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved(_:)),
                                                name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneLeft(_:)),
+                                               name: UIScene.willDeactivateNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -702,13 +862,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     private func setUpRuler() {
         ruler.isHidden = true
-        ruler.onPencil = { [weak self] touches, event, phase in
-            switch phase {
-            case .began: self?.inputBegan(touches, event)
-            case .moved: self?.inputMoved(touches, event)
-            default: self?.inputEnded(touches, event, cancelled: phase == .cancelled)
-            }
-        }
+        ruler.addGestureRecognizer(pencilInput())
+        ruler.onTaken = { [weak self] in self?.pencilTaken($0) }
         ruler.onGrab = { [weak self] in
             guard let self else { return }
             delegate?.canvasViewWasTouched(self)
@@ -754,7 +909,20 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
     }
 
-    /// Written above the first page, always at the same size.
+    /// Covered by the tools at the other edges, inside the safe area.
+    var toolInsets = UIEdgeInsets.zero {
+        didSet {
+            guard toolInsets != oldValue else { return }
+            setNeedsLayout()
+            showCursorAfterLayout()
+        }
+    }
+    /// Covered at the bottom, by the tools and the keyboard they stand on.
+    private var bottomInset: CGFloat {
+        toolInsets.bottom + (keyboardHeight > 0 ? keyboardHeight : toolInsets.bottom > 0 ? safeAreaInsets.bottom : 0)
+    }
+
+    /// Written above the first page, always at the same size; empty: nothing.
     var title = "" {
         didSet { if title != oldValue { updateTitle() } }
     }
@@ -764,10 +932,11 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     private func updateTitle() {
         titleSize = nil
+        titleButton.isHidden = title.isEmpty
         var c = UIButton.Configuration.plain()
         c.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: titleFont]))
         c.titleLineBreakMode = .byTruncatingTail
-        c.baseForegroundColor = .label
+        c.baseForegroundColor = titleColor
         c.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 8)
         titleButton.configuration = c
         placeTitle()
@@ -788,7 +957,8 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     private func updateDeskColor() {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
-        Self.deskColor.resolvedColor(with: traitCollection).getRed(&r, green: &g, blue: &b, alpha: nil)
+        backgroundColor = deskColor
+        deskColor.resolvedColor(with: traitCollection).getRed(&r, green: &g, blue: &b, alpha: nil)
         clearColor = MTLClearColor(red: r, green: g, blue: b, alpha: 1)
         setNeedsRender()
     }
@@ -881,12 +1051,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             scrollView.zoomScale = newFit * relative
         }
         updateInsets()
-        ruler.area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset)).insetBy(dx: 32, dy: 32)
+        ruler.area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset - bottomInset)).insetBy(dx: 32, dy: 32)
         ruler.fit(bounds.size)
         ruler.scale = scrollView.zoomScale
         if !wasMoved {
             // A short document opens in the middle of the room below the bars, a long one at its top.
-            let y = max(topInset, (scrollView.bounds.height + topInset - scrollView.contentSize.height) / 2)
+            let y = max(topInset, (scrollView.bounds.height + topInset - bottomInset - scrollView.contentSize.height) / 2)
             scrollView.contentOffset = CGPoint(x: -freeSpace.width / 2 - sides.left, y: -y)
         }
         setNeedsRender()
@@ -943,7 +1113,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         // A long column of pages does not drift sideways while scrolling.
         scrollView.isDirectionalLockEnabled = free.width > 0 && free.height == 0
         let inset = UIEdgeInsets(top: max(free.height, topInset), left: free.width + sides.left,
-                                 bottom: max(free.height, keyboardHeight), right: free.width + sides.right)
+                                 bottom: max(free.height, bottomInset), right: free.width + sides.right)
         guard scrollView.contentInset != inset else { return }
         scrollView.contentInset = inset
         // Under the fingers the scroll view takes care of the position.
@@ -953,8 +1123,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
 
     /// What an iPhone has at the sides: the cameras, and the bars of the system on the iPhone
-    /// Duo. They can differ. The desk goes under them, pages at fit-to-width do not.
-    private var sides: UIEdgeInsets { safeAreaInsets }
+    /// Duo. They can differ. The desk goes under them, pages at fit-to-width do not. The same for
+    /// the tools at a side.
+    private var sides: UIEdgeInsets {
+        let safe = safeAreaInsets
+        return UIEdgeInsets(top: safe.top, left: safe.left + toolInsets.left, bottom: safe.bottom, right: safe.right + toolInsets.right)
+    }
 
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
@@ -1088,6 +1262,15 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         ]
     }
 
+    private func pageMesh(_ page: PageInfo, _ session: NotebookSession) -> GPUMesh? {
+        let source = session.core.pageMesh(page.id)
+        let mesh = GPUMesh(source, device: renderer.device)
+        #if PENCIL_DIAGNOSTICS
+        if mesh == nil && !source.isEmpty { session.pencilCounts.missingPageMesh += 1 }
+        #endif
+        return mesh
+    }
+
     private func render() {
         guard window != nil, bounds.width > 0, !pages.isEmpty, let session else { return }
         let start = CACurrentMediaTime()
@@ -1147,7 +1330,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                                  width: Double(pageSize(i).width * z * s), height: Double(pageSize(i).height * z * s))
             }
             if pageMeshes[page.id]?.revision != page.revision {
-                pageMeshes[page.id] = (page.revision, GPUMesh(session.core.pageMesh(page.id), device: renderer.device))
+                pageMeshes[page.id] = (page.revision, pageMesh(page, session))
             }
             // Under the ink, but what is selected goes over the page.
             for text in page.texts where !selectedTexts.contains(text.id) && text.id != editor?.box.id {
@@ -1293,7 +1476,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             if let mesh = searchMesh(page) { frame.draw(mesh, at: at, ink: false) }
             frame.setScissor(x: Double(at.offset.x), y: Double(at.offset.y), width: Double(paper.width * z * s), height: Double(paper.height * z * s))
             if pageMeshes[page.id]?.revision != page.revision {
-                pageMeshes[page.id] = (page.revision, GPUMesh(session.core.pageMesh(page.id), device: renderer.device))
+                pageMeshes[page.id] = (page.revision, pageMesh(page, session))
             }
             let selection = selectionPage == i ? selectedTexts : []
             for text in page.texts where !selection.contains(text.id) {
@@ -1381,7 +1564,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     /// Background (paper and ruling) of a page, cached per template and paper.
     private func backgroundMesh(_ page: PageInfo) -> GPUMesh? {
-        let p = page.paper
+        let p = page.toned(paperTone).paper
         let key = "\(page.template.rawValue)-\(p.width)x\(p.height)-\(p.color)-\(p.spacing)"
         if let m = templateMeshes[key] { return m }
         let m = GPUMesh(Core.paperMesh(page.template, p), device: renderer.device)
@@ -1392,11 +1575,17 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Pencil held still at the end of a stroke: try to snap it to a shape.
     private func checkHold() {
         guard case .ink = gesture, !snapTried, let session,
-              CACurrentMediaTime() - lastMoveTime > Self.holdDuration,
+              CACurrentMediaTime() - lastMotionReceived > Self.holdDuration,
               UserDefaults.standard.object(forKey: PencilSettings.shapesKey) as? Bool ?? true
         else { return }
         snapTried = true
         if session.core.snapStroke() {
+            #if PENCIL_DIAGNOSTICS
+            if activeTouch?.type == .pencil {
+                pencilStroke?.snapped = true
+                session.pencilCounts.snaps += 1
+            }
+            #endif
             activeMesh = GPUMesh(session.core.activeMesh(), device: renderer.device)
             playSnapHaptic(at: holdAnchor)
             render()
@@ -1404,6 +1593,41 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
 
     // MARK: - Pencil input
+
+    private func pencilInput() -> PencilInput {
+        PencilInput { [weak self] touches, event, phase in
+            switch phase {
+            case .began: self?.inputBegan(touches, event)
+            case .moved: self?.inputMoved(touches, event)
+            default: self?.inputEnded(touches, event, cancelled: phase == .cancelled)
+            }
+        } onLost: { [weak self] in self?.leavePencil() }
+    }
+
+    /// A Pencil contact that began this near an edge of the window (points) and is taken away
+    /// was a gesture of the system, such as the ones from the corners.
+    private static let systemEdge: CGFloat = 30
+    private var beganAtEdge = false
+
+    /// The system took the Pencil from the view. The line goes on, with what `PencilInput` gets.
+    fileprivate func pencilTaken(_ touches: Set<UITouch>) {
+        guard let t = activeTouch, t.type == .pencil, touches.contains(t) else { return }
+        #if PENCIL_DIAGNOSTICS
+        pencilTakenFromView(t)
+        #endif
+        if beganAtEdge { leavePencil() }
+    }
+
+    /// Ends what the Pencil is doing, and keeps it, without waiting for it to be lifted.
+    private func leavePencil() {
+        guard let t = activeTouch, t.type == .pencil else { return }
+        inputEnded([t], nil, cancelled: true)
+    }
+
+    /// The app is being left, for a gesture of the system or something over it.
+    @objc private func sceneLeft(_ note: Notification) {
+        if let scene = window?.windowScene, note.object as? UIScene === scene { leavePencil() }
+    }
 
     private func accepts(_ t: UITouch) -> Bool {
         #if targetEnvironment(macCatalyst)
@@ -1433,20 +1657,39 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     fileprivate func inputBegan(_ touches: Set<UITouch>, _ event: UIEvent?) {
         if touches.contains(where: { $0.type == .pencil || $0.type == .direct }) { PointerDevice.shared.otherWasUsed() }
+        #if PENCIL_DIAGNOSTICS
+        if pencilStroke != nil, touches.contains(where: { $0.type == .direct }) { pencilStroke?.directContact = true }
+        defer { noteDirect(touches) }
+        #endif
         // A batch can include the tip and multiple palm contacts in any order.
         let pencil = touches.first { $0.type == .pencil }
+        #if PENCIL_DIAGNOSTICS
+        defer { if let pencil { noteWithoutInk(pencil, event) } }
+        #endif
         if pencil != nil {
+            #if PENCIL_DIAGNOSTICS
+            session?.pencilCounts.began += 1
+            #endif
             PencilSettings.pencilWasUsed()
             if activeTouch?.type == .direct { abandonGesture() }
+            #if PENCIL_DIAGNOSTICS
+            noInk = activeTouch.map { $0.type == .pencil ? .pencilBusy : .otherBusy } ?? .refused
+            #endif
         } else if touches.contains(where: { $0.type == .direct }), fingersDown(event) > 1 {
             if let t = activeTouch, t.type == .direct, (touches.first?.timestamp ?? 0) - touchBeganAt < Self.secondFingerDelay { abandonGesture() }
             return
         }
         guard activeTouch == nil, let session, let t = pencil ?? touches.first(where: accepts), event?.buttonMask.contains(.secondary) != true else { return }
+        #if PENCIL_DIAGNOSTICS
+        noInk = .textBox
+        #endif
         if let editor, t.view?.isDescendant(of: editor) == true { return }
         if isMac { becomeFirstResponder() }
         delegate?.canvasViewWasTouched(self)
         let tool = currentTool()
+        #if PENCIL_DIAGNOSTICS
+        noInk = inkStyle(tool) == nil ? .tool : .core
+        #endif
         let core = session.core
         let extends = event.map { !$0.modifierFlags.isDisjoint(with: [.shift, .command]) } ?? false
         click = nil
@@ -1465,15 +1708,23 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             // Ink on the ruler goes to its edge, which can be on another page.
             if inkStyle(tool) != nil, let edge = rulerGuide(at: t.preciseLocation(in: self), clearance: 0) { start = edge.project(start) }
             guard let page = pageIndex(at: start) else {
+                #if PENCIL_DIAGNOSTICS
+                noInk = .outsidePage
+                #endif
                 if tool.kind == .lasso || tool.kind == .select { clearSelection() }
                 if tool.kind == .text { finishText() }
                 return
             }
             beginGesture(tool, core: core, touch: t, page: page, extends: extends)
+            #if PENCIL_DIAGNOSTICS
+            if pencilStroke != nil { beginProbe(t, event, session: session) }
+            #endif
             guard gesture != nil else { return }
         }
         activeTouch = t
+        beganAtEdge = window.map { !$0.bounds.insetBy(dx: Self.systemEdge, dy: Self.systemEdge).contains(t.location(in: nil)) } ?? false
         touchBeganAt = t.timestamp
+        contactSamples = ContactSamples()
         // A resting palm or finger must not scroll the page while the Pencil is down.
         // After a finger, a second one still can for a moment (see `ingest`).
         if t.type == .pencil {
@@ -1494,6 +1745,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
 
     private func releaseInput() {
+        #if PENCIL_DIAGNOSTICS
+        pencilStroke = nil
+        previousPencilPoint = nil
+        pencilProbe = nil
+        hoverMS = nil
+        taken = nil
+        #endif
         gesture = nil
         activeTouch = nil
         setScrolling(true)
@@ -1557,10 +1815,23 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             inkGuide = rulerGuide(at: t.preciseLocation(in: self), clearance: CGFloat(style.width) / 2).map {
                 ($0, $0.project(t.preciseLocation(in: contentView)))
             }
+            #if PENCIL_DIAGNOSTICS
+            if t.type == .pencil {
+                session?.pencilCounts.ink += 1
+                previousPencilPoint = nil
+                if let session, !session.isSecure {
+                    pencilStroke = NotebookSession.PencilStroke(number: session.pencilCounts.began, tool: tool.kind.rawValue,
+                                                               backgroundsAtStart: session.pencilCounts.backgrounds ?? 0)
+                    pencilStroke?.recognizersAtStart = pencilRecognizers(t)
+                    pencilStroke?.zooming = scrollView.isZooming
+                    pencilStroke?.dragging = scrollView.isDragging
+                }
+            }
+            #endif
             gesture = .ink(page: page)
             activePage = page
             holdAnchor = t.preciseLocation(in: self)
-            lastMoveTime = t.timestamp
+            lastMotionReceived = CACurrentMediaTime()
             // Along the ruler it is straight already.
             snapTried = inkGuide != nil
         case .eraser:
@@ -1586,17 +1857,69 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
 
     fileprivate func inputMoved(_ touches: Set<UITouch>, _ event: UIEvent?) {
-        guard let t = activeTouch, touches.contains(t) else { return }
+        #if PENCIL_DIAGNOSTICS
+        noteDirect(touches)
+        #endif
+        guard let t = activeTouch, touches.contains(t) else {
+            #if PENCIL_DIAGNOSTICS
+            for other in touches where other.type == .pencil {
+                session?.pencilCounts.unmatchedMoveSamples += max(1, event?.coalescedTouches(for: other)?.count ?? 0)
+            }
+            #endif
+            return
+        }
+        #if PENCIL_DIAGNOSTICS
+        if t.type == .pencil {
+            pencilStroke?.moves += 1
+            session?.pencilCounts.moves += 1
+        }
+        #endif
         ingest(t, event)
     }
 
     fileprivate func inputEnded(_ touches: Set<UITouch>, _ event: UIEvent?, cancelled: Bool) {
-        guard let t = activeTouch, touches.contains(t), let session else { return }
+        #if PENCIL_DIAGNOSTICS
+        noteDirect(touches, cancelled: cancelled)
+        if let pencil = touches.first(where: { $0.type == .pencil }) {
+            previousPencil = (pencil.timestamp, pencil.preciseLocation(in: nil))
+        }
+        #endif
+        guard let t = activeTouch, touches.contains(t), let session else {
+            #if PENCIL_DIAGNOSTICS
+            for other in touches where other.type == .pencil {
+                session?.pencilCounts.unmatchedEndSamples += max(1, event?.coalescedTouches(for: other)?.count ?? 0)
+            }
+            #endif
+            return
+        }
         ingest(t, event, predict: false)
         switch gesture {
         case .ink:
             // A cancelled touch (system gesture) still keeps what was drawn.
+            #if PENCIL_DIAGNOSTICS
+            if t.type == .pencil, var stroke = pencilStroke {
+                stroke.committedLength = session.core.endStrokeMeasured()
+                stroke.durationMS = Int((max(0, t.timestamp - touchBeganAt) * 1000).rounded())
+                stroke.cancelled = cancelled
+                stroke.detachedAtEnd = window == nil
+                stroke.inactiveAtEnd = window?.windowScene?.activationState != .foregroundActive
+                stroke.backgroundDuringStroke = stroke.backgroundsAtStart != session.pencilCounts.backgrounds
+                let recognizers = taken?.recognizers ?? pencilRecognizers(t)
+                stroke.recognizersAtEnd = recognizers
+                stroke.activeCancellers = recognizers.filter(\.activeCanceller).map(\.category)
+                if stroke.moves == 0 { session.pencilCounts.noMoveEnds += 1 }
+                if stroke.samples <= 2 { session.pencilCounts.atMostTwoSamples += 1 }
+                if cancelled { session.pencilCounts.cancelled += 1 } else { session.pencilCounts.ended += 1 }
+                if stroke.committedLength != nil { session.pencilCounts.committed += 1 }
+                if activeMesh == nil { session.pencilCounts.missingLiveMesh += 1 }
+                session.pencilCounts.record(stroke)
+                endProbe(stroke, t, event, session: session)
+            } else {
+                session.core.endStroke()
+            }
+            #else
             session.core.endStroke()
+            #endif
             activeMesh = nil
             activePage = nil
             inkGuide = nil
@@ -1659,16 +1982,54 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         if t.type == .direct, t.timestamp - touchBeganAt > Self.secondFingerDelay, scrollView.panGestureRecognizer.isEnabled { setScrolling(false) }
         var coalesced = event?.coalescedTouches(for: t) ?? []
         if coalesced.isEmpty { coalesced = [t] }
+        #if PENCIL_DIAGNOSTICS
+        let delivered = coalesced.count
+        #endif
+        coalesced = contactSamples.inOrder(coalesced, time: \.timestamp)
+        #if PENCIL_DIAGNOSTICS
+        pencilProbe?.stale += delivered - coalesced.count
+        #endif
         switch gesture {
         case .ink(let page):
+            let received = CACurrentMediaTime()
+            #if PENCIL_DIAGNOSTICS
+            if t.type == .pencil {
+                if t.force == 0 { session.pencilCounts.zeroForceBatches += 1 }
+                pencilStroke?.samples += coalesced.count
+                session.pencilCounts.samples += coalesced.count
+                if pencilStroke?.snapped == true {
+                    pencilStroke?.afterSnap += coalesced.count
+                    session.pencilCounts.afterSnap += coalesced.count
+                }
+                if event?.allTouches?.contains(where: { $0.type == .direct }) == true { pencilStroke?.directContact = true }
+                let direct = directTouches(event)
+                if !direct.isEmpty { pencilProbe?.sees(directs: direct.count, radius: Double(direct.map(\.majorRadius).max() ?? 0)) }
+                if scrollView.isZooming { pencilStroke?.zooming = true }
+                if scrollView.isDragging { pencilStroke?.dragging = true }
+                if received - t.timestamp > Self.holdDuration { session.pencilCounts.delayedBatches += 1 }
+            }
+            #endif
             for c in coalesced {
                 let p = c.preciseLocation(in: self)
                 if hypot(p.x - holdAnchor.x, p.y - holdAnchor.y) > Self.holdTolerance {
                     holdAnchor = p
-                    lastMoveTime = c.timestamp
+                    lastMotionReceived = received
                 }
             }
-            session.core.addSamples(coalesced.map { sample($0, page: page) })
+            let actual = coalesced.map { sample($0, page: page) }
+            #if PENCIL_DIAGNOSTICS
+            if t.type == .pencil, pencilStroke != nil {
+                for sample in actual {
+                    let p = CGPoint(x: CGFloat(sample.x), y: CGFloat(sample.y))
+                    if let q = previousPencilPoint {
+                        pencilStroke?.inputLength += hypot(p.x - q.x, p.y - q.y)
+                    }
+                    previousPencilPoint = p
+                    pencilProbe?.add(x: Double(sample.x), y: Double(sample.y), pressure: Double(sample.pressure), time: sample.timestamp)
+                }
+            }
+            #endif
+            session.core.addSamples(actual)
             let predicted = predict ? (event?.predictedTouches(for: t) ?? []) : []
             session.core.setPredicted(predicted.map { sample($0, page: page) })
             activeMesh = GPUMesh(session.core.activeMesh(), device: renderer.device)
@@ -1725,6 +2086,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         let enabled = UserDefaults.standard.object(forKey: PencilSettings.hoverKey) as? Bool ?? true
         switch g.state {
         case .began, .changed:
+            #if PENCIL_DIAGNOSTICS
+            if activeTouch?.type == .pencil {
+                pencilStroke?.hover = true
+                if hoverMS == nil { hoverMS = PencilTrace.ms(ProcessInfo.processInfo.systemUptime - touchBeganAt) }
+                session?.pencilCounts.hoverDuringContact += 1
+            }
+            #endif
             var doc = g.location(in: contentView)
             pointer = g.location(in: self)
             if let style = inkStyle(currentTool()), let edge = rulerGuide(at: g.location(in: self), clearance: CGFloat(style.width) / 2) {
@@ -2096,7 +2464,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         guard let editor, editor.isTyping, !scrollView.isDragging, !scrollView.isZooming, let cursor = editor.cursor else { return }
         let r = convert(cursor, from: editor)
         let clear = CGRect(x: 24, y: topInset + BarMetrics.row, width: bounds.width - 48,
-                           height: max(60, bounds.height - keyboardHeight - 24 - topInset - BarMetrics.row))
+                           height: max(60, bounds.height - bottomInset - 24 - topInset - BarMetrics.row))
         var d = CGPoint.zero
         if r.maxY > clear.maxY { d.y = r.maxY - clear.maxY } else if r.minY < clear.minY { d.y = r.minY - clear.minY }
         if r.maxX > clear.maxX { d.x = r.maxX - clear.maxX } else if r.minX < clear.minX { d.x = r.minX - clear.minX }
@@ -2140,7 +2508,12 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     @objc private func deselect() { clearSelection() }
 
-    @objc private func undoTap() { session?.undo() }
+    @objc private func undoTap() {
+        #if PENCIL_DIAGNOSTICS
+        session?.pencilCounts.undoTaps += 1
+        #endif
+        session?.undo()
+    }
     @objc private func redoTap() { session?.redo() }
 
     // MARK: - Pencil double tap and squeeze
@@ -2369,6 +2742,48 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// Launch with `-selftest YES`: draws synthetic handwriting-like strokes
     /// (pressure in the range measured on a real Pencil), a highlighter and a
     /// partial erase through the same core calls the Pencil uses.
+    /// Only the pencil, for `-testPencil`: light to firm, small writing, sizes, leans and crossings.
+    func drawPencilTest() {
+        guard let session, !pages.isEmpty else { return }
+        let core = session.core, page = pages[0].id
+        var t = 0.0
+        func stroke(_ width: Float, color: UInt32 = 0x38383CFF, azimuth: Double = 0, _ n: Int = 240, _ f: (Double) -> (x: Double, y: Double, pressure: Double, altitude: Double)) {
+            guard core.beginStroke(page: page, style: InkStyle(tool: .pencil, color: color, width: width)) else { return }
+            core.addSamples((0...n).map { i in
+                let s = f(Double(i) / Double(n))
+                t += 1.0 / 240
+                return InkSample(x: Float(s.x), y: Float(s.y), pressure: Float(s.pressure), altitude: Float(s.altitude), azimuth: Float(azimuth), timestamp: t)
+            })
+            core.endStroke()
+        }
+        // The same line pressed little, as in writing, and hard; then from the least to the most.
+        for (i, pressure) in [0.02, 0.12, 0.45].enumerated() {
+            stroke(2.4) { u in (50 + u * 150, 60 + Double(i) * 22 + 3 * sin(u * 12), pressure, 1.1) }
+        }
+        stroke(2.4) { u in (230 + u * 310, 60, 0.01 + 0.5 * u, 1.1) }
+        for (i, width) in [Float(1.4), 2.4, 5, 9].enumerated() {
+            stroke(width) { u in (230 + Double(i) * 80 + u * 65, 92 + 8 * sin(u * 9), 0.15, 1.1) }
+        }
+        // Small and ordinary writing.
+        for (y, high, width) in [(140.0, 5.0, Float(1.4)), (158, 5, 1.4), (190, 11, 2.4)] {
+            stroke(width, 1400) { u in
+                let a = u * (high < 8 ? 260 : 130)
+                return (50 + u * 480 + high * 0.55 * sin(a), y - high * 0.5 * (1 + cos(a)) * (0.75 + 0.25 * sin(a * 0.21)), 0.06 + 0.1 * (0.5 - 0.5 * sin(a)), 1.05)
+            }
+        }
+        // Shading with the lead on its side, then hatching that crosses itself.
+        stroke(2.4, azimuth: .pi / 4, 500) { u in (50 + u * 150, 225 + 60 * abs(sin(u * 10 * .pi / 2)), 0.12, 0.3) }
+        for k in 0..<14 {
+            stroke(2.4, 60) { u in (230 + Double(k) * 7 + u * 30, 225 + u * 60, 0.15, 1.1) }
+            if k % 2 == 0 { stroke(2.4, 60) { u in (225 + u * 130, 228 + Double(k) * 4, 0.12, 1.1) } }
+        }
+        stroke(4, 500) { u in (460 + 55 * sin(u * 4 * .pi), 255 + 28 * sin(u * 8 * .pi + 0.4), 0.2, 1.1) }
+        stroke(2.4, color: 0xD2281EFF) { u in (50 + u * 220, 310 + 5 * sin(u * 14), 0.04 + 0.25 * u, 1.1) }
+        stroke(2.4, color: 0x1E4FD8FF) { u in (300 + u * 220, 310 + 5 * sin(u * 14), 0.04 + 0.25 * u, 1.1) }
+        session.didEdit()
+        documentChanged()
+    }
+
     func drawSelfTest() {
         guard let session, !pages.isEmpty else { return }
         let core = session.core
