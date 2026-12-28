@@ -734,10 +734,10 @@ Keep a tally of short and missing marks, without erasing or undoing.
 3. Pen tool, palm resting on the screen.
 
 The build creates an empty array in the app cache on first launch. On close
-or background it writes only aggregate counts for the last three non-secure
-notebook visits with Pencil contact, oldest first. Repeated backgrounding
-within a visit updates its entry. There are no coordinates, times, identifiers
-or network requests for diagnostics. Retrieve before further drawing or cache
+or background it writes the last three non-secure notebook visits with Pencil
+contact, oldest first. Backgrounding updates the same visit. Each visit holds
+totals and up to 100 recent ink summaries. There are no coordinates, absolute
+timestamps, notebook or device identifiers, or diagnostic network requests. Retrieve before further drawing or cache
 eviction. With the iPad connected and unlocked, copy just this file to a new
 temporary directory on the Mac.
 
@@ -763,3 +763,22 @@ cat "$out/PencilCounts.json"
   uploads of nonempty page meshes. Neither verifies pixels on the display.
   Reopen to check persistence. Only after collecting the file, check pinch,
   finger scrolling, tool changes and deliberate hold-to-snap separately.
+
+
+Each new summary records the contact number within the visit and the tool at
+touch-down. A gap in numbering can include a non-ink tool or a contact denied
+before ink began. Compare duration, sample count and `inputLength` with
+`committedLength` in page points. The input path uses actual samples including
+the final batch, after ruler projection. The core path includes smoothing,
+quantization and intentional shape recognition. Its length is measured at
+commit. The per-stroke `flushed` flag confirms a successful log write, without
+reading the notebook back. A cancelled prefix can therefore be short in both
+measurements and still be saved correctly.
+
+For a cancellation, `activeCancellers` lists categories of recognizers attached
+to that touch that could cancel it and appeared active at callback time. An
+empty list cannot rule out system cancellation. Direct touch may be a finger
+or palm. Zoom, drag, hover, background transitions and window state indicate
+coincidence only. Compare a continuous Pencil-to-Pen change with closing and
+reopening before Pen, then with backgrounding and returning before Pen. Keep
+the zoom fixed during each series and repeat after a completed pinch.

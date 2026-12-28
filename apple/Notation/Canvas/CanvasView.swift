@@ -211,9 +211,20 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// The same in the view, also outside the pages.
     private var pointer: CGPoint?
     #if PENCIL_DIAGNOSTICS
-    private var pencilSnapped = false
-    private var pencilSamples = 0
-    private var pencilMoved = false
+    private var pencilStroke: NotebookSession.PencilStroke?
+    // Transient only, to include the segment between coalesced batches.
+    private var previousPencilPoint: CGPoint?
+
+    private func activeCancellers(_ touch: UITouch) -> [String] {
+        (touch.gestureRecognizers ?? []).compactMap { g in
+            guard g.cancelsTouchesInView, [.began, .changed, .ended].contains(g.state) else { return nil }
+            if g === scrollView.panGestureRecognizer { return "pan" }
+            if g === scrollView.pinchGestureRecognizer { return "pinch" }
+            if fingerShortcuts.contains(g) { return "fingerShortcut" }
+            if g is UIHoverGestureRecognizer { return "hover" }
+            return "other"
+        }
+    }
     #endif
     private weak var activeTouch: UITouch?
     private var fingerShortcuts: [UIGestureRecognizer] = []
@@ -1434,7 +1445,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         if session.core.snapStroke() {
             #if PENCIL_DIAGNOSTICS
             if activeTouch?.type == .pencil {
-                pencilSnapped = true
+                pencilStroke?.snapped = true
                 session.pencilCounts.snaps += 1
             }
             #endif
@@ -1474,6 +1485,9 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     fileprivate func inputBegan(_ touches: Set<UITouch>, _ event: UIEvent?) {
         if touches.contains(where: { $0.type == .pencil || $0.type == .direct }) { PointerDevice.shared.otherWasUsed() }
+        #if PENCIL_DIAGNOSTICS
+        if pencilStroke != nil, touches.contains(where: { $0.type == .direct }) { pencilStroke?.directContact = true }
+        #endif
         // A batch can include the tip and multiple palm contacts in any order.
         let pencil = touches.first { $0.type == .pencil }
         if pencil != nil {
@@ -1538,6 +1552,10 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     }
 
     private func releaseInput() {
+        #if PENCIL_DIAGNOSTICS
+        pencilStroke = nil
+        previousPencilPoint = nil
+        #endif
         gesture = nil
         activeTouch = nil
         setScrolling(true)
@@ -1604,9 +1622,13 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             #if PENCIL_DIAGNOSTICS
             if t.type == .pencil {
                 session?.pencilCounts.ink += 1
-                pencilSamples = 0
-                pencilMoved = false
-                pencilSnapped = false
+                previousPencilPoint = nil
+                if let session, !session.isSecure {
+                    pencilStroke = NotebookSession.PencilStroke(number: session.pencilCounts.began, tool: tool.kind.rawValue,
+                                                               backgroundsAtStart: session.pencilCounts.backgrounds ?? 0)
+                    pencilStroke?.zooming = scrollView.isZooming
+                    pencilStroke?.dragging = scrollView.isDragging
+                }
             }
             #endif
             gesture = .ink(page: page)
@@ -1648,7 +1670,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         }
         #if PENCIL_DIAGNOSTICS
         if t.type == .pencil {
-            pencilMoved = true
+            pencilStroke?.moves += 1
             session?.pencilCounts.moves += 1
         }
         #endif
@@ -1669,13 +1691,22 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         case .ink:
             // A cancelled touch (system gesture) still keeps what was drawn.
             #if PENCIL_DIAGNOSTICS
-            let committed = session.core.endStroke()
-            if t.type == .pencil {
-                if !pencilMoved { session.pencilCounts.noMoveEnds += 1 }
-                if pencilSamples <= 2 { session.pencilCounts.atMostTwoSamples += 1 }
+            if t.type == .pencil, var stroke = pencilStroke {
+                stroke.committedLength = session.core.endStrokeMeasured()
+                stroke.durationMS = Int((max(0, t.timestamp - touchBeganAt) * 1000).rounded())
+                stroke.cancelled = cancelled
+                stroke.detachedAtEnd = window == nil
+                stroke.inactiveAtEnd = window?.windowScene?.activationState != .foregroundActive
+                stroke.backgroundDuringStroke = stroke.backgroundsAtStart != session.pencilCounts.backgrounds
+                if cancelled { stroke.activeCancellers = activeCancellers(t) }
+                if stroke.moves == 0 { session.pencilCounts.noMoveEnds += 1 }
+                if stroke.samples <= 2 { session.pencilCounts.atMostTwoSamples += 1 }
                 if cancelled { session.pencilCounts.cancelled += 1 } else { session.pencilCounts.ended += 1 }
-                if committed { session.pencilCounts.committed += 1 }
+                if stroke.committedLength != nil { session.pencilCounts.committed += 1 }
                 if activeMesh == nil { session.pencilCounts.missingLiveMesh += 1 }
+                session.pencilCounts.record(stroke)
+            } else {
+                session.core.endStroke()
             }
             #else
             session.core.endStroke()
@@ -1748,9 +1779,15 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             #if PENCIL_DIAGNOSTICS
             if t.type == .pencil {
                 if t.force == 0 { session.pencilCounts.zeroForceBatches += 1 }
-                pencilSamples += coalesced.count
+                pencilStroke?.samples += coalesced.count
                 session.pencilCounts.samples += coalesced.count
-                if pencilSnapped { session.pencilCounts.afterSnap += coalesced.count }
+                if pencilStroke?.snapped == true {
+                    pencilStroke?.afterSnap += coalesced.count
+                    session.pencilCounts.afterSnap += coalesced.count
+                }
+                if event?.allTouches?.contains(where: { $0.type == .direct }) == true { pencilStroke?.directContact = true }
+                if scrollView.isZooming { pencilStroke?.zooming = true }
+                if scrollView.isDragging { pencilStroke?.dragging = true }
                 if received - t.timestamp > Self.holdDuration { session.pencilCounts.delayedBatches += 1 }
             }
             #endif
@@ -1761,7 +1798,19 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                     lastMotionReceived = received
                 }
             }
-            session.core.addSamples(coalesced.map { sample($0, page: page) })
+            let actual = coalesced.map { sample($0, page: page) }
+            #if PENCIL_DIAGNOSTICS
+            if t.type == .pencil, pencilStroke != nil {
+                for sample in actual {
+                    let p = CGPoint(x: CGFloat(sample.x), y: CGFloat(sample.y))
+                    if let q = previousPencilPoint {
+                        pencilStroke?.inputLength += hypot(p.x - q.x, p.y - q.y)
+                    }
+                    previousPencilPoint = p
+                }
+            }
+            #endif
+            session.core.addSamples(actual)
             let predicted = predict ? (event?.predictedTouches(for: t) ?? []) : []
             session.core.setPredicted(predicted.map { sample($0, page: page) })
             activeMesh = GPUMesh(session.core.activeMesh(), device: renderer.device)
@@ -1819,7 +1868,10 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         switch g.state {
         case .began, .changed:
             #if PENCIL_DIAGNOSTICS
-            if activeTouch?.type == .pencil { session?.pencilCounts.hoverDuringContact += 1 }
+            if activeTouch?.type == .pencil {
+                pencilStroke?.hover = true
+                session?.pencilCounts.hoverDuringContact += 1
+            }
             #endif
             var doc = g.location(in: contentView)
             pointer = g.location(in: self)
