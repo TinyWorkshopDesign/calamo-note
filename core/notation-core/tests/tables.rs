@@ -2,6 +2,7 @@
 //! data, and what must hold when things move, are deleted, or change on two devices.
 
 use notation_core::geometry::Affine;
+use notation_core::sheet::look::{CellLook, LookKind, Why};
 use notation_core::sheet::Value;
 use notation_core::table::*;
 use notation_core::{vault, Locale, Notebook, PageTemplate, RawSample, StrokeStyle, Tool};
@@ -406,6 +407,61 @@ fn cycles_and_errors_stop_nothing() {
     assert_eq!(shown(&nb, &b, "B2"), "#CICLO!");
     put(&mut nb, &b, "B2", "=B2");
     assert_eq!(shown(&nb, &b, "B2"), "#CICLO!");
+}
+
+/// What the app shows while a formula is written, before it is in the notebook.
+#[test]
+fn a_formula_being_written() {
+    let temp = Temp::new("look");
+    let mut nb = temp.notebook("n", "aaaa");
+    let list = materials(&mut nb);
+    let page = nb.page_ids()[0].clone();
+    let other = add(&mut nb, &page, 5, 3, "Prezzi 2026");
+    put(&mut nb, &other, "A2", "2,5");
+    put(&mut nb, &other, "C2", "=A2/B2");
+    let look = |nb: &Notebook, t: &str, at: &str, text: &str| {
+        let (r, c) = cell(nb, t, at);
+        nb.cell_look(t, (&r, &c), text, &Locale::italian()).unwrap()
+    };
+    let refs = |l: &CellLook| l.refs.iter().map(|r| (r.start, r.length, r.rows, r.columns)).collect::<Vec<_>>();
+    let before = all(&nb);
+
+    let l = look(&nb, &list, "D5", "=SOMMA(D2:D4)");
+    assert_eq!((l.result.replace('\u{a0}', " ").as_str(), l.error, l.kind), ("33,06 €", None, LookKind::Formula));
+    assert_eq!(refs(&l), [(7, 5, [1, 3], [3, 3])]);
+    // Half written: an error, but the cells are known. Letters of two units and spaces count.
+    let l = look(&nb, &list, "D5", " =\"🍎\" & B2+(D2:D4;");
+    assert_eq!((l.error, refs(&l)), (Some(ErrorKind::Syntax), vec![]));
+    let l = look(&nb, &list, "D5", " =SE(\"🍎\"=\"\";B2; 'Prezzi 2026'!A2 *(D2:D4");
+    assert_eq!(refs(&l), [(13, 2, [1, 1], [1, 1]), (17, 16, [1, 1], [0, 0]), (36, 5, [1, 3], [3, 3])]);
+    assert_eq!(l.refs[1].table, other);
+    // As it would be: also what it can not be.
+    assert_eq!(look(&nb, &list, "D2", "=D7").error, Some(ErrorKind::Cycle));
+    assert_eq!(look(&nb, &list, "D2", "=D2").error, Some(ErrorKind::Cycle));
+    let l = look(&nb, &list, "B2", "€ 1234,5");
+    assert_eq!((l.result.replace('\u{a0}', " ").as_str(), l.kind, l.shown), ("1.234,50 €", LookKind::Number, Format::Currency));
+    assert_eq!(look(&nb, &list, "B2", "ciao").kind, LookKind::Text);
+
+    let cause = |nb: &Notebook, t: &str, at: &str| look(nb, t, at, &input(nb, t, at)).cause.map(|c| (c.why, c.name));
+    assert_eq!(cause(&nb, &other, "C2"), Some((Why::Empty, "B2".into())));
+    assert_eq!(cause(&nb, &list, "D7"), None);
+    put(&mut nb, &other, "B2", "0");
+    put(&mut nb, &other, "C3", "='Prezzi 2026'!C2+1");
+    put(&mut nb, &other, "A4", "molto");
+    put(&mut nb, &other, "C4", "=2*(A4+1)");
+    put(&mut nb, &other, "C5", "=10/(3-MEDIA(B3:B5))");
+    assert_eq!(cause(&nb, &other, "C2"), Some((Why::Zero, "B2".into())));
+    assert_eq!(cause(&nb, &other, "C3"), Some((Why::Error, "C2".into())));
+    assert_eq!(cause(&nb, &other, "C4"), Some((Why::Text, "A4".into())));
+    assert_eq!(cause(&nb, &other, "C5"), Some((Why::Empty, "B3".into())));
+    // Seen from another table, with its name.
+    let l = look(&nb, &list, "D5", "='Prezzi 2026'!C2");
+    assert_eq!((l.error, l.cause.map(|c| c.name)), (Some(ErrorKind::Division), Some("'Prezzi 2026'!C2".into())));
+    assert_ne!(all(&nb), before);
+    let before = all(&nb);
+    look(&nb, &list, "D5", "=1");
+    assert_eq!(all(&nb), before);
+    assert!(nb.select_table(&other) && nb.selection_table_ids() == [other.clone()]);
 }
 
 #[test]

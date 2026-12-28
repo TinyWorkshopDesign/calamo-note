@@ -197,6 +197,8 @@ struct Reader<'a> {
     way: Way<'a>,
     rest: &'a str,
     refs: Vec<Reference>,
+    /// How much was left to read before and after each of them.
+    places: Vec<(usize, usize)>,
 }
 
 type Read<T> = Result<T, ErrorKind>;
@@ -206,6 +208,17 @@ impl Formula {
     /// Reads what follows `=` as written by a person.
     pub fn read(text: &str, locale: &Locale, names: &dyn Names) -> Result<Formula, ErrorKind> {
         Formula::read_in(text, Way::Person(locale, names))
+    }
+
+    /// The references in what follows `=`, with their places in it, up to where it can be
+    /// understood: it may be only half written.
+    pub fn written_refs(text: &str, locale: &Locale, names: &dyn Names) -> Vec<(Reference, std::ops::Range<usize>)> {
+        if text.len() > MAX_FORMULA {
+            return Vec::new();
+        }
+        let mut r = Reader { way: Way::Person(locale, names), rest: text, refs: Vec::new(), places: Vec::new() };
+        let _ = r.comparison(0);
+        r.refs.into_iter().zip(r.places).map(|(r, (a, b))| (r, text.len() - a..text.len() - b)).collect()
     }
 
     pub fn from_file(text: &str) -> Result<Formula, ErrorKind> {
@@ -218,7 +231,7 @@ impl Formula {
         if text.len() > longest {
             return Err(SYNTAX);
         }
-        let mut r = Reader { way, rest: text, refs: Vec::new() };
+        let mut r = Reader { way, rest: text, refs: Vec::new(), places: Vec::new() };
         let (expr, _) = r.comparison(0)?;
         r.space();
         if r.rest.is_empty() { Ok(Formula { expr, refs: r.refs }) } else { Err(SYNTAX) }
@@ -533,10 +546,13 @@ impl<'a> Reader<'a> {
                 }
             }
             Way::Person(_, names) => {
+                let start = self.rest.len();
                 let table = self.table_name();
                 if let Some((a, rest)) = area(self.rest) {
                     self.rest = rest;
-                    return self.reference(names.find(table.as_deref(), a)?);
+                    let found = names.find(table.as_deref(), a)?;
+                    self.places.push((start, rest.len()));
+                    return self.reference(found);
                 }
                 if table.is_some() {
                     return Err(SYNTAX);

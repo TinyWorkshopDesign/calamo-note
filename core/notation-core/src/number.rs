@@ -39,7 +39,7 @@ impl Locale {
         Locale { language: "it".into(), decimal: ',', group: '.', date: "d/m/y".into() }
     }
 
-    pub(crate) fn is_italian(&self) -> bool {
+    pub fn is_italian(&self) -> bool {
         self.language.split(['-', '_']).next() == Some("it")
     }
 

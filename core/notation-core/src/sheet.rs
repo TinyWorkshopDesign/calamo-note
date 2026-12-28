@@ -2,6 +2,7 @@
 //! formulas. Only what depends on a change is calculated again. See docs/tables.md.
 
 mod calculation;
+pub mod look;
 
 use crate::document::Register;
 use crate::formula::{column_name, table_prefix, Coordinate, Formula, Names, Reference, Span, Written, WrittenArea};
@@ -657,7 +658,12 @@ impl Tables {
     }
 
     fn calculate(&self, key: Key) -> (Value, Format) {
-        let Some((cell, formula)) = self.cell(key).and_then(|c| Some((c, c.formula.as_ref()?))) else { return (Value::Empty, Format::Auto) };
+        self.cell(key).map_or((Value::Empty, Format::Auto), |c| self.result(c))
+    }
+
+    /// Of a formula, also one that is not in a table.
+    fn result(&self, cell: &Cell) -> (Value, Format) {
+        let Some(formula) = &cell.formula else { return (Value::Empty, Format::Auto) };
         let c = Calculation { tables: self, cell };
         match c.value(&formula.expr) {
             // What is empty is shown as zero, as anywhere it is calculated with.
@@ -709,7 +715,12 @@ impl Tables {
     fn shown_text(&self, key: Key, locale: &Locale) -> String {
         let table = &self.list[key.0 as usize];
         let Some(cell) = table.cell(key.1, key.2) else { return String::new() };
-        let style = table.style_of(key.1, key.2);
+        self.show(cell, table.style_of(key.1, key.2), table.format_of(key.1, key.2), locale)
+    }
+
+    /// The value of a cell in a style. `format`: the one in use, that can come from what it
+    /// is calculated with.
+    fn show(&self, cell: &Cell, style: CellStyle, format: Format, locale: &Locale) -> String {
         let x = match &cell.value {
             Value::Empty => return String::new(),
             Value::Text(t) => return t.clone(),
@@ -728,7 +739,7 @@ impl Tables {
             (Format::Text, _) => return plain(),
             _ => {}
         }
-        match (table.format_of(key.1, key.2), style.decimals) {
+        match (format, style.decimals) {
             (Format::Currency, d) => locale.euros(x, d),
             (Format::Percent, d) => format!("{}%", locale.decimals(number::tidy(x * 100.0), d)),
             (Format::Date, _) => number::date_of(x).map_or_else(plain, |d| locale.show_date(&d)),
