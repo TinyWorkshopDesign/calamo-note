@@ -108,27 +108,42 @@ struct NotebookView: View {
         ToolbarItem(placement: .cancellationAction) {
             Button(action: leave) { Label("Notebooks", image: "GlyphBack") }
         }
-        if hasToolsAtSide { sideTools } else { sideActions }
+        if hasToolsAtSide, #available(iOS 27.1, *) { sideTools } else { sideActions }
+    }
+
+    /// The tools the strip has room for with Undo and the menu, the one in use always among them. The
+    /// system leaves out views that do not fit, so the others are in the menu.
+    private var stripTools: [ToolSlot] {
+        var shown = Array(tools.slots.prefix(6))
+        if let used = tools.slots.dropFirst(6).first(where: { $0.id == tools.selectedID }) { shown[5] = used }
+        return shown
     }
 
     /// The tools, one under the other; what is used less is in the menu.
+    @available(iOS 27.1, *)
     @ToolbarContentBuilder
     private var sideTools: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            ForEach(tools.slots) { slot in
-                // Tapped again, it opens or closes the options, over the page.
-                Toggle(isOn: Binding(get: { slot.id == tools.selectedID }, set: { _ in
-                    tools.tapped(slot)
-                })) {
-                    if let glyph = slot.glyph { Label(slot.title, image: glyph) } else { Label(slot.title, systemImage: slot.symbol) }
-                }
-                .disabled(coverEdit != nil)
+            ForEach(stripTools) { slot in
+                SideTool(tools: tools, slot: slot) { customizing = true }
+                    .disabled(coverEdit != nil)
             }
         }
+        // Without this what is not a button of the system goes to a bar at the top.
+        .axisBehavior(.verticalPreferred)
         ToolbarItemGroup(placement: .primaryAction) {
             Button { session.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
                 .disabled(!session.info.canUndo)
             Menu {
+                let shown = stripTools.map(\.id)
+                Section {
+                    ForEach(tools.slots.filter { !shown.contains($0.id) }) { slot in
+                        Button { tools.tapped(slot) } label: {
+                            if let glyph = slot.glyph { Label(slot.title, image: glyph) } else { Label(slot.title, systemImage: slot.symbol) }
+                        }
+                    }
+                    .disabled(coverEdit != nil)
+                }
                 Section {
                     Button { session.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
                         .disabled(!session.info.canRedo)
@@ -195,7 +210,7 @@ struct NotebookView: View {
                                     onPencilGesture: handlePencil, onFinishedErasing: finishedErasing, onTitle: rename)
                     .onDrop(of: FileDrop.pages, delegate: PageDrop(page: { canvas.canvas?.page(near: $0) }, target: $dropPage, insert: insertDropped))
                     .overlay { SelectionMenu(controller: canvas, tools: tools, top: inset) }
-                    .overlay { floatingPalette }
+                    .overlay { floatingPalette(top: isDesk ? 0 : inset) }
                     .padding(.top, isDesk ? geo.safeAreaInsets.top + (fold?.maxY ?? 0) : 0)
                     .frame(maxHeight: isDesk ? nil : fold.map { geo.safeAreaInsets.top + $0.minY }, alignment: .top)
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -277,8 +292,11 @@ struct NotebookView: View {
                     searching = true
                 }
             }
-            // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze).
-            if UserDefaults.standard.bool(forKey: "showPalette") { paletteAt = CGPoint(x: 420, y: 560) }
+            // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze), `-paletteAt x,y` where.
+            if UserDefaults.standard.bool(forKey: "showPalette") {
+                let p = (UserDefaults.standard.string(forKey: "paletteAt") ?? "").split(separator: ",").compactMap { Double($0) }
+                paletteAt = p.count == 2 ? CGPoint(x: p[0], y: p[1]) : CGPoint(x: 420, y: 560)
+            }
             // Debug: `-testTool <kind>` selects a tool, e.g. eraser.
             if let name = UserDefaults.standard.string(forKey: "testTool"), let kind = ToolKind(rawValue: name) {
                 tools.select(kind)
@@ -585,26 +603,27 @@ struct NotebookView: View {
         tools.returnToInk()
     }
 
+    /// `top`: how much of the canvas is under the bars.
     @ViewBuilder
-    private var floatingPalette: some View {
+    private func floatingPalette(top: CGFloat) -> some View {
         if let p = paletteAt {
             GeometryReader { geo in
                 let size = geo.size
-                // Above the Pencil tip, kept on screen; centered if the tip is unknown.
-                let x = p.x < 0 ? size.width / 2 : min(max(p.x, 280), size.width - 280)
-                let y = p.y < 0 ? size.height / 2 : min(max(p.y - 70, 60), size.height - 40)
-                ZStack {
+                ZStack(alignment: .topLeading) {
                     Color.black.opacity(0.001)
                         .onTapGesture { paletteAt = nil }
+                    // Above the Pencil tip, all of it in view whatever its size; centered if the tip is unknown.
                     ToolPalette(tools: tools) { paletteAt = nil }
-                        .font(.title3)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
                         .shadow(color: .black.opacity(0.2), radius: 10, y: 3)
-                        .fixedSize()
-                        .position(x: x, y: y)
+                        .padding(8)
+                        .alignmentGuide(.leading) { d in
+                            -max(0, min((p.x < 0 ? size.width / 2 : p.x) - d.width / 2, size.width - d.width))
+                        }
+                        .alignmentGuide(.top) { d in
+                            -max(top, min((p.y < 0 ? size.height / 2 : p.y - 70) - d.height / 2, size.height - d.height))
+                        }
                 }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
             }
         }
     }
@@ -900,7 +919,7 @@ struct NotebookView: View {
     }
 }
 
-/// Tools, colors and sizes on one line: the floating palette.
+/// Tools, colors and sizes: the floating palette. On one line where there is room, else on two.
 struct ToolPalette: View {
     @ObservedObject var tools: ToolState
     /// Called after a choice (the floating palette closes).
@@ -910,13 +929,57 @@ struct ToolPalette: View {
     @State private var customizing = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(tools.slots) { slot in
-                slotButton(slot)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                slotButtons
+                Divider().frame(height: 24)
+                options
             }
+            .fixedSize()
+            .modifier(Surface(shape: Capsule()))
+            VStack(spacing: 10) {
+                slotButtons
+                options
+            }
+            .fixedSize()
+            .modifier(Surface(shape: Self.card))
+            // More tools than the window is wide.
+            VStack(spacing: 10) {
+                ScrollView(.horizontal, showsIndicators: false) { slotButtons.padding(.bottom, 3) }
+                    .fixedSize(horizontal: false, vertical: true)
+                ScrollView(.horizontal, showsIndicators: false) { options.padding(.horizontal, 4) }
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .modifier(Surface(shape: Self.card))
+        }
+        .popover(item: $editingColor) { edit in
+            SwatchColorPicker(initial: edit.rgba) { tools.setColor($0, at: edit.index) }
+                .popoverSize(width: 340, height: 520)
+        }
+        .sheet(isPresented: $customizing) {
+            ToolboxEditor(tools: tools)
+        }
+    }
 
-            Divider().frame(height: 24)
+    private static let card = RoundedRectangle(cornerRadius: 26, style: .continuous)
 
+    private struct Surface<S: Shape>: ViewModifier {
+        var shape: S
+        func body(content: Content) -> some View {
+            content
+                .font(.title3)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: shape)
+        }
+    }
+
+    private var slotButtons: some View {
+        HStack(spacing: 8) { ForEach(tools.slots) { slotButton($0) } }
+    }
+
+    private var options: some View {
+        HStack(spacing: 8) {
             if tools.kind == .eraser {
                 Picker("Eraser mode", selection: $tools.eraserPartial) {
                     Text("Partial").tag(true)
@@ -949,13 +1012,6 @@ struct ToolPalette: View {
             if tools.kind != .lasso, tools.kind != .select {
                 SizeSlider(tools: tools)
             }
-        }
-        .popover(item: $editingColor) { edit in
-            SwatchColorPicker(initial: edit.rgba) { tools.setColor($0, at: edit.index) }
-                .popoverSize(width: 340, height: 520)
-        }
-        .sheet(isPresented: $customizing) {
-            ToolboxEditor(tools: tools)
         }
     }
 

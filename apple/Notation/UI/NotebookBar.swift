@@ -650,7 +650,7 @@ private struct OptionsControl: ViewModifier {
 }
 
 /// The picker of a tool for who can not hold it, as with VoiceOver.
-private struct PickerAction: ViewModifier {
+struct PickerAction: ViewModifier {
     var slot: ToolSlot
     var picker: ToolPicker
     var open: (CGRect) -> Void
