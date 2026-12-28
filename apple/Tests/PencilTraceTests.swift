@@ -21,7 +21,9 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
 }
 
 @MainActor func add(_ r: PencilTraceRecorder, _ s: Stroke, visit: Int, at time: TimeInterval, end: [String] = []) {
-    r.finished(s, probe: probe(), visit: visit, began: time, ended: time + Double(s.durationMS) / 1000,
+    var p = probe()
+    p.place.deferred = r.trace.visitLog?.last?.defers == true ? 15 : 0
+    r.finished(s, probe: p, visit: visit, began: time, ended: time + Double(s.durationMS) / 1000,
                recognizersAtEnd: end, inactive: false, detached: false)
 }
 
@@ -112,11 +114,19 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
                 firstSamples: Array(repeating: [100_000, 100_000, 1000], count: 24), previous: previous))
         }
     }
+    full.visits = 10_000
+    full.visitLog = (0..<PencilTrace.maxVisits).map {
+        .init(number: 10_000 + $0, launch: 10_000, defers: false, received: Array(repeating: 15, count: 8), normal: 10_000, cancelled: 10_000, short: 10_000,
+              lost: 10_000, noInk: Dictionary(uniqueKeysWithValues: PencilTrace.NoInk.allCases.map { ($0.rawValue, 10_000) }))
+    }
+    for i in 0..<5000 {
+        full.contact(visit: 10_000, number: i, outcome: 16, edges: [10_000, 10_000], place: .init(orientation: i % 100, window: [1000, 1000, 1000, 1000], screen: [1000, 1000]), direct: 10)
+    }
     let data = try full.encoded()
     let small = try JSONDecoder().decode(PencilTrace.self, from: data)
     check(data.count <= PencilTrace.maxBytes, "file limit \(data.count)")
     check(small.cancelled.last?.visit == 499 && small.cancelled.count + small.short.count + small.dropped == 1000, "newest kept, rest counted")
-    check(try full.encoded(limit: 1).count < 60_000, "ends with nothing left to remove")
+    check(try full.encoded(limit: 1).count < 160_000, "ends with nothing left to remove")
 
     // Every other visit defers the gestures of the edges, across relaunches; one without strokes takes no turn.
     let turns = folder.appendingPathComponent("turns.json")
@@ -127,8 +137,7 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
         let mode = r.nextDefers()
         check(mode == r.nextDefers(), "asking does not take a turn")
         let visit = r.opened(defers: mode)
-        r.deferring(mode ? 15 : 0, visit: visit)
-        r.deferring(mode ? 15 : 0, visit: visit)
+        for n in 1...2 { r.noInk(.outsidePage, visit: visit, number: n, edges: [3, 4, 5, 6], place: .init(deferred: mode ? 15 : 0), direct: 1) }
         if day != 1 { add(r, stroke(cancelled: day == 0), visit: visit, at: 1) }
         modes.append(mode)
         r.save(waiting: true)
@@ -137,10 +146,22 @@ func probe(labels: [String] = ["Gate|window|other|possible|true|true"]) -> Penci
     let log = try JSONDecoder().decode(PencilTrace.self, from: Data(contentsOf: turns)).visitLog ?? []
     check(log.map(\.number) == [1, 2, 3, 4] && log.map(\.received) == [[15], [0], [0], [15]], "what each visit asked and got")
     check(log[0].cancelled == 1 && log[2].normal == 1 && log[1].strokes == 0, "strokes of each visit")
+    check(log.allSatisfy { $0.noInk == ["outsidePage": 2] }, "contacts without ink")
+
+    // Where each contact began, in short.
+    var where_ = try JSONDecoder().decode(PencilTrace.self, from: Data(contentsOf: turns))
+    check(where_.contacts?.prefix(3) == [[1, 1, 14, 5, 5, 0, 1], [1, 2, 14, 5, 5, 0, 1], [1, 3, 1, 100, 200, 0, 0]], "contacts \(where_.contacts ?? [])")
+    check(where_.contacts?.count == 11 && where_.places?.map(\.deferred) == [15, 0], "places written once")
+    let raw = String(decoding: try Data(contentsOf: turns), as: UTF8.self)
+    check(PencilTrace.NoInk.allCases.map(\.rawValue) == ["pencilBusy", "otherBusy", "refused", "textBox", "outsidePage", "tool", "core"] && raw.contains("[1,3,1,100,200,0,0]"), "codes as in the README")
+    for i in 0..<10_000 {
+        where_.contact(visit: 1000 + i, number: 100_000, outcome: 16, edges: [10_000, 10_000], place: .init(orientation: i % 100), direct: 10)
+    }
+    check(where_.contacts!.count <= PencilTrace.maxContacts && where_.contacts?.last?[0] == 10_999 && where_.places?.count == PencilTrace.maxPlaces, "contacts limited")
 
     // Records of earlier builds are continued with all they had.
     var old = try JSONSerialization.jsonObject(with: Data(contentsOf: turns)) as! [String: Any]
-    old["visitLog"] = nil
+    for key in ["visitLog", "places", "contacts"] { old[key] = nil }
     try JSONSerialization.data(withJSONObject: old).write(to: turns)
     let updated = PencilTraceRecorder(url: turns)
     check(updated.nextDefers(), "the first visit after the update defers")
