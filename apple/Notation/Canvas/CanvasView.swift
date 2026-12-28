@@ -3103,7 +3103,10 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
     /// What is under a place of the page beside a table: another one with its name, or a text.
     func isCovered(_ r: CGRect, besides t: TableInfo) -> Bool {
         guard let i = pageOf(t.id) else { return false }
-        return pages[i].tables.contains { $0.id != t.id && TableDrawing.outline($0).applying($0.toPage).intersects(r) }
+        // Beside a name there may be room.
+        return pages[i].tables.contains { other in
+            other.id != t.id && [CGRect(origin: .zero, size: other.size), TableDrawing.nameRect(other)].contains { $0.applying(other.toPage).intersects(r) }
+        }
             || pages[i].texts.contains { CGRect(origin: $0.origin, size: $0.size).applying(CGAffineTransform(translationX: -$0.origin.x, y: -$0.origin.y)
                 .concatenating(CGAffineTransform(rotationAngle: $0.angle)).concatenating(CGAffineTransform(translationX: $0.origin.x, y: $0.origin.y))).intersects(r) }
     }

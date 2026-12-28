@@ -132,7 +132,7 @@ final class TableOverlay: UIView {
         adder.center = CGPoint(x: -heads.width, y: t.size.height + 2 / zoom)
         let place = CGRect(origin: adder.center, size: CGSize(width: adder.bounds.width * size, height: adder.bounds.height * size))
         if tables.canvas?.isCovered(place.applying(t.toPage), besides: t) == true {
-            // Only the plus, under the numbers of the rows: beside what is under the table, not over it.
+            // Only the plus, where nothing is: under the numbers of the rows, under the other end, or beside the last row.
             a.attributedTitle = nil
             a.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 12, trailing: 4)
             a.background.backgroundInsets = NSDirectionalEdgeInsets(top: 3, leading: 9, bottom: 9, trailing: 1)
@@ -140,7 +140,15 @@ final class TableOverlay: UIView {
             adder.transform = .identity
             adder.bounds.size = adder.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
             adder.transform = CGAffineTransform(scaleX: size, y: size)
-            adder.center = CGPoint(x: -adder.bounds.width * size, y: t.size.height + 2 / zoom)
+            let w = adder.bounds.width * size, h = adder.bounds.height * size, y = t.size.height + 2 / zoom
+            var places = [CGPoint(x: -w, y: y), CGPoint(x: t.size.width - w, y: y)]
+            // The handle is beside the first one.
+            if (t.size.height + heads.height) * zoom > 90 { places.append(CGPoint(x: -heads.width - w, y: t.size.height - h)) }
+            adder.center = places.first { p in
+                // What is seen of it, without the room for the finger.
+                let seen = CGRect(x: p.x + 10 * size, y: p.y + 4 * size, width: w - 12 * size, height: h - 14 * size)
+                return tables.canvas?.isCovered(seen.applying(t.toPage), besides: t) != true
+            } ?? places[0]
         }
 
         var b = UIButton.Configuration.plain()
