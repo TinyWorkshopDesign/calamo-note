@@ -65,6 +65,7 @@ ends with `\n`.
 | `device` | must equal the log's file name; operations that do not match are ignored |
 | `time` | wall clock, milliseconds since 1970; informational only (e.g. "modified" in lists), never used for ordering |
 | `changes` | list of changes applied together, atomically |
+| `tables` | optional: changes to [tables](#changes-to-tables), applied with the others, after them |
 
 ### Operation order and merging
 
@@ -97,7 +98,7 @@ operation that set it, so concurrent edits resolve the same way everywhere.
 
 ### Entity ids
 
-Pages, strokes and text boxes are named after the operation that created them:
+Pages, strokes, text boxes and tables are named after the operation that created them:
 `<device>-<lamport>-<n>`, where `n` counts entities created by that operation
 (0, 1, 2…). They are unique without coordination.
 
@@ -252,8 +253,8 @@ erasing never changes the shape of what remains.
 }
 ```
 
-Typed text. Text boxes are drawn over the paper and the
-imported document, under all ink, in the order they were created.
+Typed text. Text boxes are drawn over the paper, the
+imported document and tables, under all ink, in the order they were created.
 
 | Field | Meaning |
 | --- | --- |
@@ -286,6 +287,67 @@ turned page has the opposite `angle`. `frame` of `setTextFrame` is made of `x`,
 So a text moved on one device and edited on another keeps both changes.
 
 Text being typed is saved now and then, each time as a whole.
+
+### Changes to tables
+
+They are in `tables` of an operation, not in `changes`, because versions without tables skip an
+operation with a change they do not know, but not one with a field they do not know. Here an
+unknown change is skipped alone. The design is in [tables.md](tables.md).
+
+| `type` | Fields | Effect |
+| --- | --- | --- |
+| `addTable` | `table` | creates a table, visible |
+| `setTableFrame` | `table` (its id), `frame` | moves, turns or resizes it (register) |
+| `setTableName` | `table`, `name` | names it (register) |
+| `setTableSize` | `table`, `size` | size of its letters (register) |
+| `setTableVisible` | `table`, `visible` | hides (deletes) or restores it (register) |
+| `addLine` | `table`, `axis`, `line` | adds a row or a column (`axis` is `row` or `column`) |
+| `setLinePosition` | `table`, `axis`, `line` (its id), `at` | moves it (register) |
+| `setLineSize` | `table`, `axis`, `line`, `size` | its height or width (register) |
+| `setLineRole` | `table`, `axis`, `line`, `role` | what it is for (register) |
+| `setLineStyle` | `table`, `axis`, `line`, `style` | how the cells of a column look (register) |
+| `setLineVisible` | `table`, `axis`, `line`, `visible` | hides (deletes) or restores it (register) |
+| `setCell` | `table`, `row`, `column`, `content` | what is in a cell (register) |
+| `setCellStyle` | `table`, `row`, `column`, `style` | how a cell looks; `null`: as its column (register) |
+
+### Table
+
+```json
+{
+  "id": "3f9c1a2b7d4e8f01-20-0",
+  "page": "3f9c1a2b7d4e8f01-1-0",
+  "x": 6000, "y": 12000, "name": "Costs", "size": 1200,
+  "rows": [{"id": "0", "at": "000V", "size": 2400, "role": "header"}, {"id": "1", "at": "001V", "size": 2400}],
+  "columns": [{"id": "0", "at": "000V", "size": 9000, "style": {"format": "currency"}}],
+  "cells": [{"row": "1", "column": "0", "content": {"number": "12.50"}}]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `x`, `y`, `angle`, `scale` | the frame: corner and optional angle as for text boxes, and optional thousandths by which all sizes are multiplied (1000) |
+| `name` | what formulas call it. If two tables have the same, readers add ` (2)`, ` (3)`… to those created later |
+| `size` | of the letters |
+| `rows`, `columns` | lines: `id`, unique in the table among those of its kind, also deleted; `at`, compared byte by byte, then in order of creation; `size`; `role`, `header` or `footer`, if any; `style`, if any, for columns |
+| `cells` | those with something in them when the table was made: `row`, `column`, `content`, `style` |
+
+Headers are the first lines with that role, without others before; the footer goes from the first
+visible line with that role after them to the end. The rest is the body.
+
+Lines added later have ids like those of entities. `at` is made of the digits `0`-`9`, `A`-`Z`, `a`-`z`,
+does not end with `0`, and can be as long as needed to fit between two others.
+
+`content` is one of `"empty"`, `{"text": "…"}`, `{"number": "-1234.50"}` (as typed, with a point; also
+`"22%"`), `{"date": "2026-12-28"}`, `{"formula": "…"}` and `{"draft": {"text": "=SOMMA(", "error": "syntax"}}`,
+a formula that was not understood, as typed.
+
+`style` has any of `format` (`number`, `currency` for euro, `percent`, `date`, `text`), `decimals`, `align`
+(`left`, `center`, `right`) and `bold`.
+
+A formula is in English, with a point for decimals and commas between arguments. A reference is
+`[table|columns|rows]`: the table by id, empty if it is that of the formula; columns and rows as one id,
+two (`a:b`), or `*` for the body. `$` before an id means that it stays the same when the formula is
+filled into other cells: `SUM([|3|$1:4])*1.22`. Results are not in the file.
 
 ## Recognized text: `recognized/<device>.jsonl`
 
