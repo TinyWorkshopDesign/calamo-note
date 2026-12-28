@@ -608,6 +608,8 @@ final class TableRasters {
             e.detail = nil
         }
         entries[id] = e
+        // Drawn over each other the edges, that are not opaque, would look blurred.
+        if let d = e.detail, d.rect.insetBy(dx: -0.01, dy: -0.01).contains(full.intersection(visible)) { return [d] }
         return [e.whole, e.detail].compactMap { $0 }
     }
 

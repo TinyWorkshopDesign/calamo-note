@@ -746,6 +746,8 @@ impl Tables {
         }
         match (format, style.decimals) {
             (Format::Currency, d) => locale.euros(x, d),
+            // A share is seldom a round number.
+            (Format::Percent, None) if matches!(cell.content.value, CellContent::Formula(_)) => format!("{}%", locale.decimals(number::round(x * 100.0, 2), None)),
             (Format::Percent, d) => format!("{}%", locale.decimals(number::tidy(x * 100.0), d)),
             (Format::Date, _) => number::date_of(x).map_or_else(plain, |d| locale.show_date(&d)),
             (Format::Number, d) | (_, d @ Some(_)) => locale.decimals(x, d),

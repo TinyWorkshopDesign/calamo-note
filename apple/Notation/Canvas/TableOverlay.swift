@@ -76,10 +76,11 @@ final class TableOverlay: UIView {
             title += AttributedString(" " + loc("before the total"), attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13), .foregroundColor: UIColor(rgb: faint)]))
         }
         a.attributedTitle = title
+        a.titleLineBreakMode = .byTruncatingTail
         adder.configuration = a
         adder.accessibilityLabel = loc("Add Row")
         adder.transform = .identity
-        adder.sizeToFit()
+        adder.bounds.size = adder.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         adder.layer.anchorPoint = .zero
         // A little smaller with the table on an iPhone.
         let size = min(1, max(0.8, zoom)) / zoom
@@ -285,6 +286,8 @@ final class TableSigns: UIInputView {
     init(tables: TableEditor?) {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: Self.height), inputViewStyle: .keyboard)
         allowsSelfSizing = true
+        // Without it the page is seen through them.
+        backgroundColor = .secondarySystemBackground
         let row = Self.row(tables, switches: true)
         addSubview(row)
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -308,6 +311,7 @@ final class TableSigns: UIInputView {
             b.titleLabel?.font = .systemFont(ofSize: title.count > 1 ? 15 : 19, weight: bold ? .semibold : .regular)
             b.setTitleColor(.label, for: .normal)
             b.accessibilityLabel = label ?? title
+            b.accessibilityIdentifier = "key.\(title)"
             b.addAction(UIAction { [weak tables] _ in
                 UIDevice.current.playInputClick()
                 if let tables { run(tables) }

@@ -111,7 +111,8 @@ agree with what is seen, and cents never go astray. Halves are rounded away from
 starting from the decimal number: 1.005 € is shown as 1.01 €.
 
 A format (number with so many decimals, euro, percentage, date, text) changes what is seen and
-not the value. An amount typed with more than two decimals gets a format that shows them. So a column of amounts with more than two decimals can add up to a cent more or
+not the value. An amount typed with more than two decimals gets a format that shows them, and
+a calculated percentage shows two at most. So a column of amounts with more than two decimals can add up to a cent more or
 less than what is shown: as on an invoice, `ROUND(B2*C2;2)` in each row makes them agree.
 
 A formula without a format takes that of what it is made of: a quantity times a price is in euro.

@@ -80,17 +80,27 @@ extension CanvasView {
         guard let session, let tables, let page = session.info.pages.first?.id else { return "no page" }
         var out: [String] = []
         func pause(_ ms: Int = 60) async { try? await Task.sleep(for: .milliseconds(ms)) }
+        /// Of a new table, that takes some time to appear.
+        func keyboard() async {
+            for _ in 0..<60 where ![tables.barField, tables.cellField].contains(where: { $0?.isFirstResponder == true }) { await pause(50) }
+            await pause(150)
+        }
         func t(_ name: String) -> TableInfo? { pages(named: name) }
         func shown(_ name: String, _ cell: String) -> String {
             guard let table = t(name), let p = Self.place(cell) else { return "?" }
             return table.cell(p)?.text.replacingOccurrences(of: "\u{a0}", with: " ").replacingOccurrences(of: "\u{202f}", with: " ") ?? ""
         }
-        func check(_ what: String, _ got: String, _ wanted: String) { if got != Self.typed(wanted) { out.append("\(what): \(got), not \(Self.typed(wanted))") } }
-        func type(_ text: String) { (UIResponder.edited as? UIKeyInput).map { $0.insertText(Self.typed(text)) } ?? out.append("no keyboard for \(text)") }
+        func check(_ what: String, _ got: String, _ wanted: String) {
+            // Some put the euro before the number.
+            let got = got.hasPrefix("€") ? got.dropFirst().trimmingCharacters(in: .whitespaces) + " €" : got
+            if got != Self.typed(wanted) { out.append("\(what): \(got), not \(Self.typed(wanted))") }
+        }
+        // Of the tables and not of the app: on the Mac the test is never in front.
+        func type(_ text: String) { [tables.barField, tables.cellField].compactMap { $0 }.first(where: \.isFirstResponder).map { $0.insertText(Self.typed(text)) } ?? out.append("no keyboard for \(text)") }
 
         // Materials with taxes, typed cell by cell with Tab and Return.
         addTable(rows: 6, columns: 4)
-        await pause(700)
+        await keyboard()
         guard let made = tables.table else { return "no table" }
         tables.rename("Materials")
         if !tables.isTyping { out.append("the first cell does not wait for the keyboard") }
@@ -136,7 +146,7 @@ extension CanvasView {
         scrollToPage(next, animated: false)
         await pause(300)
         addTable(rows: 3, columns: 2)
-        await pause(500)
+        await keyboard()
         tables.rename("Costs")
         for text in ["What", "How much", "Per part", "="] { type(text); if text != "=" { tables.step(text == "How much" ? .enter : .tab) } }
         await pause()
@@ -163,6 +173,49 @@ extension CanvasView {
             _ = costs
         } else { out.append("cell of the second table: \(tables.address)") }
 
+        // The whole table moved by its handle.
+        if let table = t("Materials"), let read = t("Costs") {
+            tables.open(table, at: TablePlace(row: 1, column: 0))
+            await pause(200)
+            let from = table.origin, cell = tables.address, isTyping = tables.isTyping
+            func at() -> CGPoint { t("Materials")?.origin ?? .zero }
+            func near(_ a: CGPoint, _ b: CGPoint) -> Bool { hypot(a.x - b.x, a.y - b.y) < 0.05 }
+            func drag(_ d: CGPoint, cancelled: Bool = false) {
+                if !beginMovingTable() { out.append("the table can not be moved") }
+                for i in 1...5 { moveTable(by: CGPoint(x: d.x * CGFloat(i) / 5, y: d.y * CGFloat(i) / 5)) }
+                endMovingTable(cancelled: cancelled)
+            }
+            drag(CGPoint(x: 13, y: 21), cancelled: true)
+            if !near(at(), from) { out.append("a cancelled drag moved the table") }
+            drag(CGPoint(x: 13, y: 21))
+            if !near(at(), CGPoint(x: from.x + 13, y: from.y + 21)) { out.append("moved to \(at()) from \(from)") }
+            if tables.address != cell || tables.isTyping != isTyping { out.append("moving changed the cell in use") }
+            check("read from elsewhere after moving", shown("Costs", "B2"), "0.43 €")
+            session.undo()
+            if !near(at(), from) { out.append("moving is not one step to undo: \(at())") }
+            check("after undoing", shown("Materials", "D5"), "33.06 €")
+            session.redo()
+            if !near(at(), CGPoint(x: from.x + 13, y: from.y + 21)) { out.append("moving not done again") }
+            // Not out of the page, on any side.
+            let page = CGRect(origin: .zero, size: pageSizeOfFirst).insetBy(dx: -0.05, dy: -0.05)
+            for d in [CGPoint(x: -5000, y: -5000), CGPoint(x: 5000, y: 5000)] {
+                drag(d)
+                if let now = t("Materials"), !page.contains(TableDrawing.outline(now).applying(now.toPage)) { out.append("out of the page: \(now.origin)") }
+            }
+            nudgeTable(CGPoint(x: -10, y: 0))
+            // Always there to be touched, and never over the table unless this fills the screen.
+            let room = CGRect(x: 0, y: 60, width: 400, height: 600)
+            for r in [CGRect(x: 80, y: 200, width: 200, height: 100), CGRect(x: 5, y: 200, width: 200, height: 100), CGRect(x: 5, y: 70, width: 200, height: 100), CGRect(x: -100, y: -100, width: 300, height: 400),
+                      CGRect(x: -100, y: -100, width: 900, height: 400), CGRect(x: 60, y: -900, width: 900, height: 3000)] {
+                guard let c = TableHandle.place(table: r, top: r.minY + 30, below: 34, room: room) else { out.append("no handle for \(r)"); continue }
+                let touch = CGRect(x: c.x - 22, y: c.y - 22, width: 44, height: 44)
+                if !room.contains(touch) || touch.insetBy(dx: 1, dy: 1).intersects(r) { out.append("handle at \(c) for \(r)") }
+            }
+            if TableHandle.place(table: CGRect(x: -100, y: -100, width: 900, height: 3000), top: 0, below: 34, room: room) == nil { out.append("no handle for a table larger than the screen") }
+            tables.open(read, at: TablePlace(row: 1, column: 1))
+            await pause(300)
+        }
+
         // Undo first takes back what is typed.
         let before = shown("Costs", "B2")
         tables.insert("12")
@@ -170,7 +223,7 @@ extension CanvasView {
         if tables.isChanged || shown("Costs", "B2") != before { out.append("undo of what is typed") }
         // Rows, columns and formats.
         tables.toggle(.percent)
-        check("percent", shown("Costs", "B2"), "43%")
+        check("percent", shown("Costs", "B2"), "42.94%")
         session.undo()
         tables.select(TableArea(rows: 0...2, columns: 1...1))
         tables.insertLine(columns: true, after: false)
@@ -194,6 +247,8 @@ extension CanvasView {
         }
         return out.isEmpty ? "ok" : out.joined(separator: "\n")
     }
+
+    private var pageSizeOfFirst: CGSize { session?.info.pages.first.map { CGSize(width: $0.paper.width, height: $0.paper.height) } ?? .zero }
 
     private func addLarge(on page: String) -> TableInfo? {
         let rows = [["Part", "Pieces", "Price", "Total"]] + (2...499).map { ["Part \($0)", "\($0 % 17 + 1)", "\($0 % 90 + 1).25 €", "=B\($0)*C\($0)"] } + [["Total", "", "", "=SUM(D2:D499)"]]
