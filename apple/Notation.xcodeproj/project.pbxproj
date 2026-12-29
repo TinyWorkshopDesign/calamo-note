@@ -1272,7 +1272,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = arm64;
-				CODE_SIGN_ENTITLEMENTS = "Notation/Notation-Mac.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
+				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
@@ -1299,7 +1300,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = arm64;
-				CODE_SIGN_ENTITLEMENTS = "Notation/Notation-Mac.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
+				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;

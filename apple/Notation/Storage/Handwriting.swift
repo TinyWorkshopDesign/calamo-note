@@ -91,15 +91,15 @@ actor HandwritingReader {
     private init() { known.countLimit = 400 }
 
     /// What was read before, if the page has not changed since.
-    func known(_ page: PageInfo, of notebook: String) -> PageWriting? {
-        guard let last = last(page.id, of: notebook), last.ink == page.ink, last.languages == Self.languages else { return nil }
+    func known(_ page: PageInfo, of notebook: String, isSecure: Bool = false) -> PageWriting? {
+        guard let last = last(page.id, of: notebook, isSecure: isSecure), last.ink == page.ink, last.languages == Self.languages else { return nil }
         return last
     }
 
-    private func last(_ page: String, of notebook: String) -> PageWriting? {
-        let key = "\(notebook)/\(page)" as NSString
+    private func last(_ page: String, of notebook: String, isSecure: Bool) -> PageWriting? {
+        let key = "\(isSecure)/\(notebook)/\(page)" as NSString
         if let k = known.object(forKey: key) { return k.writing }
-        guard let url = Self.file(page, of: notebook),
+        guard !isSecure, let url = Self.file(page, of: notebook),
               let data = try? Data(contentsOf: url),
               let writing = try? JSONDecoder().decode(PageWriting.self, from: data) else { return nil }
         known.setObject(Known(writing), forKey: key)
@@ -109,15 +109,15 @@ actor HandwritingReader {
     /// Reads a page whose lines are given. It is finished once started, also if the
     /// search that asked for it is cancelled.
     func read(_ page: PageInfo, lines: [InkLine], of notebook: String, isSecure: Bool = false) async -> PageWriting {
-        if let ready = known(page, of: notebook) { return ready }
-        let id = "\(notebook)/\(page.id)/\(page.ink)"
+        if let ready = known(page, of: notebook, isSecure: isSecure) { return ready }
+        let id = "\(isSecure)/\(notebook)/\(page.id)/\(page.ink)"
         if let task = reading[id] { return await task.value }
-        let before = last(page.id, of: notebook).flatMap { $0.languages == Self.languages ? $0 : nil }
+        let before = last(page.id, of: notebook, isSecure: isSecure).flatMap { $0.languages == Self.languages ? $0 : nil }
         let task = Task { await Self.read(lines, ink: page.ink, before: before) }
         reading[id] = task
         let writing = await task.value
         reading[id] = nil
-        known.setObject(Known(writing), forKey: "\(notebook)/\(page.id)" as NSString)
+        known.setObject(Known(writing), forKey: "\(isSecure)/\(notebook)/\(page.id)" as NSString)
         // Text of secure notebooks stays in memory, until they are locked.
         if isSecure { return writing }
         if let file = Self.file(page.id, of: notebook), let data = try? JSONEncoder().encode(writing) {

@@ -2,6 +2,37 @@
 import Combine
 import Foundation
 import notify
+import Security
+
+/// Shared only by the signed app and its helper. A missing entitlement is an error
+/// in production. Test libraries have a separate namespace.
+enum ServiceSecret {
+    private static func item(_ name: String) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecUseDataProtectionKeychain: true,
+         kSecAttrService: "design.tinyworkshop.notation.service",
+         kSecAttrAccount: name + (testLibraryName.map { ".test-" + $0 } ?? "")]
+    }
+
+    static func read(_ name: String) -> String? {
+        var query = item(name)
+        query[kSecReturnData] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func write(_ value: String, for name: String) -> Bool {
+        let query = item(name)
+        let data = [kSecValueData: Data(value.utf8)]
+        let status = SecItemUpdate(query as CFDictionary, data as CFDictionary)
+        if status != errSecItemNotFound { return status == errSecSuccess }
+        var add = query
+        add[kSecValueData] = Data(value.utf8)
+        add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+}
 import ServiceManagement
 
 /// Search that is always ready on the Mac: a program inside the app, started by the system
@@ -27,10 +58,31 @@ final class SearchService: ObservableObject {
         case report
 
         private var name: String { "design.tinyworkshop.notation.service.\(rawValue)" }
-        func send() { notify_post(name) }
+        // Public notifications only wake the receiver. A new revision in the
+        // shared keychain authorizes each command once, including restart.
+        func send() {
+            let revision = UUID().uuidString
+            if let testLibraryName {
+                UserDefaults.standard.set(revision, forKey: name + "." + testLibraryName)
+            } else if !ServiceSecret.write(revision, for: name) { return }
+            notify_post(name)
+        }
+
+        private var revision: String? {
+            if let testLibraryName { return UserDefaults.standard.string(forKey: name + "." + testLibraryName) }
+            return ServiceSecret.read(name)
+        }
+
         func receive(_ action: @escaping @MainActor () -> Void) {
             var token: Int32 = 0
-            notify_register_dispatch(name, &token, .main) { _ in MainActor.assumeIsolated(action) }
+            var previous = revision
+            notify_register_dispatch(name, &token, .main) { _ in
+                MainActor.assumeIsolated {
+                    guard let next = self.revision, next != previous else { return }
+                    previous = next
+                    action()
+                }
+            }
         }
     }
 
