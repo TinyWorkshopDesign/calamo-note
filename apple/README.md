@@ -209,7 +209,7 @@ delete.
   `LSBackgroundOnly`. Without it, macOS can give the service a second Dock icon
   when it starts processing text.
 
-  To try it, start it as a child of something else, with a library and a port of its own:
+  To try it, start the Debug service as a child of something else, with a library and a port of its own:
   `sh -c '…/Notation.app/Contents/MacOS/NotationSearch -testLibrary t -testPort 47899
   -notation.assist.server YES -notation.assist.key k; true'`, and give it a scan with Arabic
   text, which is what makes the system look at it. After searching, check
@@ -230,7 +230,7 @@ With more scenes declared, the system also gives a scene to each sheet and popov
 search field of the toolbar. `MacWindow` leaves those alone, and looks only at scenes with the
 role of a window of the app: when it closed them too, the settings opened empty.
 `scripts/test-sheets.sh mac` and `scripts/test-sheets.sh <simulator id>` read the settings and the
-sheet for a new notebook from a picture of the window, in Release builds.
+sheet for a new notebook from a picture of the window, in Debug builds.
 
 ### A signed build for the Mac
 
@@ -309,6 +309,12 @@ for Calamo Note alone in the system settings.
 - To see the app in a language: `-AppleLanguages "(it)" -AppleLocale it_IT`.
 
 ## Launch arguments
+
+Test and demo commands require a Debug build of the app or search service.
+Release ignores these commands, including any saved test library name. Ordinary
+preferences such as the writing hand and fonts still apply in both builds.
+Use ASCII letters, digits, hyphens and underscores for the test library name.
+An invalid name selects a fresh temporary namespace for the run.
 
 | Argument | Effect |
 | --- | --- |
@@ -429,8 +435,8 @@ for Calamo Note alone in the system settings.
   it. With it open, take coordinates from an element on the canvas: the frame of the app is
   not turned with the display, and touches fall outside.
 
-- Speed is measured on a real iPhone, with `-testSmooth` (`UI/SmoothTest.swift`) and a Release
-  build: the simulator hides what is slow. More than 60 frames a second take
+- Speed is measured on a real iPhone, with `-testSmooth` (`UI/SmoothTest.swift`) and an optimized
+  Debug build (`SWIFT_OPTIMIZATION_LEVEL=-O`). The simulator hides what is slow. More than 60 frames a second take
   `CADisableMinimumFrameDurationOnPhone` in the Info.plist. The canvas is drawn once per
   frame, when the layer is laid out: call `renderInput()`, never `render()`, for what comes
   many times a frame.

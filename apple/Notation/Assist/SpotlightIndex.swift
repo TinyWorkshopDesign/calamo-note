@@ -74,7 +74,9 @@ final class SpotlightIndex {
 
     func update(_ notebooks: [NotebookSummary]) {
         // Notebooks of tests stay out of the system.
-        guard UserDefaults.standard.string(forKey: "testLibrary") == nil || UserDefaults.standard.bool(forKey: "testSpotlight") else { return }
+        #if DEBUG
+        guard testLibraryName == nil || UserDefaults.standard.bool(forKey: "testSpotlight") else { return }
+        #endif
         let before = task
         before?.cancel()
         task = Task {

@@ -1,3 +1,4 @@
+#if DEBUG
 import UIKit
 
 /// How smoothly the screen follows, measured on the device itself: `-testSmooth YES` moves an
@@ -80,3 +81,4 @@ final class SmoothTest: NSObject {
         save()
     }
 }
+#endif

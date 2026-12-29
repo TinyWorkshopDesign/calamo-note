@@ -48,9 +48,9 @@ pub struct Folder {
     pub symbol: String,
 }
 
-/// No empty names in the path, nor spaces around them.
+/// No empty names, dot segments, control characters, or surrounding spaces.
 pub fn is_valid_folder(path: &str) -> bool {
-    path.split('/').all(|name| !name.is_empty() && name.trim() == name)
+    path.split('/').all(|name| !name.is_empty() && name != "." && name != ".." && name.trim() == name && !name.chars().any(char::is_control))
 }
 
 /// Every folder in the logs, by path, and the highest clock seen.

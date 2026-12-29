@@ -57,27 +57,29 @@ enum ScanReader {
     private static let maxPixels: CGFloat = 5_000_000
 
     /// Imported files never change and have unique names, so the name is enough.
-    private static func directory(asset: String) -> URL {
+    private static func directory(asset: String) -> URL? {
         let name = ((asset as NSString).lastPathComponent as NSString).deletingPathExtension
+        guard !name.isEmpty, name != ".", name != "..", !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { return nil }
         return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("scan-text-1", isDirectory: true)
             .appendingPathComponent(name, isDirectory: true)
     }
 
     /// A page is read again once turned: text on its side is not recognized.
-    private static func file(_ bg: BackgroundInfo) -> URL {
-        directory(asset: bg.asset).appendingPathComponent(bg.turns == 0 ? "\(bg.page).json" : "\(bg.page)-\(bg.turns * 90).json")
+    private static func file(_ bg: BackgroundInfo) -> URL? {
+        directory(asset: bg.asset)?.appendingPathComponent(bg.turns == 0 ? "\(bg.page).json" : "\(bg.page)-\(bg.turns * 90).json")
     }
 
     /// What was read before, if anything.
     static func cached(_ bg: BackgroundInfo) -> ScannedText? {
-        guard let data = try? Data(contentsOf: file(bg)) else { return nil }
+        guard let url = file(bg), let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(ScannedText.self, from: data)
     }
 
     /// Forgets the text of a deleted document.
     static func forget(asset: String) {
-        try? FileManager.default.removeItem(at: directory(asset: asset))
+        guard let dir = directory(asset: asset) else { return }
+        try? FileManager.default.removeItem(at: dir)
     }
 
     /// Reads a page and keeps the result, but not of secure notebooks; nil if the document is missing or
@@ -86,8 +88,8 @@ enum ScanReader {
         await withCheckedContinuation { done in
             queue.async {
                 let result = autoreleasepool { recognize(package: package, background: bg) }
-                if let result, let identity = Core.identify(package), identity.vault == nil, let data = try? JSONEncoder().encode(result) {
-                    let url = file(bg)
+                if let result, let identity = Core.identify(package), identity.vault == nil,
+                   let url = file(bg), let data = try? JSONEncoder().encode(result) {
                     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try? data.write(to: url, options: .atomic)
                 }

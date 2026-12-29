@@ -49,7 +49,11 @@ struct NotebookListView: View {
     /// Folder being made or changed.
     @State private var folderEdit: FolderEdit?
     @State private var deletedFolders: FolderDeletion?
+    #if DEBUG
     @State private var creating = UserDefaults.standard.bool(forKey: "showNew")
+    #else
+    @State private var creating = false
+    #endif
     @State private var importing = false
     @State private var scanning = false
     /// A PDF is being imported.
@@ -63,14 +67,20 @@ struct NotebookListView: View {
     @State private var toProtect: [NotebookSummary] = []
     @State private var unprotecting: NotebookSummary?
     @State private var choosingLibrary = false
+    #if DEBUG
     @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
+    #else
+    @State private var showingSettings = false
+    #endif
 
     @StateObject private var search = LibrarySearch()
     @ObservedObject private var actions = AppActions.shared
     /// Not under another screen of the navigation.
     @State private var isShown = false
+    #if DEBUG
     @State private var testedLibrary = false
     @State private var testedSelection = false
+    #endif
     @State private var searchShown = false
     /// Notebooks and folders selected, as they are dragged (see `ListDrag`); nil when not selecting.
     @State private var selection: Set<String>?
@@ -157,6 +167,7 @@ struct NotebookListView: View {
             if selection == nil { tools } else { selectionTools }
         }
         .safeAreaInset(edge: .bottom) { if selection != nil { selectionBar } }
+        #if DEBUG
         .onReceive(store.$notebooks) { list in
             // Launch argument for screenshots: the cover of the notebook with that title.
             if place == .main, coverTarget == nil, let title = UserDefaults.standard.string(forKey: "showCover") {
@@ -198,6 +209,7 @@ struct NotebookListView: View {
                 if d.string(forKey: "deleteSelected") == "now" { store.deleteFolders(selectedFolders) }
             }
         }
+        #endif
         .refreshable { store.refresh() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
             switch result {
@@ -603,8 +615,12 @@ struct NotebookListView: View {
 
     /// Launch arguments for screenshots.
     private static var settingsScreen: SettingsSheet.Screen? {
+        #if DEBUG
         let d = UserDefaults.standard
         return d.bool(forKey: "showIcons") ? .icon : d.string(forKey: "showSettings").flatMap(SettingsSheet.Screen.init)
+        #else
+        return nil
+        #endif
     }
 
     /// Where it is, among notebooks from any folder.

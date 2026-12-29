@@ -25,9 +25,26 @@ let isService: Bool = {
 /// what depends on the room asks the size of the window: an iPhone Duo has two.
 let isPhone: Bool = {
     #if os(iOS) && !targetEnvironment(macCatalyst)
+    #if DEBUG
     // `-testSize` shows the sizes of an iPhone on the simulator of an iPad.
-    UIDevice.current.userInterfaceIdiom == .phone || UserDefaults.standard.string(forKey: "testSize") != nil
+    if UserDefaults.standard.string(forKey: "testSize") != nil { return true }
+    #endif
+    return UIDevice.current.userInterfaceIdiom == .phone
     #else
-    false
+    return false
+    #endif
+}()
+
+/// The app and search service use the same test namespace for files, preferences and keys.
+let testLibraryName: String? = {
+    #if DEBUG
+    guard let name = UserDefaults.standard.string(forKey: "testLibrary") else { return nil }
+    // Never run test actions against the real library after a malformed argument.
+    guard !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
+        return UUID().uuidString
+    }
+    return name
+    #else
+    return nil
     #endif
 }()

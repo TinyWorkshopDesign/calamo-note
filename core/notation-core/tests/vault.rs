@@ -443,3 +443,45 @@ fn an_unwritable_recovery_folder_keeps_the_sealed_edits_in_memory() {
     assert_eq!(nb.info().pages[0].texts.len(), 1);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn symlink_assets_and_excessive_kdf_memory_are_refused() {
+    use std::os::unix::fs::symlink;
+    let (_guard, dir) = start("symlink-kdf");
+    let secret = dir.join("secret.txt");
+    fs::write(&secret, "top secret").unwrap();
+    let plain = dir.join("plain.notation");
+    Notebook::create(&plain, "deviceA", "nb1", "Plain", PageTemplate::Lined).unwrap().flush().unwrap();
+    fs::create_dir_all(plain.join("assets")).unwrap();
+    symlink(&secret, plain.join("assets/leak.pdf")).unwrap();
+    assert!(vault::read_asset(&plain, "assets/leak.pdf").is_err());
+    let id = vault::create("pw").unwrap();
+    assert!(vault::protect(&plain, &dir.join("sealed.notation"), "nb2", &id).is_err());
+    let mut lock: serde_json::Value = serde_json::from_str(&vault::lock_of(&id).unwrap()).unwrap();
+    lock["kdf"]["memory"] = serde_json::json!(512 << 10);
+    vault::lock_all();
+    assert!(vault::unlock_with(&lock.to_string(), "pw").is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_assets_directory_is_refused() {
+    use std::os::unix::fs::symlink;
+    let (_guard, dir) = start("linked-assets");
+    let plain = dir.join("plain.notation");
+    Notebook::create(&plain, "deviceA", "nb1", "Plain", PageTemplate::Lined).unwrap().flush().unwrap();
+    let outside = dir.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let source = outside.join("original.pdf");
+    fs::write(&source, "document").unwrap();
+    symlink(&outside, plain.join("assets")).unwrap();
+
+    assert!(vault::read_asset(&plain, "assets/original.pdf").is_err());
+    assert!(vault::add_asset(&plain, "assets/new.pdf", &source).is_err());
+    assert!(!outside.join("new.pdf").exists());
+    let id = vault::create("pw").unwrap();
+    assert!(vault::protect(&plain, &dir.join("sealed.notation"), "nb2", &id).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
