@@ -357,7 +357,7 @@ final class PageSearch: ObservableObject {
                 }
             }
             if page.ink != 0 {
-                if let writing = await HandwritingReader.shared.known(page, of: session.info.id) {
+                if let writing = await HandwritingReader.shared.known(page, of: session.info.id, isSecure: session.isSecure) {
                     if !writing.isEmpty { anyText = true }
                     let hits = q.map { writing.search($0, on: page, limit: Self.limit - count) } ?? []
                     if !hits.isEmpty {

@@ -485,3 +485,26 @@ fn a_linked_assets_directory_is_refused() {
     assert!(vault::protect(&plain, &dir.join("sealed.notation"), "nb2", &id).is_err());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn rotation_creates_an_independent_encrypted_copy() {
+    let (_guard, root) = start("rotation");
+    let old = vault::create("old password").unwrap();
+    let new = vault::create("new password").unwrap();
+    let from = root.join("original.notation");
+    let to = root.join("rotated.notation");
+    secure(&old, &from, "original", "Private").flush().unwrap();
+    fs::write(root.join("doc"), b"private document").unwrap();
+    vault::add_asset(&from, "assets/doc.pdf", &root.join("doc")).unwrap();
+    assert!(vault::rekey(&from, &to, "rotated", &old).is_err());
+    vault::rekey(&from, &to, "rotated", &new).unwrap();
+    assert!(!contains(&all_bytes(&to), "private document"));
+    assert!(store::read_manifest(&to).unwrap().replaces.is_none());
+    vault::lock_all();
+    assert_eq!(vault::unlock(&from, "old password").unwrap(), old);
+    assert!(vault::unlock(&to, "old password").is_err());
+    assert!(vault::read_asset(&to, "assets/doc.pdf").is_err());
+    assert_eq!(vault::unlock(&to, "new password").unwrap(), new);
+    assert_eq!(vault::read_asset(&to, "assets/doc.pdf").unwrap(), b"private document");
+    fs::remove_dir_all(root).unwrap();
+}

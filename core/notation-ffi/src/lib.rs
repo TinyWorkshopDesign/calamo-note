@@ -127,6 +127,7 @@ struct InkLinesBox {
 /// The handwriting of a page as shown, split in lines.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_ink_lines(nb: *const NtNotebook, page: *const c_char) -> *mut NtInkLines {
+    if nb.is_null() { return ptr::null_mut(); }
     let mut b = Box::new(InkLinesBox {
         header: NtInkLines { lines: ptr::null(), line_count: 0, point_counts: ptr::null(), xy: ptr::null() },
         lines: Vec::new(),
@@ -271,18 +272,21 @@ pub unsafe extern "C" fn nt_notebook_open_listed(path: *const c_char, device: *c
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_is_locked(nb: *const NtNotebook) -> bool {
+    if nb.is_null() { return true; }
     (*nb).nb.is_locked()
 }
 
 /// Whether the list shows something else while this secure notebook is locked.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_is_listing_old(nb: *const NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.is_listing_old()
 }
 
 /// Corrects that, to be flushed. True if there was something to correct.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_update_listing(nb: *mut NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.update_listing()
 }
 
@@ -312,6 +316,7 @@ pub unsafe extern "C" fn nt_notebook_summary_json(path: *const c_char) -> *mut c
 /// Re-reads the other devices' logs. 1 = changed, 0 = unchanged, -1 = error.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_reload(nb: *mut NtNotebook) -> i32 {
+    if nb.is_null() { return -1; }
     match (*nb).nb.reload() {
         Ok(true) => 1,
         Ok(false) => 0,
@@ -325,6 +330,7 @@ pub unsafe extern "C" fn nt_notebook_reload(nb: *mut NtNotebook) -> i32 {
 /// Save on forced lock, or recover on the next interactive open.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_secure_recovery(nb: *mut NtNotebook, root: *const c_char, saving: bool) -> bool {
+    if nb.is_null() { return false; }
     let Some(root) = str_arg(root) else { return false };
     (*nb).nb.secure_recovery(Path::new(root), saving).map_err(set_error).is_ok()
 }
@@ -332,6 +338,7 @@ pub unsafe extern "C" fn nt_notebook_secure_recovery(nb: *mut NtNotebook, root: 
 /// Appends pending local operations to this device's log. 0 = ok, -1 = error.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_flush(nb: *mut NtNotebook) -> i32 {
+    if nb.is_null() { return -1; }
     match (*nb).nb.flush() {
         Ok(()) => 0,
         Err(e) => {
@@ -343,16 +350,19 @@ pub unsafe extern "C" fn nt_notebook_flush(nb: *mut NtNotebook) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_has_pending(nb: *const NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.has_pending()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_revision(nb: *const NtNotebook) -> u64 {
+    if nb.is_null() { return 0; }
     (*nb).nb.revision()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_info_json(nb: *const NtNotebook) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     out_string(serde_json::to_string(&(*nb).nb.info()).unwrap_or_default())
 }
 
@@ -360,6 +370,7 @@ pub unsafe extern "C" fn nt_notebook_info_json(nb: *const NtNotebook) -> *mut c_
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_set_title(nb: *mut NtNotebook, title: *const c_char) {
+    if nb.is_null() { return; }
     if let Some(t) = str_arg(title) {
         (*nb).nb.set_title(t);
     }
@@ -368,6 +379,7 @@ pub unsafe extern "C" fn nt_notebook_set_title(nb: *mut NtNotebook, title: *cons
 /// Folder the notebook is listed in ("" = none).
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_set_folder(nb: *mut NtNotebook, folder: *const c_char) {
+    if nb.is_null() { return; }
     if let Some(f) = str_arg(folder) {
         (*nb).nb.set_folder(f);
     }
@@ -376,17 +388,20 @@ pub unsafe extern "C" fn nt_notebook_set_folder(nb: *mut NtNotebook, folder: *co
 /// When the notebook was deleted, in milliseconds since 1970 (0 = it is not).
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_set_deleted(nb: *mut NtNotebook, deleted: u64) {
+    if nb.is_null() { return; }
     (*nb).nb.set_deleted(deleted);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_set_favorite(nb: *mut NtNotebook, favorite: bool) {
+    if nb.is_null() { return; }
     (*nb).nb.set_favorite(favorite);
 }
 
 /// Cover as JSON, see `nt_cover_render`. False if it does not parse.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_set_cover(nb: *mut NtNotebook, cover: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     parse_cover(cover).map(|c| (*nb).nb.set_cover(c)).is_some()
 }
 
@@ -789,6 +804,7 @@ pub unsafe extern "C" fn nt_cover_image_free(image: *mut NtCoverImage) {
 /// Appends a page; returns its id.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_add_page(nb: *mut NtNotebook, template: u32) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     out_string((*nb).nb.add_page(PageTemplate::from_index(template)))
 }
 
@@ -796,6 +812,7 @@ pub unsafe extern "C" fn nt_notebook_add_page(nb: *mut NtNotebook, template: u32
 /// the template of the page before. Returns the new page id.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_add_page_after(nb: *mut NtNotebook, after: *const c_char, template: i32) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let t = (template >= 0).then(|| PageTemplate::from_index(template as u32));
     out_string((*nb).nb.add_page_after(str_arg(after), t))
 }
@@ -803,12 +820,14 @@ pub unsafe extern "C" fn nt_notebook_add_page_after(nb: *mut NtNotebook, after: 
 /// Moves a page to `index` among the visible pages.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_move_page(nb: *mut NtNotebook, page: *const c_char, index: usize) -> bool {
+    if nb.is_null() { return false; }
     str_arg(page).is_some_and(|p| (*nb).nb.move_page(p, index))
 }
 
 /// Copies a page and its strokes right after it. Returns the new page id or NULL.
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_duplicate_page(nb: *mut NtNotebook, page: *const c_char) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     match str_arg(page).and_then(|p| (*nb).nb.duplicate_page(p)) {
         Some(id) => out_string(id),
         None => ptr::null_mut(),
@@ -825,6 +844,7 @@ pub unsafe extern "C" fn nt_notebook_set_paper(
     color: u32,
     spacing: f32,
 ) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.set_paper(str_arg(page), Paper { width, height, color: Color(color), spacing })
 }
 
@@ -839,6 +859,7 @@ pub unsafe extern "C" fn nt_notebook_insert_document_pages(
     sizes: *const f32,
     count: usize,
 ) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let Some(asset) = str_arg(asset) else { return ptr::null_mut() };
     let sizes = points_arg(sizes, count);
     match (*nb).nb.insert_document_pages(str_arg(after), asset, &sizes).into_iter().next() {
@@ -856,6 +877,7 @@ pub unsafe extern "C" fn nt_notebook_rotate_page(
     quarter_turns: i32,
     whole_document: bool,
 ) -> bool {
+    if nb.is_null() { return false; }
     str_arg(page).is_some_and(|p| (*nb).nb.rotate_page(p, quarter_turns, whole_document))
 }
 
@@ -868,41 +890,49 @@ pub extern "C" fn nt_paper_mesh(template: u32, width: f32, height: f32, color: u
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_set_page_template(nb: *mut NtNotebook, page: *const c_char, template: u32) -> bool {
+    if nb.is_null() { return false; }
     str_arg(page).is_some_and(|p| (*nb).nb.set_page_template(p, PageTemplate::from_index(template)))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_delete_page(nb: *mut NtNotebook, page: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     str_arg(page).is_some_and(|p| (*nb).nb.delete_page(p))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_undo(nb: *mut NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.undo()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_redo(nb: *mut NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.redo()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_can_undo(nb: *const NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.can_undo()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_can_redo(nb: *const NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.can_redo()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_begin_group(nb: *mut NtNotebook) {
+    if nb.is_null() { return; }
     (*nb).nb.begin_group();
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_end_group(nb: *mut NtNotebook) {
+    if nb.is_null() { return; }
     (*nb).nb.end_group();
 }
 
@@ -918,6 +948,7 @@ pub unsafe extern "C" fn nt_notebook_erase(
     radius: f32,
     partial: bool,
 ) -> bool {
+    if nb.is_null() { return false; }
     let Some(page) = str_arg(page) else { return false };
     (*nb).nb.erase(page, Eraser { a: (ax, ay), b: (bx, by), radius }, partial)
 }
@@ -926,29 +957,34 @@ pub unsafe extern "C" fn nt_notebook_erase(
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_begin(nb: *mut NtNotebook, page: *const c_char, s: NtStyle) -> bool {
+    if nb.is_null() { return false; }
     str_arg(page).is_some_and(|p| (*nb).nb.begin_stroke(p, style(s)))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_add(nb: *mut NtNotebook, s: *const NtSample, count: usize) {
+    if nb.is_null() { return; }
     (*nb).nb.add_samples(&samples(s, count));
 }
 
 /// Replaces the predicted samples drawn after the real ones (not stored).
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_predict(nb: *mut NtNotebook, s: *const NtSample, count: usize) {
+    if nb.is_null() { return; }
     (*nb).nb.set_predicted(&samples(s, count));
 }
 
 /// Commits the live stroke. Returns false if there was nothing to commit.
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_end(nb: *mut NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.end_stroke().is_some()
 }
 
 /// Measure the committed, quantized stroke, excluding predictions and any input after a snap.
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_end_measured(nb: *mut NtNotebook) -> f64 {
+    if nb.is_null() { return 0.0; }
     let book = &mut (*nb).nb;
     let Some(id) = book.end_stroke() else { return -1.0 };
     let points = &book.document().strokes[&id].stroke.points;
@@ -962,16 +998,19 @@ pub unsafe extern "C" fn nt_stroke_end_measured(nb: *mut NtNotebook) -> f64 {
 /// Snaps the live stroke to the shape it resembles. False if it is not a shape.
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_snap(nb: *mut NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.snap_active_stroke()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_cancel(nb: *mut NtNotebook) {
+    if nb.is_null() { return; }
     (*nb).nb.cancel_stroke();
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_stroke_active_mesh(nb: *const NtNotebook) -> *mut NtMesh {
+    if nb.is_null() { return ptr::null_mut(); }
     out_mesh((*nb).nb.active_mesh())
 }
 
@@ -979,6 +1018,7 @@ pub unsafe extern "C" fn nt_stroke_active_mesh(nb: *const NtNotebook) -> *mut Nt
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_notebook_page_mesh(nb: *mut NtNotebook, page: *const c_char) -> *mut NtMesh {
+    if nb.is_null() { return ptr::null_mut(); }
     match str_arg(page) {
         Some(p) => out_mesh((*nb).nb.page_mesh(p)),
         None => out_mesh(Mesh::new()),
@@ -1013,6 +1053,7 @@ unsafe fn points_arg(xy: *const f32, count: usize) -> Vec<(f32, f32)> {
 /// `extend` adds it to the selection. Returns how many are selected.
 #[no_mangle]
 pub unsafe extern "C" fn nt_select_lasso(nb: *mut NtNotebook, page: *const c_char, xy: *const f32, count: usize, extend: bool) -> usize {
+    if nb.is_null() { return 0; }
     let Some(page) = str_arg(page) else { return 0 };
     (*nb).nb.select_lasso(page, &points_arg(xy, count), extend)
 }
@@ -1021,12 +1062,14 @@ pub unsafe extern "C" fn nt_select_lasso(nb: *mut NtNotebook, page: *const c_cha
 /// `extend` adds it to the selection or takes it out. False if there is none.
 #[no_mangle]
 pub unsafe extern "C" fn nt_select_at(nb: *mut NtNotebook, page: *const c_char, x: f32, y: f32, radius: f32, extend: bool) -> bool {
+    if nb.is_null() { return false; }
     str_arg(page).is_some_and(|page| (*nb).nb.select_at(page, (x, y), radius, extend))
 }
 
 /// Selects a table, also one covered by something else.
 #[no_mangle]
 pub unsafe extern "C" fn nt_select_table(nb: *mut NtNotebook, table: *const c_char, itself: bool, ink: bool) -> bool {
+    if nb.is_null() { return false; }
     let nb = &mut (*nb).nb;
     str_arg(table).is_some_and(|t| match (itself, ink) {
         (true, false) => nb.select_table(t),
@@ -1038,17 +1081,20 @@ pub unsafe extern "C" fn nt_select_table(nb: *mut NtNotebook, table: *const c_ch
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_clear(nb: *mut NtNotebook) {
+    if nb.is_null() { return; }
     (*nb).nb.clear_selection();
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_count(nb: *const NtNotebook) -> usize {
+    if nb.is_null() { return 0; }
     (*nb).nb.selection_count()
 }
 
 /// Page id of the selection, or NULL.
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_page(nb: *const NtNotebook) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     match (*nb).nb.selection_page() {
         Some(p) => out_string(p.to_owned()),
         None => ptr::null_mut(),
@@ -1058,6 +1104,7 @@ pub unsafe extern "C" fn nt_selection_page(nb: *const NtNotebook) -> *mut c_char
 /// Bounds before the live transform: out[0..4] = min x, min y, max x, max y.
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_bounds(nb: *const NtNotebook, out: *mut f32) -> bool {
+    if nb.is_null() { return false; }
     match (*nb).nb.selection_bounds() {
         Some(r) if !out.is_null() => {
             let o = std::slice::from_raw_parts_mut(out, 4);
@@ -1070,38 +1117,45 @@ pub unsafe extern "C" fn nt_selection_bounds(nb: *const NtNotebook, out: *mut f3
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_set_transform(nb: *mut NtNotebook, a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32) {
+    if nb.is_null() { return; }
     (*nb).nb.set_selection_transform(Affine { a, b, c, d, tx, ty });
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_mesh(nb: *mut NtNotebook) -> *mut NtMesh {
+    if nb.is_null() { return ptr::null_mut(); }
     out_mesh((*nb).nb.selection_mesh())
 }
 
 /// Frame and handles; `zoom` = screen points per page point.
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_outline_mesh(nb: *const NtNotebook, zoom: f32) -> *mut NtMesh {
+    if nb.is_null() { return ptr::null_mut(); }
     out_mesh((*nb).nb.selection_outline_mesh(zoom))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_commit(nb: *mut NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.commit_selection_transform()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_delete(nb: *mut NtNotebook) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.delete_selection()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_recolor(nb: *mut NtNotebook, color: u32) -> bool {
+    if nb.is_null() { return false; }
     (*nb).nb.recolor_selection(Color(color))
 }
 
 /// Selected strokes as JSON for the clipboard, or NULL.
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_copy(nb: *mut NtNotebook) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     match (*nb).nb.selection_json() {
         Some(j) => out_string(j),
         None => ptr::null_mut(),
@@ -1111,6 +1165,7 @@ pub unsafe extern "C" fn nt_selection_copy(nb: *mut NtNotebook) -> *mut c_char {
 /// Pastes clipboard JSON centred at (x, y) on a page and selects it. Returns how many things.
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_paste(nb: *mut NtNotebook, page: *const c_char, json: *const c_char, x: f32, y: f32) -> usize {
+    if nb.is_null() { return 0; }
     match (str_arg(page), str_arg(json)) {
         (Some(p), Some(j)) => (*nb).nb.paste_json(p, j, (x, y)),
         _ => 0,
@@ -1127,6 +1182,7 @@ unsafe fn text_arg(text: *const c_char) -> Option<TextBox> {
 /// `id`. Returns the new id, or NULL.
 #[no_mangle]
 pub unsafe extern "C" fn nt_text_add(nb: *mut NtNotebook, text: *const c_char) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     match text_arg(text).and_then(|t| (*nb).nb.add_text(t)) {
         Some(id) => out_string(id),
         None => ptr::null_mut(),
@@ -1136,17 +1192,20 @@ pub unsafe extern "C" fn nt_text_add(nb: *mut NtNotebook, text: *const c_char) -
 /// Sets frame and content of the text box with the given `id`. False if nothing changed.
 #[no_mangle]
 pub unsafe extern "C" fn nt_text_update(nb: *mut NtNotebook, text: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     text_arg(text).is_some_and(|t| (*nb).nb.update_text(t))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_text_delete(nb: *mut NtNotebook, id: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     str_arg(id).is_some_and(|id| (*nb).nb.delete_text(id))
 }
 
 /// Ids of the selected text boxes, as a JSON list.
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_texts(nb: *const NtNotebook) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     out_string(serde_json::to_string((*nb).nb.selection_text_ids()).unwrap_or_default())
 }
 
@@ -1175,12 +1234,14 @@ fn cell_id(c: &CellArg) -> (&str, &str) {
 /// The tables of a page (NULL: all of them) as they are drawn, in a language.
 #[no_mangle]
 pub unsafe extern "C" fn nt_tables_json(nb: *const NtNotebook, page: *const c_char, locale: *const c_char) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let tables = (*nb).nb.tables(str_arg(page), &json_arg(locale).unwrap_or_default());
     out_string(serde_json::to_string(&tables).unwrap_or_default())
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_add(nb: *mut NtNotebook, page: *const c_char, x: f32, y: f32, width: f32, rows: usize, columns: usize, name: *const c_char) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let (Some(page), Some(name)) = (str_arg(page), str_arg(name)) else { return ptr::null_mut() };
     out_id((*nb).nb.add_table(page, (x, y), width, rows, columns, name))
 }
@@ -1188,70 +1249,82 @@ pub unsafe extern "C" fn nt_table_add(nb: *mut NtNotebook, page: *const c_char, 
 /// Returns the name it got.
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_rename(nb: *mut NtNotebook, table: *const c_char, name: *const c_char) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let (Some(table), Some(name)) = (str_arg(table), str_arg(name)) else { return ptr::null_mut() };
     out_id((*nb).nb.rename_table(table, name))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_set_size(nb: *mut NtNotebook, table: *const c_char, size: i32) -> bool {
+    if nb.is_null() { return false; }
     str_arg(table).is_some_and(|t| (*nb).nb.set_table_size(t, size))
 }
 
 /// How many formulas of other tables read some, given as a JSON list of ids.
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_readers(nb: *const NtNotebook, tables: *const c_char) -> usize {
+    if nb.is_null() { return 0; }
     let tables: Vec<String> = str_arg(tables).and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
     (*nb).nb.document().tables.readers_of(&tables)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_delete(nb: *mut NtNotebook, table: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     str_arg(table).is_some_and(|t| (*nb).nb.delete_table(t))
 }
 
 /// Returns the ids of the new lines as a JSON list.
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_insert(nb: *mut NtNotebook, table: *const c_char, columns: bool, beside: *const c_char, after: bool, count: usize) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let ids = str_arg(table).map(|t| (*nb).nb.insert_lines(t, axis_of(columns), str_arg(beside).map(|l| (l, after)), count));
     out_string(serde_json::to_string(&ids.unwrap_or_default()).unwrap_or_default())
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_remove(nb: *mut NtNotebook, table: *const c_char, columns: bool, lines: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     let (Some(table), Some(lines)) = (str_arg(table), json_arg::<Vec<String>>(lines)) else { return false };
     (*nb).nb.delete_lines(table, axis_of(columns), &lines.iter().map(|l| &**l).collect::<Vec<_>>())
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_move(nb: *mut NtNotebook, table: *const c_char, columns: bool, line: *const c_char, to: usize) -> bool {
+    if nb.is_null() { return false; }
     let (Some(table), Some(line)) = (str_arg(table), str_arg(line)) else { return false };
     (*nb).nb.move_line(table, axis_of(columns), line, to)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_set_line_size(nb: *mut NtNotebook, table: *const c_char, columns: bool, line: *const c_char, size: i32) -> bool {
+    if nb.is_null() { return false; }
     let (Some(table), Some(line)) = (str_arg(table), str_arg(line)) else { return false };
     (*nb).nb.set_line_size(table, axis_of(columns), line, size)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_set_line_sizes(nb: *mut NtNotebook, table: *const c_char, columns: bool, sizes: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     let (Some(table), Some(sizes)) = (str_arg(table), json_arg::<Vec<(String, i32)>>(sizes)) else { return false };
     (*nb).nb.set_line_sizes(table, axis_of(columns), &sizes.iter().map(|(l, s)| (&**l, *s)).collect::<Vec<_>>())
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_room(nb: *const NtNotebook, table: *const c_char) -> f32 {
+    if nb.is_null() { return 0.0; }
     str_arg(table).map_or(0.0, |t| (*nb).nb.table_room(t))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_set_sections(nb: *mut NtNotebook, table: *const c_char, columns: bool, headers: usize, footers: usize) -> bool {
+    if nb.is_null() { return false; }
     str_arg(table).is_some_and(|t| (*nb).nb.set_sections(t, axis_of(columns), headers, footers))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_write(nb: *mut NtNotebook, table: *const c_char, cells: *const c_char, locale: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     let (Some(table), Some(cells)) = (str_arg(table), json_arg::<Vec<(String, String, String)>>(cells)) else { return false };
     let cells: Vec<_> = cells.iter().map(|(r, c, text)| ((&**r, &**c), &**text)).collect();
     (*nb).nb.set_cells(table, &cells, &json_arg(locale).unwrap_or_default())
@@ -1259,6 +1332,7 @@ pub unsafe extern "C" fn nt_table_write(nb: *mut NtNotebook, table: *const c_cha
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_input(nb: *const NtNotebook, table: *const c_char, row: *const c_char, column: *const c_char, locale: *const c_char) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let (Some(table), Some(row), Some(column)) = (str_arg(table), str_arg(row), str_arg(column)) else { return ptr::null_mut() };
     out_id((*nb).nb.cell_input(table, (row, column), &json_arg::<Locale>(locale).unwrap_or_default()))
 }
@@ -1266,6 +1340,7 @@ pub unsafe extern "C" fn nt_table_input(nb: *const NtNotebook, table: *const c_c
 /// How a cell would look with a text in it, as JSON; NULL if it is not there.
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_look(nb: *const NtNotebook, table: *const c_char, row: *const c_char, column: *const c_char, text: *const c_char, locale: *const c_char) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let (Some(table), Some(row), Some(column), Some(text)) = (str_arg(table), str_arg(row), str_arg(column), str_arg(text)) else { return ptr::null_mut() };
     let look = (*nb).nb.cell_look(table, (row, column), text, &json_arg::<Locale>(locale).unwrap_or_default());
     out_id(look.and_then(|l| serde_json::to_string(&l).ok()))
@@ -1281,18 +1356,21 @@ pub unsafe extern "C" fn nt_table_functions(locale: *const c_char) -> *mut c_cha
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_reference(nb: *const NtNotebook, from: *const c_char, table: *const c_char, corners: *const c_char) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let (Some(from), Some(table), Some(corners)) = (str_arg(from), str_arg(table), json_arg::<Vec<CellArg>>(corners)) else { return ptr::null_mut() };
     out_id(corners.first().and_then(|c| (*nb).nb.cell_reference(from, table, cell_id(c), corners.get(1).map(cell_id))))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_fill(nb: *mut NtNotebook, table: *const c_char, from: *const c_char, to: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     let (Some(table), Some(from), Some(to)) = (str_arg(table), json_arg::<CellArg>(from), json_arg::<Vec<CellArg>>(to)) else { return false };
     (*nb).nb.fill_cells(table, cell_id(&from), &to.iter().map(cell_id).collect::<Vec<_>>())
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_copy(nb: *const NtNotebook, table: *const c_char, rows: *const c_char, columns: *const c_char) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     let (Some(table), Some(rows), Some(columns)) = (str_arg(table), json_arg::<Vec<String>>(rows), json_arg::<Vec<String>>(columns)) else { return ptr::null_mut() };
     let rows: Vec<&str> = rows.iter().map(|s| &**s).collect();
     let columns: Vec<&str> = columns.iter().map(|s| &**s).collect();
@@ -1301,12 +1379,14 @@ pub unsafe extern "C" fn nt_table_copy(nb: *const NtNotebook, table: *const c_ch
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_paste(nb: *mut NtNotebook, table: *const c_char, at: *const c_char, json: *const c_char, is_cut: bool) -> bool {
+    if nb.is_null() { return false; }
     let (Some(table), Some(at), Some(json)) = (str_arg(table), json_arg::<CellArg>(at), str_arg(json)) else { return false };
     (*nb).nb.paste_cells(table, cell_id(&at), json, is_cut)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_set_style(nb: *mut NtNotebook, table: *const c_char, cells: *const c_char, style: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     let (Some(table), Some(cells)) = (str_arg(table), json_arg::<Vec<CellArg>>(cells)) else { return false };
     let style = json_arg::<CellStyle>(style);
     (*nb).nb.set_cell_style(table, &cells.iter().map(cell_id).collect::<Vec<_>>(), style)
@@ -1314,6 +1394,7 @@ pub unsafe extern "C" fn nt_table_set_style(nb: *mut NtNotebook, table: *const c
 
 #[no_mangle]
 pub unsafe extern "C" fn nt_table_set_column_style(nb: *mut NtNotebook, table: *const c_char, column: *const c_char, style: *const c_char) -> bool {
+    if nb.is_null() { return false; }
     let (Some(table), Some(column), Some(style)) = (str_arg(table), str_arg(column), json_arg::<CellStyle>(style)) else { return false };
     (*nb).nb.set_column_style(table, column, style)
 }
@@ -1321,6 +1402,7 @@ pub unsafe extern "C" fn nt_table_set_column_style(nb: *mut NtNotebook, table: *
 /// Ids of the selected tables, as a JSON list.
 #[no_mangle]
 pub unsafe extern "C" fn nt_selection_tables(nb: *const NtNotebook) -> *mut c_char {
+    if nb.is_null() { return ptr::null_mut(); }
     out_string(serde_json::to_string((*nb).nb.selection_table_ids()).unwrap_or_default())
 }
 
@@ -1435,6 +1517,20 @@ mod tests {
             nt_notebook_free(nb);
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn null_notebook_handles_fail_closed() {
+        unsafe {
+            let nb = ptr::null_mut();
+            assert!(nt_notebook_is_locked(nb));
+            assert_eq!(nt_notebook_flush(nb), -1);
+            assert_eq!(nt_notebook_reload(nb), -1);
+            assert!(nt_notebook_info_json(nb).is_null());
+            assert!(!nt_notebook_has_pending(nb));
+            nt_notebook_set_favorite(nb, true);
+            nt_notebook_free(nb);
+        }
     }
 
     #[test]

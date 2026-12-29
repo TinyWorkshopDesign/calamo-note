@@ -368,3 +368,32 @@ fn recheck_before_removing_a_replaced_notebook() {
     assert_eq!(title(&t.main, "one"), "Late edit");
     assert_eq!(title(&t.copy, "one"), "Late edit");
 }
+
+#[test]
+fn replacement_requires_matching_document_and_operation_contents() {
+    let t = Two::new("content");
+    make(&t.main, "pad", "one");
+    let original = t.main.join("one.notation");
+    fs::create_dir_all(original.join("assets")).unwrap();
+    fs::write(original.join("assets/doc.pdf"), b"original").unwrap();
+    t.pass(1);
+    let id = vault::create("password").unwrap();
+    protect(&t.main, "one", "safe", &id);
+    t.pass(2);
+    let can_remove = || !plan(&t.main, &t.copy, &t.state, 3).unwrap().replaced.is_empty();
+    assert!(can_remove());
+    let old = t.copy.join("one.notation");
+    fs::write(old.join("assets/doc.pdf"), b"modified").unwrap();
+    assert!(!can_remove());
+    fs::write(old.join("assets/doc.pdf"), b"original").unwrap();
+    assert!(can_remove());
+    let log = old.join("ops/pad.jsonl");
+    let text = fs::read_to_string(&log).unwrap();
+    let changed = text.replace("one", "two");
+    assert_ne!(changed, text);
+    fs::write(&log, changed).unwrap();
+    assert!(!can_remove());
+    fs::write(&log, text).unwrap();
+    fs::write(t.copy.join("safe.notation/assets/doc.pdf"), []).unwrap();
+    assert!(!can_remove());
+}

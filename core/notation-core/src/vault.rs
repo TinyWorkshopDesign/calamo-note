@@ -235,6 +235,10 @@ impl Wrap {
     }
 
     fn is_genuine(&self, key: &Key) -> bool {
+        // Preserve the on-disk proof format, but require unambiguous fields.
+        if [&self.vault, &self.kdf.name, &self.kdf.salt, &self.vault_key].iter().any(|field| field.contains(':')) {
+            return false;
+        }
         decode(&self.proof).is_ok_and(|p| key.open(&p, &self.contents()).is_some())
     }
 
@@ -687,11 +691,21 @@ pub fn unprotect(from: &Path, into: &Path, id: &str) -> io::Result<()> {
     convert(from, into, id, Target::Clear)
 }
 
+/// Copy a secure notebook into a different unlocked vault with a fresh document key.
+/// The original remains an independent backup and is never scheduled for deletion.
+pub fn rekey(from: &Path, into: &Path, id: &str, vault: &str) -> io::Result<()> {
+    if vault_of(from)?.as_deref().is_none_or(|old| old == vault) {
+        return Err(invalid("rotation requires a different vault"));
+    }
+    convert(from, into, id, Target::Rotate(vault))
+}
+
 /// What a notebook is converted to.
 enum Target<'a> {
     Clear,
     /// The id of a vault that is unlocked.
     Vault(&'a str),
+    Rotate(&'a str),
     /// The lock kept of one that can be locked.
     Left(&'a str),
 }
@@ -699,7 +713,8 @@ enum Target<'a> {
 fn convert(from: &Path, into: &Path, id: &str, how: Target) -> io::Result<()> {
     let old = store::read_manifest(from)?;
     let is_secure = !matches!(how, Target::Clear);
-    if old.secure == is_secure || into.exists() || old.id == id {
+    let rotating = matches!(how, Target::Rotate(_));
+    if old.secure != (rotating || !is_secure) || into.exists() || old.id == id {
         return Err(invalid("the notebook can not be converted"));
     }
     let old_key = notebook_key(from, &old)?;
@@ -715,11 +730,13 @@ fn convert(from: &Path, into: &Path, id: &str, how: Target) -> io::Result<()> {
         }
         let logs = clear_logs(from, old_key.as_ref())?;
         let last = logs.iter().filter_map(|(device, log)| Some((device.clone(), log.lines().filter_map(lamport).max()?)));
-        manifest.replaces = Some(store::Replaced { id: old.id.clone(), last: last.collect() });
+        if !rotating {
+            manifest.replaces = Some(store::Replaced { id: old.id.clone(), last: last.collect() });
+        }
         store::write_manifest(&work, &manifest)?;
         let new_key = match how {
             Target::Clear => None,
-            Target::Vault(vault) => Some(make_lock(&work, id, vault)?),
+            Target::Vault(vault) | Target::Rotate(vault) => Some(make_lock(&work, id, vault)?),
             Target::Left(lock) => Some(make_lock_left(&work, id, lock)?),
         };
         for (device, log) in logs {
@@ -753,6 +770,9 @@ fn convert(from: &Path, into: &Path, id: &str, how: Target) -> io::Result<()> {
         let (a, b) = (read_ops(from, old_key.as_ref())?, read_ops(&work, new_key.as_ref())?);
         if a != b || a.iter().all(|(_, ops)| ops.is_empty()) {
             return Err(invalid("the copy is not the same"));
+        }
+        if operation_digests(from, old_key.as_ref())? != operation_digests(&work, new_key.as_ref())? {
+            return Err(invalid("the operation logs differ"));
         }
         fs::rename(&work, into)
     })();
@@ -812,4 +832,45 @@ fn lamport(line: &str) -> Option<u64> {
 
 fn read_ops(package: &Path, key: Option<&Key>) -> io::Result<Vec<(String, Vec<Op>)>> {
     store::read_logs_with(package, key)
+}
+
+/// Match every complete operation, including unknown fields and conflict copies.
+/// Never accept a partially readable log as evidence for deleting a package.
+fn operation_digests(package: &Path, key: Option<&Key>) -> io::Result<BTreeMap<(String, u64), [u8; 32]>> {
+    let mut out = BTreeMap::new();
+    for (device, paths) in store::log_files(&package.join(OPS_DIR))? {
+        for path in paths {
+            let bytes = store::log_bytes(&path)?;
+            let raw = Zeroizing::new(String::from_utf8(bytes).map_err(|_| invalid("invalid log"))?);
+            if !raw.is_empty() && !raw.ends_with('\n') { return Err(invalid("incomplete log")); }
+            let clear = match key {
+                Some(key) => open_log(key, &device, &raw),
+                None => Zeroizing::new(raw.to_string()),
+            };
+            if clear.lines().count() != raw.lines().count() { return Err(invalid("incomplete log")); }
+            for line in clear.lines() {
+                let n = lamport(line).ok_or_else(|| invalid("invalid operation"))?;
+                let digest: [u8; 32] = Blake2b::<U32>::digest(line.as_bytes()).into();
+                if out.insert((device.clone(), n), digest).is_some_and(|old| old != digest) {
+                    return Err(invalid("conflicting operations"));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn contains_original(old: &Path, a: &Manifest, new: &Path, b: &Manifest, by: &store::Replaced) -> io::Result<bool> {
+    let (before, after) = (notebook_key(old, a)?, notebook_key(new, b)?);
+    let source = operation_digests(old, before.as_ref())?;
+    let target = operation_digests(new, after.as_ref())?;
+    if source.is_empty() || !source.iter().all(|(id, digest)| {
+        by.last.get(&id.0).is_some_and(|last| id.1 <= *last) && target.get(id) == Some(digest)
+    }) { return Ok(false); }
+    for path in assets(old)? {
+        let original = Zeroizing::new(read_asset_with(old, &path, before.as_ref())?);
+        let replacement = Zeroizing::new(read_asset_with(new, &path, after.as_ref())?);
+        if original != replacement { return Ok(false); }
+    }
+    Ok(true)
 }
