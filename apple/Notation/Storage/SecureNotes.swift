@@ -7,7 +7,7 @@ import os
 /// device, and is gone if faces or fingers are changed: then the password is needed.
 enum BiometricKey {
     /// Tests have their own.
-    private static let test = UserDefaults.standard.string(forKey: "testLibrary").map { "-\($0)" } ?? ""
+    private static let test = testLibraryName.map { "-\($0)" } ?? ""
     private static let vaultKey = "notation.secure.biometricVault" + test
 
     /// Vault whose key is kept; nil: none.
@@ -113,7 +113,7 @@ enum BiometricKey {
 /// before there is any notebook would be forgotten at the first lock.
 enum KnownVault {
     /// Tests have their own.
-    private static let key = "notation.secure.vault" + (UserDefaults.standard.string(forKey: "testLibrary").map { "-\($0)" } ?? "")
+    private static let key = "notation.secure.vault" + (testLibraryName.map { "-\($0)" } ?? "")
 
     static var saved: (id: String, lock: String)? {
         guard let d = UserDefaults.standard.dictionary(forKey: key) as? [String: String], let id = d["id"], let lock = d["lock"] else { return nil }

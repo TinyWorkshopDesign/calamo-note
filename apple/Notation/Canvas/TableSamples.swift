@@ -1,3 +1,4 @@
+#if DEBUG
 import QuartzCore
 import UIKit
 
@@ -485,3 +486,4 @@ extension CanvasView {
         return pages(named: "Large")
     }
 }
+#endif

@@ -137,7 +137,7 @@ final class NotebookStore: ObservableObject {
     func start() {
         guard location == nil else { return }
         Task.detached(priority: .userInitiated) {
-            if UserDefaults.standard.string(forKey: "testLibrary") == nil {
+            if testLibraryName == nil {
                 let old = URL.cachesDirectory.appendingPathComponent("document-text-1", isDirectory: true)
                 do { try DocumentIndex.clearOldFiles(in: old) }
                 catch { await MainActor.run { self.lastError = error.localizedDescription } }
@@ -157,8 +157,7 @@ final class NotebookStore: ObservableObject {
 
     private func findOwn(ubiquity: URL?) {
         let fm = FileManager.default
-        // Debug: `-testLibrary <name>` keeps the user's notebooks out of tests.
-        if let name = UserDefaults.standard.string(forKey: "testLibrary") {
+        if let name = testLibraryName {
             ownRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-\(name)", isDirectory: true)
         } else if let ubiquity {
             ownRoot = ubiquity.appendingPathComponent("Documents", isDirectory: true)
@@ -452,7 +451,7 @@ final class NotebookStore: ObservableObject {
                         await HandwritingReader.shared.closeNotebook()
                     }
                 }
-                if complete, UserDefaults.standard.string(forKey: "testLibrary") == nil {
+                if complete, testLibraryName == nil {
                     let visible = result + deleted.filter { !$0.isSecure }
                     Task.detached(priority: .utility) {
                         let ids = Set(visible.map { $0.info.id.replacingOccurrences(of: "/", with: "-") })

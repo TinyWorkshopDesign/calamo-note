@@ -79,6 +79,7 @@ actor DocumentText {
     }
 
     private let package: URL
+    private let isSecure: Bool
     private var documents: [String: PDFDocument] = [:]
     private var texts: [BackgroundInfo: PageText] = [:]
     private var scans: Set<BackgroundInfo> = []
@@ -86,7 +87,10 @@ actor DocumentText {
     /// Pages read from the open documents, which keep every page they have opened.
     private var pagesRead = 0
 
-    init(package: URL) { self.package = package }
+    init(package: URL, isSecure: Bool? = nil) {
+        self.package = package
+        self.isSecure = isSecure ?? Core.isSecure(package)
+    }
 
     // MARK: - Loading
 
@@ -106,7 +110,7 @@ actor DocumentText {
             texts[bg] = PageText(text: own)
             return .ready
         }
-        if let scanned = ScanReader.cached(bg) {
+        if !isSecure, let scanned = ScanReader.cached(bg) {
             set(scanned, own: own, for: bg)
             return .ready
         }
@@ -284,7 +288,7 @@ final class PageSearch: ObservableObject {
     /// Starts reading the documents, so that results are ready sooner.
     func open(at page: Int, query: String = "", showing hit: SearchHit.ID? = nil) {
         startPage = page
-        text = DocumentText(package: session.url)
+        text = DocumentText(package: session.url, isSecure: session.isSecure)
         wanted = hit
         if query.isEmpty { start() } else { self.query = query }
     }

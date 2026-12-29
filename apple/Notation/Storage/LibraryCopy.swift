@@ -138,7 +138,7 @@ final class LibraryCopy: ObservableObject {
     nonisolated private static func pass(main: URL, copy: URL) -> Outcome? {
         let fm = FileManager.default
         guard let support = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
-        let test = UserDefaults.standard.string(forKey: "testLibrary").map { ".test-\($0)" } ?? ""
+        let test = testLibraryName.map { ".test-\($0)" } ?? ""
         let place = support.appendingPathComponent("Notation Copy\(test)", isDirectory: true)
         try? fm.createDirectory(at: place, withIntermediateDirectories: true)
         let lock = open(place.appendingPathComponent("lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)

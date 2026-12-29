@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Checks that the settings, the sheet for a new notebook and those of tables show what is in them, by reading a
-# picture of the window. Release builds, as people have them.
+# picture of the window. Uses Debug builds for the test launch arguments.
 #   test-sheets.sh mac [app]               a copy with an identifier and data of its own, never in
 #                                          front, one at a time, and always closed at the end
 #   test-sheets.sh <simulator id> [app]    the app in that simulator; SIZE=466x678 on an iPad for
@@ -17,10 +17,10 @@ xcrun swiftc -O $root/apple/Tests/Sheets/see.swift -o $see
 bad=0
 
 build() {  # destination, folder of the products
-  xcodebuild -project $root/apple/Notation.xcodeproj -scheme Notation -configuration Release -destination $1 \
+  xcodebuild -project $root/apple/Notation.xcodeproj -scheme Notation -configuration Debug -destination $1 \
     -derivedDataPath $work/build-$2 ONLY_ACTIVE_ARCH=YES ${@:3} build > $work/build-$2.log 2>&1 \
     || { grep error: $work/build-$2.log; exit 1 }
-  app=$work/build-$2/Build/Products/Release-$2/Notation.app
+  app=$work/build-$2/Build/Products/Debug-$2/Notation.app
 }
 
 read_it() {  # name, words…: what is not there at once can still be on its way

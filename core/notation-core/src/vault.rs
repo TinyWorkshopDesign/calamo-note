@@ -204,8 +204,8 @@ impl Kdf {
     }
 
     fn key(&self, password: &str) -> io::Result<Key> {
-        // A file from elsewhere must not take all the memory, or for ever.
-        if self.name != "argon2id" || self.memory > 1 << 20 || self.passes > 16 || self.lanes > 16 {
+        // A file from elsewhere must not exhaust memory (e.g. on mobile) or stall forever.
+        if self.name != "argon2id" || self.memory > 256 << 10 || self.passes > 8 || self.lanes > 8 {
             return Err(invalid("this lock is not supported"));
         }
         let params = Params::new(self.memory, self.passes, self.lanes, Some(KEY)).map_err(|e| invalid(&e.to_string()))?;
@@ -568,11 +568,23 @@ pub(crate) fn open_log(key: &Key, device: &str, log: &str) -> Zeroizing<String> 
 
 // MARK: - Documents
 
+/// The directory can be absent until the first import. Check it separately:
+/// metadata for a document alone would follow a link at the directory.
+fn asset_directory(package: &Path) -> io::Result<PathBuf> {
+    let dir = package.join(ASSETS_DIR);
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.is_dir() => Ok(dir),
+        Ok(_) => Err(invalid("invalid assets directory")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(dir),
+        Err(e) => Err(e),
+    }
+}
+
 /// Path of a document in a package; only names right inside `assets`.
 fn asset_path(package: &Path, path: &str) -> io::Result<PathBuf> {
     let mut parts = Path::new(path).components();
     match (parts.next(), parts.next(), parts.next()) {
-        (Some(Component::Normal(dir)), Some(Component::Normal(_)), None) if dir == ASSETS_DIR => Ok(package.join(path)),
+        (Some(Component::Normal(dir)), Some(Component::Normal(name)), None) if dir == ASSETS_DIR => Ok(asset_directory(package)?.join(name)),
         _ => Err(invalid("invalid document name")),
     }
 }
@@ -608,11 +620,11 @@ fn seal_asset(key: &Key, path: &str, source: &mut dyn Read, dest: &mut dyn Write
     Ok(())
 }
 
-fn open_asset(key: &Key, path: &str, sealed: &[u8]) -> Option<Vec<u8>> {
+fn open_asset(key: &Key, path: &str, sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let rest = sealed.strip_prefix(ASSET_MAGIC)?;
     let (prefix, rest) = rest.split_at_checked(16)?;
     let prefix: &[u8; 16] = prefix.try_into().ok()?;
-    let mut out = Vec::with_capacity(rest.len());
+    let mut out = Zeroizing::new(Vec::with_capacity(rest.len()));
     let count = rest.len().div_ceil(ASSET_CHUNK + TAG);
     for (n, part) in rest.chunks(ASSET_CHUNK + TAG).enumerate() {
         out.extend_from_slice(&key.decrypt(&chunk_nonce(prefix, n as u32, n + 1 == count), part, path)?);
@@ -626,9 +638,13 @@ pub fn read_asset(package: &Path, path: &str) -> io::Result<Vec<u8>> {
 }
 
 fn read_asset_with(package: &Path, path: &str, key: Option<&Key>) -> io::Result<Vec<u8>> {
-    let bytes = fs::read(asset_path(package, path)?)?;
+    let full = asset_path(package, path)?;
+    if !fs::symlink_metadata(&full)?.file_type().is_file() {
+        return Err(invalid("invalid document"));
+    }
+    let bytes = fs::read(full)?;
     match key {
-        Some(key) => open_asset(key, path, &bytes).ok_or_else(|| invalid("damaged document")),
+        Some(key) => open_asset(key, path, &bytes).map(|b| b.to_vec()).ok_or_else(|| invalid("damaged document")),
         None => Ok(bytes),
     }
 }
@@ -747,17 +763,22 @@ fn convert(from: &Path, into: &Path, id: &str, how: Target) -> io::Result<()> {
 }
 
 fn assets(package: &Path) -> io::Result<Vec<String>> {
-    let entries = match fs::read_dir(package.join(ASSETS_DIR)) {
+    let entries = match fs::read_dir(asset_directory(package)?) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
     let mut out = Vec::new();
     for entry in entries {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        if !name.starts_with('.') {
-            out.push(format!("{ASSETS_DIR}/{name}"));
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
         }
+        if !entry.file_type()?.is_file() {
+            return Err(invalid("symlinks and special files are not allowed in notebooks"));
+        }
+        out.push(format!("{ASSETS_DIR}/{name}"));
     }
     Ok(out)
 }

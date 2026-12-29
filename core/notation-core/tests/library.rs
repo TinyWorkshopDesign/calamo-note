@@ -58,7 +58,7 @@ fn damaged_and_newer_logs() {
 #[test]
 fn invalid_folders_are_refused() {
     let dir = temp_dir("invalid");
-    for bad in ["", "/", "A/", "/A", "A//B", " A", "A/ B"] {
+    for bad in ["", "/", "A/", "/A", "A//B", " A", "A/ B", ".", "..", "A/../B", "A/.\nB"] {
         assert!(change(&dir, "one", vec![listed(bad, true)]).is_err(), "{bad:?}");
     }
     assert!(change(&dir, "../one", vec![listed("A", true)]).is_err());

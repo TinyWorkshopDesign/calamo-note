@@ -96,3 +96,34 @@ fn what_can_not_be_joined_is_refused() {
     }
     assert!(merge_package(&a, &d).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn symlinks_in_a_package_are_refused() {
+    use std::os::unix::fs::symlink;
+    let root = temp_dir("symlink");
+    let secret = root.join("secret.txt");
+    fs::write(&secret, "top secret").unwrap();
+    let (a, b) = (root.join("a.notation"), root.join("b.notation"));
+    Notebook::create(&a, "mac", "id", "First", PageTemplate::Lined).unwrap().flush().unwrap();
+    fs::create_dir_all(a.join("assets")).unwrap();
+    symlink(&secret, a.join("assets/leak.pdf")).unwrap();
+    assert!(merge_package(&a, &b).is_err());
+    assert!(!b.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_assets_directory_in_the_destination_is_refused() {
+    use std::os::unix::fs::symlink;
+    let root = temp_dir("linked-destination");
+    let (a, b) = (root.join("a.notation"), root.join("b.notation"));
+    Notebook::create(&a, "mac", "id", "First", PageTemplate::Lined).unwrap().flush().unwrap();
+    merge_package(&a, &b).unwrap();
+    fs::create_dir(a.join("assets")).unwrap();
+    fs::write(a.join("assets/new.pdf"), "document").unwrap();
+    symlink(&root, b.join("assets")).unwrap();
+    assert!(merge_package(&a, &b).is_err());
+    assert!(!root.join("new.pdf").exists());
+    fs::remove_dir_all(root).unwrap();
+}

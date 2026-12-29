@@ -3678,6 +3678,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
         if delegate?.canvasView(self, didReceive: gesture, at: at) == true { playToolHaptic(at: at) }
     }
 
+    #if DEBUG
     // MARK: - Self test
 
     /// Two fingers turning by `degrees` in the middle of the view, held for
@@ -4008,6 +4009,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
             selectionEdited()
         }
     }
+    #endif
 }
 
 /// A cell, or the name of a table, for who can not see it.

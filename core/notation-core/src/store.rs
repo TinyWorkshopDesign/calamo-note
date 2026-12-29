@@ -237,6 +237,9 @@ fn append_each<C>(ops_dir: &Path, device: &str, ops: &[Op<C>], line: impl Fn(&Op
 
 /// Appends complete lines to the log of a device in a directory, made if needed.
 pub(crate) fn append_lines(dir: &Path, device: &str, lines: &str) -> io::Result<()> {
+    if !is_valid_device_id(device) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid device id"));
+    }
     fs::create_dir_all(dir)?;
     let path = dir.join(format!("{device}.{LOG_EXTENSION}"));
     let mut f = OpenOptions::new().read(true).append(true).create(true).open(&path)?;
