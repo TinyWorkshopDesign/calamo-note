@@ -108,7 +108,7 @@ final class SearchService: ObservableObject {
     /// answer any more or was started in another way.
     func appStarted() {
         // Not by a build that is being tested.
-        guard isOn, !needsApproval, report?.program != Self.program, UserDefaults.standard.string(forKey: "testLibrary") == nil else { return }
+        guard isOn, !needsApproval, report?.program != Self.program, testLibraryName == nil else { return }
         Task {
             try? await agent.unregister()
             // The system takes a moment to let it go.

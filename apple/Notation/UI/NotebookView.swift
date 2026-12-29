@@ -300,8 +300,10 @@ struct NotebookView: View {
         .onAppear {
             AppActions.shared.opened(tools)
             thumbnails.isDrawing = { [weak canvas] in canvas?.canvas?.isDrawing == true }
+            #if DEBUG
             // Debug: `-showCoverEditor YES` shows the cover instead of the page.
             if UserDefaults.standard.bool(forKey: "showCoverEditor") { openCover() }
+            #endif
             if let found = session.found, let page = pages.firstIndex(where: { $0.id == found.pageID }) {
                 session.found = nil
                 // Before the canvas has scrolled there.
@@ -312,6 +314,7 @@ struct NotebookView: View {
                     searching = true
                 }
             }
+            #if DEBUG
             // Debug: `-showPalette YES` opens the floating palette (the simulator cannot squeeze), `-paletteAt x,y` where.
             if UserDefaults.standard.bool(forKey: "showPalette") {
                 let p = (UserDefaults.standard.string(forKey: "paletteAt") ?? "").split(separator: ",").compactMap { Double($0) }
@@ -467,6 +470,7 @@ struct NotebookView: View {
             }
             // Debug: `-sizePreview YES` shows the size preview.
             if UserDefaults.standard.bool(forKey: "sizePreview") { tools.adjustingSize = true }
+            #endif
         }
         .fileImporter(isPresented: $importingPDF, allowedContentTypes: [.pdf]) { result in
             switch result {
@@ -1455,12 +1459,14 @@ struct CanvasRepresentable: UIViewRepresentable {
         }
         tools.onFormat = { [weak canvas] in canvas?.format($0) ?? true }
         session.onExternalChange = { [weak canvas] in canvas?.documentChanged() }
+        #if DEBUG
         if UserDefaults.standard.bool(forKey: "selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak canvas] in canvas?.drawSelfTest() }
         }
         if UserDefaults.standard.bool(forKey: "testPencil") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak canvas] in canvas?.drawPencilTest() }
         }
+        #endif
         return canvas
     }
 

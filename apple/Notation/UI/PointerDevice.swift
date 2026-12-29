@@ -37,13 +37,15 @@ final class PointerDevice: ObservableObject {
     }
 
     private func update(_ reason: String) {
-        // Debug: `-testMouse YES` as if one were connected.
-        let now = isMac || !mice.isEmpty || lastUse != nil || UserDefaults.standard.bool(forKey: "testMouse")
+        var now = isMac || !mice.isEmpty || lastUse != nil
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "testMouse") { now = true }
         // Debug: `-logPointer YES` prints what the system says about mice.
         if UserDefaults.standard.bool(forKey: "logPointer") {
             print("pointer \(reason): listed \(GCMouse.mice().map { $0.vendorName ?? "?" }), known \(mice.count), used \(lastUse != nil) -> \(now)")
             fflush(stdout)
         }
+        #endif
         if now != isConnected { isConnected = now }
     }
 

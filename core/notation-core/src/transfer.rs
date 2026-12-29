@@ -31,6 +31,8 @@ pub fn merge_package(from: &Path, into: &Path) -> io::Result<()> {
         check(from, &partial)?;
         return fs::rename(&partial, into);
     }
+    // Check existing destination directories before writing through them.
+    files(into)?;
     let there = read_manifest(into)?;
     // Nor one in clear with one that is encrypted.
     if there.id != manifest.id || there.secure != manifest.secure {
@@ -144,7 +146,7 @@ pub(crate) fn join_logs(from: &[u8], into: &[u8]) -> io::Result<Option<Vec<u8>>>
 
 /// Whether everything in the package `from` is also in `into`.
 pub(crate) fn has_all(from: &Path, into: &Path) -> bool {
-    into.exists() && check(from, into).is_ok()
+    files(into).is_ok() && check(from, into).is_ok()
 }
 
 /// Ok if everything in `from` is in `into`.

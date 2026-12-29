@@ -62,7 +62,7 @@ struct LibraryFolder {
 
     /// Tests with a library of their own have a choice of their own too.
     private static func key(_ use: Use) -> String {
-        (use == .copy ? "notation.libraryCopy" : "notation.library") + (UserDefaults.standard.string(forKey: "testLibrary").map { ".test-\($0)" } ?? "")
+        (use == .copy ? "notation.libraryCopy" : "notation.library") + (testLibraryName.map { ".test-\($0)" } ?? "")
     }
 
     static var saved: LibraryFolder? { saved(.library) }

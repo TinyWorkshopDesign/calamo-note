@@ -237,7 +237,9 @@ struct TextOptions: View {
         .accessibilityLabel("Font")
         .accessibilityValue(look.style.font.name)
         // Debug: `-showFonts YES` opens the list.
+        #if DEBUG
         .onAppear { if UserDefaults.standard.bool(forKey: "showFonts") { choosingFont = true } }
+        #endif
     }
 
     private var colorButton: some View {
@@ -258,7 +260,9 @@ struct TextOptions: View {
         }
         .accessibilityLabel("Text Color")
         // Debug: `-showColors YES` opens them.
+        #if DEBUG
         .onAppear { if UserDefaults.standard.bool(forKey: "showColors") { choosingColor = true } }
+        #endif
     }
 }
 
