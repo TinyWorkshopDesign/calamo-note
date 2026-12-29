@@ -99,7 +99,8 @@ actor HandwritingReader {
     private func last(_ page: String, of notebook: String) -> PageWriting? {
         let key = "\(notebook)/\(page)" as NSString
         if let k = known.object(forKey: key) { return k.writing }
-        guard let data = try? Data(contentsOf: Self.file(page, of: notebook)),
+        guard let url = Self.file(page, of: notebook),
+              let data = try? Data(contentsOf: url),
               let writing = try? JSONDecoder().decode(PageWriting.self, from: data) else { return nil }
         known.setObject(Known(writing), forKey: key)
         return writing
@@ -119,8 +120,7 @@ actor HandwritingReader {
         known.setObject(Known(writing), forKey: "\(notebook)/\(page.id)" as NSString)
         // Text of secure notebooks stays in memory, until they are locked.
         if isSecure { return writing }
-        let file = Self.file(page.id, of: notebook)
-        if let data = try? JSONEncoder().encode(writing) {
+        if let file = Self.file(page.id, of: notebook), let data = try? JSONEncoder().encode(writing) {
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: file, options: .atomic)
         }
@@ -133,7 +133,7 @@ actor HandwritingReader {
             opened = (try? CoreNotebook.open(at: package, device: Thumbnails.readerDevice)).map { (package, $0) }
         }
         guard let core = opened?.core, let now = core.info.pages.first(where: { $0.id == page.id }) else { return nil }
-        return await read(now, lines: core.inkLines(now.id), of: core.info.id)
+        return await read(now, lines: core.inkLines(now.id), of: core.info.id, isSecure: Core.isSecure(package))
     }
 
     /// Forgets what is only in memory.
@@ -144,16 +144,28 @@ actor HandwritingReader {
 
     // MARK: - Files
 
-    private static func directory(_ notebook: String) -> URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("handwriting-1", isDirectory: true)
-            .appendingPathComponent(notebook.replacingOccurrences(of: "/", with: "-"), isDirectory: true)
+    private static func isValidName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\") && !name.contains("\0")
     }
 
-    private static func file(_ page: String, of notebook: String) -> URL { directory(notebook).appendingPathComponent("\(page).json") }
+    private static func directory(_ notebook: String) -> URL? {
+        let safe = notebook.replacingOccurrences(of: "/", with: "-")
+        guard isValidName(safe) else { return nil }
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("handwriting-1", isDirectory: true)
+            .appendingPathComponent(safe, isDirectory: true)
+    }
+
+    private static func file(_ page: String, of notebook: String) -> URL? {
+        guard isValidName(page), let dir = directory(notebook) else { return nil }
+        return dir.appendingPathComponent("\(page).json")
+    }
 
     /// Forgets the text of a deleted notebook.
-    static func forget(notebook: String) { try? FileManager.default.removeItem(at: directory(notebook)) }
+    static func forget(notebook: String) {
+        guard let dir = directory(notebook) else { return }
+        try? FileManager.default.removeItem(at: dir)
+    }
 
     // MARK: - Recognition
 

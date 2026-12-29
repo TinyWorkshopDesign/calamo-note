@@ -207,10 +207,11 @@ fn scrambled(id: &str) -> String {
 
 /// A version 4 UUID, as the ids of notebooks are.
 pub fn uuid() -> String {
-    let mut h = random_hex(16).to_uppercase().into_bytes();
-    h[12] = b'4';
-    h[16] = b"89AB"[(h[16] % 4) as usize];
-    let h = String::from_utf8(h).unwrap();
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).expect("random numbers");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|v| format!("{v:02X}")).collect();
     [&h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]].join("-")
 }
 
@@ -268,7 +269,24 @@ impl Config {
             return Ok(());
         }
         let (new, path) = (self.dir.join("settings.json.new"), self.dir.join("settings.json"));
-        fs::write(&new, serde_json::to_vec_pretty(&self.settings)?)?;
+        let bytes = serde_json::to_vec_pretty(&self.settings)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        use std::io::Write;
+        let mut file = options.open(&new)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
         fs::rename(&new, &path)?;
         self.saved = self.settings.clone();
         Ok(())
@@ -311,6 +329,12 @@ mod tests {
         c.settings.list.pages.insert("book".into(), "page".into());
         c.settings.tools.sepia = true;
         c.save().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.join("settings.json")).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         assert!(Config::open(Some(dir.clone())).is_err(), "one at a time");
         drop(c);
         let c = Config::open(Some(dir.clone())).unwrap();

@@ -232,6 +232,11 @@ pub fn plan(main: &Path, copy: &Path, state_file: &Path, now: u64) -> io::Result
 /// Brings to the other folder what a notebook has in the main one. True if there is also
 /// something to bring back, with `merge_package`.
 pub fn bring(main: &Path, copy: &Path, name: &str) -> io::Result<bool> {
+    let mut parts = Path::new(name).components();
+    match (parts.next(), parts.next()) {
+        (Some(std::path::Component::Normal(_)), None) if !name.starts_with('.') => {}
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid package name")),
+    }
     let (a, b) = (main.join(name), copy.join(name));
     if a.exists() {
         merge_package(&a, &b)?;

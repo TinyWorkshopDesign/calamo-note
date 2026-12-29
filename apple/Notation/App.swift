@@ -179,6 +179,7 @@ struct RootView: View {
         } message: {
             Text(openError ?? "")
         }
+        #if DEBUG
         .task { await testSizes() }
         .task {
             #if targetEnvironment(macCatalyst)
@@ -272,8 +273,10 @@ struct RootView: View {
                 open(url)
             }
         }
+        #endif
     }
 
+    #if DEBUG
     #if targetEnvironment(macCatalyst)
     /// The service has no launch arguments of ours: it finds the test library in the preferences.
     private func testService() async {
@@ -324,6 +327,7 @@ struct RootView: View {
             window.rootViewController?.presentedViewController?.additionalSafeAreaInsets = edge
         }
     }
+    #endif
 
     private var browser: some View {
         NavigationSplitView(columnVisibility: Binding(get: { showsSidebar ? .all : .detailOnly }, set: { showsSidebar = $0 != .detailOnly }),
@@ -400,6 +404,7 @@ struct RootView: View {
     /// Shows a folder ("" = the main list).
     private func show(_ folder: String) { show(folder.isEmpty ? .main : .folder(folder)) }
 
+    #if DEBUG
     /// See the launch arguments.
     private func testSecure(_ password: String, _ list: [NotebookSummary]) async {
         let d = UserDefaults.standard
@@ -466,6 +471,7 @@ struct RootView: View {
         }
         show(folder)
     }
+    #endif
 
     // MARK: - Files opened from Finder, Files and other apps
 

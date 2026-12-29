@@ -17,9 +17,11 @@ final class OpenedFile {
 
     deinit {
         if isScoped { url.stopAccessingSecurityScopedResource() }
-        // Some apps hand over a copy, which nobody else removes.
-        let folder = url.deletingLastPathComponent()
-        if folder.lastPathComponent.hasSuffix("Inbox"), folder.resolvingSymlinksInPath().path.hasPrefix(URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path) {
+        // Some apps hand over a copy inside the app's own Documents/Inbox directory.
+        let folder = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let inbox = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Inbox", isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+        if let inbox, folder == inbox {
             try? FileManager.default.removeItem(at: url)
         }
     }
