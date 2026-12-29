@@ -413,7 +413,9 @@ main folder has no notebooks at all.
 Secure notebooks are brought as they are, encrypted: no key is needed. The notebook that
 one was made of (`replaces` in its manifest) does not wait for an hour, and does not come
 back: it is removed from the other folder as soon as both have the new one, with every
-operation and document of the old, by their numbers and names. Made secure in the other
+operation and document of the old. The bridge checks operation digests per device
+and number and compares the decrypted document bytes. When locked, verification
+and cleanup wait for unlock. A plaintext original may remain on disk until then. Made secure in the other
 folder, the old one is taken out of the main one too. If something was written in the old
 one since, with a number higher than in `last`, it is a notebook like any other. Those made
 secure by versions that did not write `replaces` wait for the hour.
@@ -484,7 +486,7 @@ tag. The additional data given for each is not stored, and binds it to its place
 | Field | Meaning |
 | --- | --- |
 | `revision` | when the password was set, milliseconds since 1970, always greater than the one before |
-| `kdf` | Argon2id (version 0x13), `memory` in KiB; makes a key of 32 bytes of the password, in UTF-8 and Unicode normalization form C. Readers refuse more than 1 GiB, 16 passes or 16 lanes |
+| `kdf` | Argon2id (version 0x13), `memory` in KiB; makes a key of 32 bytes of the password, in UTF-8 and Unicode normalization form C. Readers refuse more than 256 MiB, 8 passes or 8 lanes |
 | `vaultKey` | key of the vault sealed with the key made of the password; additional data `notation-vault:<vault>` |
 | `proof` | nothing, sealed with the key of the vault; additional data `notation-lock:<vault>:<revision>:<name>:<memory>:<passes>:<lanes>:<salt>:<vaultKey>` |
 | `notebookKey` | key of the notebook sealed with that of the vault; additional data `notation-notebook:<id>` |
@@ -495,7 +497,31 @@ or when it is next seen by a device where the vault is unlocked. Only a lock who
 `proof` is right is copied to others. Of two copies of a lock, for the same vault
 and with the same `notebookKey`, the one with the higher `revision` is kept.
 Whoever has an old copy of a notebook can still open that copy with the old
-password.
+password. The password change does not revoke a previously copied vault key.
+A saved lock and its old password can still give access to later edits encrypted
+under the same keys.
+
+### Offline key rotation
+
+Use the `rotate` tool for an independent set of keys. Stop editing and syncing,
+download all packages, and back up the library first. Use a new destination outside
+both synced folders. Build from the repository root:
+
+```sh
+export CARGO_TARGET_DIR="$HOME/.cache/build/notation/cargo"
+cargo build --locked --manifest-path core/Cargo.toml --example rotate
+```
+
+Pipe the current password and the new password from a password manager into
+`"$CARGO_TARGET_DIR/debug/examples/rotate" OUTPUT_DIR BOOK1.notation BOOK2.notation`.
+Supply each password as one NFC-normalized UTF-8 line. Never pass passwords
+as command arguments. Include all the secure notebooks of one vault in a run.
+The tool creates a new vault and new notebook IDs and keys. It checks each
+copy and prints the file mapping. It leaves the source packages untouched.
+If it stops early, keep the originals and retry with a new output directory.
+Open the copies with the new password, check the contents, and move only the
+verified copies into use on all devices. Edits to the originals still use the
+old keys. Old backups retain their original protection.
 
 ### Without the password
 
@@ -538,3 +564,11 @@ the package, such as `assets/<uuid>.pdf`.
 A notebook becomes secure, or stops being so, as a new package with a new id; the
 old one is removed once the new one has been read and compared. A package with a
 `lock.json` whose manifest does not say `secure` is refused, not written in clear.
+
+
+### Log size limit
+
+Readers, appenders and log merges enforce a 128 MiB limit per device log.
+If a log exceeds the limit, preserve the entire package for recovery.
+The Linux bulk unlock tries up to eight notebook vaults per request plus
+the saved lock. Select an individual notebook to open another vault.

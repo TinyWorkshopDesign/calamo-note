@@ -3,7 +3,7 @@
 //! copies a sync service makes when it sees a conflict. See docs/file-format.md.
 
 use crate::recognized::RECOGNIZED_DIR;
-use crate::store::{read_manifest, replace, LOG_EXTENSION, MANIFEST_FILE, OPS_DIR};
+use crate::store::{log_bytes, read_manifest, replace, LOG_EXTENSION, MANIFEST_FILE, OPS_DIR};
 use crate::vault::{is_newer_lock, LOCK_FILE};
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -99,7 +99,7 @@ fn add(from: &Path, into: &Path) -> io::Result<()> {
         if !dest.exists() {
             replace(&dest, &mut open_regular(&source)?)?;
         } else if is_log(&path) {
-            if let Some(joined) = join_logs(&fs::read(&source)?, &fs::read(&dest)?)? {
+            if let Some(joined) = join_logs(&log_bytes(&source)?, &log_bytes(&dest)?)? {
                 replace(&dest, &mut joined.as_slice())?;
             }
         } else if path == Path::new(LOCK_FILE) && is_newer_lock(&source, &dest) {
@@ -136,7 +136,9 @@ pub(crate) fn join_logs(from: &[u8], into: &[u8]) -> io::Result<Option<Vec<u8>>>
     if missing.iter().filter_map(|l| lamport(l)).any(|n| numbers.contains(&n)) {
         return Err(refused("the two copies of this notebook were changed separately on this device"));
     }
-    let mut out = Vec::with_capacity(from.len() + into.len());
+    let size: usize = old.iter().chain(&missing).map(|line| line.len() + 1).sum();
+    if size as u64 > crate::store::MAX_LOG_BYTES { return Err(refused("merged log exceeds 128 MiB")); }
+    let mut out = Vec::with_capacity(size);
     for line in old.into_iter().chain(missing) {
         out.extend_from_slice(line);
         out.push(b'\n');
@@ -154,7 +156,7 @@ fn check(from: &Path, into: &Path) -> io::Result<()> {
     for path in files(from)? {
         let (a, b) = (from.join(&path), into.join(&path));
         let complete = if is_log(&path) {
-            join_logs(&fs::read(a)?, &fs::read(b)?)?.is_none()
+            join_logs(&log_bytes(&a)?, &log_bytes(&b)?)?.is_none()
         } else if path == Path::new(LOCK_FILE) {
             // The password can have been changed in one of the two.
             !is_newer_lock(&a, &b)

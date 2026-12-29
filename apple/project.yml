@@ -107,7 +107,8 @@ targets:
         CURRENT_PROJECT_VERSION: "2"
         ARCHS: arm64
         CODE_SIGN_STYLE: Automatic
-        CODE_SIGN_ENTITLEMENTS: Notation/Notation-Mac.entitlements
+        NOTATION_MAC_ENTITLEMENTS: Notation-Mac
+        CODE_SIGN_ENTITLEMENTS: Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements
         SKIP_INSTALL: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../core/notation-ffi/include
         LIBRARY_SEARCH_PATHS: $(NOTATION_BUILD_DIR)/lib/macosx

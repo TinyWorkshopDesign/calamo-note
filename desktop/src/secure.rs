@@ -103,9 +103,13 @@ pub fn unlock(library: &Library, known: Option<&KnownVault>, one: Option<&Path>,
     }
     // That of a notebook counts more: the password can have been changed elsewhere.
     let lock = kept(library, known).filter(|k| one.is_none() && !doors.contains_key(&k.id)).map(|k| k.lock.clone());
+    // Bound a bulk request. A specific notebook always selects its own vault.
+    let mut doors: Vec<_> = doors.into_iter().collect();
+    doors.sort_by(|(a, _), (b, _)| a.cmp(b));
+    doors.truncate(8);
     let password = normal(password);
     move || {
-        let opened = doors.values().filter(|(_, dir)| vault::unlock(dir, &password).is_ok()).count();
+        let opened = doors.iter().filter(|(_, (_, dir))| vault::unlock(dir, &password).is_ok()).count();
         let by_lock = lock.is_some_and(|l| vault::unlock_with(&l, &password).is_ok());
         Done::Unlocked(opened > 0 || by_lock)
     }

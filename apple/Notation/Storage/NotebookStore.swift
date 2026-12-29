@@ -451,7 +451,9 @@ final class NotebookStore: ObservableObject {
                         await HandwritingReader.shared.closeNotebook()
                     }
                 }
-                if complete, testLibraryName == nil {
+                // An unreadable package can regenerate its cache later. It must not
+                // keep plaintext from a different, newly protected notebook on disk.
+                if testLibraryName == nil {
                     let visible = result + deleted.filter { !$0.isSecure }
                     Task.detached(priority: .utility) {
                         let ids = Set(visible.map { $0.info.id.replacingOccurrences(of: "/", with: "-") })
@@ -992,7 +994,7 @@ final class NotebookStore: ObservableObject {
 
     /// Removes the packages, for good.
     func remove(_ items: [NotebookSummary]) {
-        items.forEach(removePackage)
+        items.forEach { removePackage($0) }
         refresh()
     }
 
@@ -1036,22 +1038,24 @@ final class NotebookStore: ObservableObject {
         return logs.allSatisfy { log in log.pathExtension == "jsonl" && (status(log) ?? whole) == .current }
     }
 
-    private func removePackage(_ notebook: NotebookSummary) {
+    @discardableResult
+    private func removePackage(_ notebook: NotebookSummary, expectedLogs: String? = nil) -> Bool {
         var error: NSError?
         NSFileCoordinator().coordinate(writingItemAt: notebook.url, options: .forDeleting, error: &error) { url in
+            if let expectedLogs, LibraryWatch.logs(in: url.appendingPathComponent("ops", isDirectory: true)) != expectedLogs { return }
             do { try FileManager.default.removeItem(at: url) } catch { self.lastError = error.localizedDescription }
         }
         if let error { lastError = error.localizedDescription }
-        if !FileManager.default.fileExists(atPath: notebook.url.path) {
-            for asset in Set(notebook.info.pages.compactMap(\.background?.asset)) {
-                ScanReader.forget(asset: asset)
-            }
-            HandwritingReader.forget(notebook: notebook.info.id)
-            Task { await DocumentIndex.shared.forgetMemory() }
+        guard error == nil, !FileManager.default.fileExists(atPath: notebook.url.path) else { return false }
+        for asset in Set(notebook.info.pages.compactMap(\.background?.asset)) {
+            ScanReader.forget(asset: asset)
         }
+        HandwritingReader.forget(notebook: notebook.info.id)
+        Task { await DocumentIndex.shared.forgetMemory() }
         deleted.removeAll { $0.url == notebook.url }
         secure.removeAll { $0.url == notebook.url }
         locked.removeAll { $0.url == notebook.url }
+        return true
     }
 
     // MARK: - Secure notebooks
@@ -1271,12 +1275,10 @@ final class NotebookStore: ObservableObject {
             do {
                 guard Self.isDownloaded(nb.url) else { throw CoreError(message: loc("“\(nb.title)” is still being downloaded. Try again in a moment.")) }
                 let copy = try await Task.detached(priority: .userInitiated) { try Self.convert(nb, in: root, how) }.value
-                guard LibraryWatch.logs(in: nb.url.appendingPathComponent("ops", isDirectory: true)) == copy.logs else {
-                    // Something came in meanwhile, and it is not in the copy.
-                    try? FileManager.default.removeItem(at: copy.url)
+                guard removePackage(nb, expectedLogs: copy.logs) else {
+                    // Keep both versions if the original changed or removal failed.
                     throw CoreError(message: loc("“\(nb.title)” was being changed by another device. Try again in a moment."))
                 }
-                removePackage(nb)
                 if isSecure { onProtected?(nb.info.id) }
                 notebooks.removeAll { $0.url == nb.url }
                 // In its place at once, with the padlock or without.

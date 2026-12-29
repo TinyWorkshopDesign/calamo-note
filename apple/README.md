@@ -209,6 +209,13 @@ delete.
   `LSBackgroundOnly`. Without it, macOS can give the service a second Dock icon
   when it starts processing text.
 
+  The signed app and helper share the data protection keychain. Use
+  `NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed` for both. The app migrates
+  the legacy bearer token after a successful keychain write. Without keychain
+  access the server stays off. Use an isolated Debug test library for unsigned
+  tests. Darwin notifications only wake the receiver. A changed revision in
+  the shared keychain authorizes the command and is consumed once per process.
+
   To try it, start the Debug service as a child of something else, with a library and a port of its own:
   `sh -c '…/Notation.app/Contents/MacOS/NotationSearch -testLibrary t -testPort 47899
   -notation.assist.server YES -notation.assist.key k; true'`, and give it a scan with Arabic
