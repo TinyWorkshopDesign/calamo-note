@@ -204,8 +204,8 @@ impl Kdf {
     }
 
     fn key(&self, password: &str) -> io::Result<Key> {
-        // A file from elsewhere must not take all the memory, or for ever.
-        if self.name != "argon2id" || self.memory > 1 << 20 || self.passes > 16 || self.lanes > 16 {
+        // A file from elsewhere must not exhaust memory (e.g. on mobile) or stall forever.
+        if self.name != "argon2id" || self.memory > 256 << 10 || self.passes > 8 || self.lanes > 8 {
             return Err(invalid("this lock is not supported"));
         }
         let params = Params::new(self.memory, self.passes, self.lanes, Some(KEY)).map_err(|e| invalid(&e.to_string()))?;
@@ -608,11 +608,11 @@ fn seal_asset(key: &Key, path: &str, source: &mut dyn Read, dest: &mut dyn Write
     Ok(())
 }
 
-fn open_asset(key: &Key, path: &str, sealed: &[u8]) -> Option<Vec<u8>> {
+fn open_asset(key: &Key, path: &str, sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let rest = sealed.strip_prefix(ASSET_MAGIC)?;
     let (prefix, rest) = rest.split_at_checked(16)?;
     let prefix: &[u8; 16] = prefix.try_into().ok()?;
-    let mut out = Vec::with_capacity(rest.len());
+    let mut out = Zeroizing::new(Vec::with_capacity(rest.len()));
     let count = rest.len().div_ceil(ASSET_CHUNK + TAG);
     for (n, part) in rest.chunks(ASSET_CHUNK + TAG).enumerate() {
         out.extend_from_slice(&key.decrypt(&chunk_nonce(prefix, n as u32, n + 1 == count), part, path)?);
@@ -626,9 +626,13 @@ pub fn read_asset(package: &Path, path: &str) -> io::Result<Vec<u8>> {
 }
 
 fn read_asset_with(package: &Path, path: &str, key: Option<&Key>) -> io::Result<Vec<u8>> {
-    let bytes = fs::read(asset_path(package, path)?)?;
+    let full = asset_path(package, path)?;
+    if !fs::symlink_metadata(&full)?.file_type().is_file() {
+        return Err(invalid("invalid document"));
+    }
+    let bytes = fs::read(full)?;
     match key {
-        Some(key) => open_asset(key, path, &bytes).ok_or_else(|| invalid("damaged document")),
+        Some(key) => open_asset(key, path, &bytes).map(|b| b.to_vec()).ok_or_else(|| invalid("damaged document")),
         None => Ok(bytes),
     }
 }
@@ -754,10 +758,15 @@ fn assets(package: &Path) -> io::Result<Vec<String>> {
     };
     let mut out = Vec::new();
     for entry in entries {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        if !name.starts_with('.') {
-            out.push(format!("{ASSETS_DIR}/{name}"));
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
         }
+        if !entry.file_type()?.is_file() {
+            return Err(invalid("symlinks and special files are not allowed in notebooks"));
+        }
+        out.push(format!("{ASSETS_DIR}/{name}"));
     }
     Ok(out)
 }

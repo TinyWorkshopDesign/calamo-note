@@ -60,7 +60,8 @@ actor DocumentIndex {
     /// Text of every page of a document; nil if it is not there (not downloaded yet).
     /// A document being read is finished even if the search is cancelled.
     private func pages(package: URL, asset: String) async -> Pages? {
-        let path = package.appendingPathComponent(asset).path
+        guard let url = PdfAssets.assetURL(asset, in: package) else { return nil }
+        let path = url.path
         let key = path as NSString
         if let known = documents.object(forKey: key) { return known }
         let task = reading[path] ?? Task.detached(priority: .userInitiated) { Self.read(package: package, asset: asset) }
@@ -74,7 +75,7 @@ actor DocumentIndex {
 
     private static func read(package: URL, asset: String) -> Pages? {
         guard let identity = Core.identify(package), identity.vault == nil else { return nil }
-        let url = package.appendingPathComponent(asset)
+        guard let url = PdfAssets.assetURL(asset, in: package) else { return nil }
         guard var doc = PDFDocument(url: url) else { return nil }
         var texts: [String] = []
         for i in 0..<doc.pageCount {

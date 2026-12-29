@@ -96,3 +96,18 @@ fn what_can_not_be_joined_is_refused() {
     }
     assert!(merge_package(&a, &d).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn symlinks_in_a_package_are_refused() {
+    use std::os::unix::fs::symlink;
+    let root = temp_dir("symlink");
+    let secret = root.join("secret.txt");
+    fs::write(&secret, "top secret").unwrap();
+    let (a, b) = (root.join("a.notation"), root.join("b.notation"));
+    Notebook::create(&a, "mac", "id", "First", PageTemplate::Lined).unwrap().flush().unwrap();
+    fs::create_dir_all(a.join("assets")).unwrap();
+    symlink(&secret, a.join("assets/leak.pdf")).unwrap();
+    assert!(merge_package(&a, &b).is_err());
+    assert!(!b.exists());
+}

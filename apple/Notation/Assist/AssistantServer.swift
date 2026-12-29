@@ -11,8 +11,12 @@ import Security
 @MainActor
 final class AssistantServer: ObservableObject {
     static let shared = AssistantServer()
+    #if DEBUG
     /// Tests can have another one: `-testPort <n>`.
     static let port = UInt16(exactly: UserDefaults.standard.integer(forKey: "testPort")).flatMap { $0 == 0 ? nil : $0 } ?? 47_811
+    #else
+    static let port: UInt16 = 47_811
+    #endif
     static var address: String { "http://127.0.0.1:\(port)/mcp" }
 
     enum State: Equatable {
@@ -77,10 +81,16 @@ final class AssistantServer: ObservableObject {
                 }
             }
             new.newConnectionHandler = { connection in
-                MainActor.assumeIsolated { HTTPConnection(connection) {
-                    defer { self.answered() }
-                    return await self.answer($0)
-                }.start() }
+                MainActor.assumeIsolated {
+                    guard HTTPConnection.activeCount < HTTPConnection.maxConnections else {
+                        connection.cancel()
+                        return
+                    }
+                    HTTPConnection(connection) {
+                        defer { self.answered() }
+                        return await self.answer($0)
+                    }.start()
+                }
             }
             listener = new
             new.start(queue: .main)
@@ -324,36 +334,53 @@ struct HTTPResponse {
 /// One request and its answer.
 @MainActor
 private final class HTTPConnection {
+    static let maxConnections = 32
+    private(set) static var activeCount = 0
     private static let mostHead = 32 << 10
     private static let mostBody = 4 << 20
     private let connection: NWConnection
     private let answer: (HTTPRequest) async -> HTTPResponse
     private var received = Data()
-    private var isAnswered = false
+    private var isClosed = false
+    private var timeout: DispatchWorkItem?
 
     init(_ connection: NWConnection, answer: @escaping (HTTPRequest) async -> HTTPResponse) {
         (self.connection, self.answer) = (connection, answer)
     }
 
     func start() {
+        Self.activeCount += 1
         connection.start(queue: .main)
         receive()
-        // One that asks nothing is not waited for. Each step keeps this alive.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if !self.isAnswered { self.connection.cancel() } }
+        // One that asks nothing is not waited for. Cancel once answered so `self` is released.
+        let work = DispatchWorkItem { [weak self] in self?.close() }
+        timeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+    }
+
+    private func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        timeout?.cancel()
+        timeout = nil
+        Self.activeCount = max(0, Self.activeCount - 1)
+        connection.cancel()
     }
 
     private func receive() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 << 10) { data, _, isLast, error in
             MainActor.assumeIsolated {
+                guard !self.isClosed else { return }
                 if let data { self.received += data }
                 if let done = self.parse() {
-                    self.isAnswered = true
+                    self.timeout?.cancel()
+                    self.timeout = nil
                     switch done {
                     case .success(let request): Task { self.send(await self.answer(request)) }
                     case .failure(let status): self.send(HTTPResponse(status: status.code))
                     }
                 } else if isLast || error != nil {
-                    self.connection.cancel()
+                    self.close()
                 } else {
                     self.receive()
                 }
@@ -368,12 +395,14 @@ private final class HTTPConnection {
         guard let end = received.range(of: Data("\r\n\r\n".utf8)) else { return received.count > Self.mostHead ? .failure(Status(code: 413)) : nil }
         guard let head = String(data: received[..<end.lowerBound], encoding: .utf8) else { return .failure(Status(code: 400)) }
         var lines = head.components(separatedBy: "\r\n")
-        let first = lines.removeFirst().split(separator: " ")
-        guard first.count == 3 else { return .failure(Status(code: 400)) }
+        let first = lines.removeFirst().split(separator: " ", omittingEmptySubsequences: false)
+        guard first.count == 3, first[2] == "HTTP/1.1" || first[2] == "HTTP/1.0" else { return .failure(Status(code: 400)) }
         var headers: [String: String] = [:]
         for line in lines {
             guard let colon = line.firstIndex(of: ":") else { return .failure(Status(code: 400)) }
-            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            let name = line[..<colon].lowercased()
+            guard !name.isEmpty, headers[name] == nil else { return .failure(Status(code: 400)) }
+            headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
         if headers["transfer-encoding"] != nil { return .failure(Status(code: 411)) }
         guard let length = Int(headers["content-length"] ?? "0"), length >= 0 else { return .failure(Status(code: 400)) }
@@ -385,7 +414,9 @@ private final class HTTPConnection {
     }
 
     private func send(_ response: HTTPResponse) {
-        connection.send(content: response.data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in self.connection.cancel() })
+        connection.send(content: response.data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+            MainActor.assumeIsolated { self.close() }
+        })
     }
 }
 #endif

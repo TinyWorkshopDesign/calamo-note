@@ -158,7 +158,9 @@ final class NotebookStore: ObservableObject {
     private func findOwn(ubiquity: URL?) {
         let fm = FileManager.default
         // Debug: `-testLibrary <name>` keeps the user's notebooks out of tests.
-        if let name = UserDefaults.standard.string(forKey: "testLibrary") {
+        #if DEBUG
+        if let name = UserDefaults.standard.string(forKey: "testLibrary"),
+           !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) {
             ownRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-\(name)", isDirectory: true)
         } else if let ubiquity {
             ownRoot = ubiquity.appendingPathComponent("Documents", isDirectory: true)
@@ -166,6 +168,14 @@ final class NotebookStore: ObservableObject {
         } else {
             ownRoot = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         }
+        #else
+        if let ubiquity {
+            ownRoot = ubiquity.appendingPathComponent("Documents", isDirectory: true)
+            ownLocation = .iCloud
+        } else {
+            ownRoot = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        }
+        #endif
         if let ownRoot { try? fm.createDirectory(at: ownRoot, withIntermediateDirectories: true) }
     }
 

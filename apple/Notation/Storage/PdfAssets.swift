@@ -67,14 +67,31 @@ enum PdfAssets {
         try FileManager.default.copyItem(at: source, to: dest)
     }
 
+    /// Validated URL for an asset strictly inside `<package>/assets/`, rejecting
+    /// traversal components and symlinks.
+    static func assetURL(_ path: String, in package: URL) -> URL? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0] == directory else { return nil }
+        let name = String(parts[1])
+        guard !name.isEmpty, name != ".", name != "..", !name.hasPrefix("."), !name.contains("\\"), !name.contains("\0") else { return nil }
+        let base = package.appendingPathComponent(directory, isDirectory: true).standardizedFileURL
+        let url = base.appendingPathComponent(name, isDirectory: false).standardizedFileURL
+        guard url.deletingLastPathComponent() == base else { return nil }
+        if (try? base.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return nil }
+        if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return nil }
+        return url
+    }
+
     /// A document of a package, read from its file, or from memory if it is secure.
     static func open<Document>(_ path: String, in package: URL, file: (URL) -> Document?, data: (Data) -> Document?) -> Document? {
-        Core.isSecure(package) ? Core.document(path, in: package).flatMap(data) : file(package.appendingPathComponent(path))
+        if Core.isSecure(package) { return Core.document(path, in: package).flatMap(data) }
+        return assetURL(path, in: package).flatMap(file)
     }
 
     /// Removes an imported file that no page refers to (the import was abandoned).
     static func discard(_ imported: Imported, in package: URL) {
-        try? FileManager.default.removeItem(at: package.appendingPathComponent(imported.path))
+        guard let url = assetURL(imported.path, in: package) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     private static func pageSizes(of url: URL) throws -> [CGSize] {
@@ -116,7 +133,7 @@ enum PdfAssets {
     static func closeAll() { cache.removeAllObjects() }
 
     private static func document(_ path: String, in package: URL) -> CGPDFDocument? {
-        let url = package.appendingPathComponent(path)
+        guard let url = assetURL(path, in: package) else { return nil }
         let key = url.path as NSString
         if let d = cache.object(forKey: key) { return d }
         let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])

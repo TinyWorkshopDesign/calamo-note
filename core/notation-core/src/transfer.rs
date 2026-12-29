@@ -49,6 +49,8 @@ fn same_place(a: &Path, b: &Path) -> bool {
 }
 
 /// Relative paths of the files in a package, without those of the system.
+/// Symlinks and non-regular entries are refused so an imported package cannot
+/// copy files from outside itself.
 pub(crate) fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     fn visit(dir: &Path, at: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
         for entry in fs::read_dir(dir.join(at))? {
@@ -56,8 +58,18 @@ pub(crate) fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
             if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                return Err(refused("symlinks are not allowed in notebooks"));
+            }
             let path = at.join(entry.file_name());
-            if entry.file_type()?.is_dir() { visit(dir, &path, out)? } else { out.push(path) }
+            if kind.is_dir() {
+                visit(dir, &path, out)?
+            } else if kind.is_file() {
+                out.push(path)
+            } else {
+                return Err(refused("unsupported file type in notebook"));
+            }
         }
         Ok(())
     }
@@ -72,17 +84,24 @@ fn is_log(path: &Path) -> bool {
     path.parent().is_some_and(|d| d == Path::new(OPS_DIR) || d == Path::new(RECOGNIZED_DIR)) && path.extension().is_some_and(|e| e == LOG_EXTENSION)
 }
 
+fn open_regular(path: &Path) -> io::Result<File> {
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(refused("symlinks and special files are not allowed in notebooks"));
+    }
+    File::open(path)
+}
+
 fn add(from: &Path, into: &Path) -> io::Result<()> {
     for path in files(from)? {
         let (source, dest) = (from.join(&path), into.join(&path));
         if !dest.exists() {
-            replace(&dest, &mut File::open(&source)?)?;
+            replace(&dest, &mut open_regular(&source)?)?;
         } else if is_log(&path) {
             if let Some(joined) = join_logs(&fs::read(&source)?, &fs::read(&dest)?)? {
                 replace(&dest, &mut joined.as_slice())?;
             }
         } else if path == Path::new(LOCK_FILE) && is_newer_lock(&source, &dest) {
-            replace(&dest, &mut File::open(&source)?)?;
+            replace(&dest, &mut open_regular(&source)?)?;
         }
     }
     Ok(())
@@ -149,7 +168,7 @@ fn check(from: &Path, into: &Path) -> io::Result<()> {
 
 /// Documents can be large: compared a part at a time.
 fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
-    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    let (mut a, mut b) = (open_regular(a)?, open_regular(b)?);
     if a.metadata()?.len() != b.metadata()?.len() {
         return Ok(false);
     }
