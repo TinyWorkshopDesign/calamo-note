@@ -122,10 +122,23 @@ pub(crate) fn log_files(ops_dir: &Path) -> io::Result<BTreeMap<String, Vec<PathB
     Ok(out)
 }
 
+pub(crate) const MAX_LOG_BYTES: u64 = 128 << 20;
+
+/// Bound allocation even if a sync provider grows the file during the read.
+pub(crate) fn log_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    let file = File::open(path)?;
+    let too_large = || io::Error::new(io::ErrorKind::InvalidData, "log exceeds 128 MiB");
+    if file.metadata()?.len() > MAX_LOG_BYTES { return Err(too_large()); }
+    let mut bytes = Vec::new();
+    file.take(MAX_LOG_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_LOG_BYTES { return Err(too_large()); }
+    Ok(bytes)
+}
+
 /// A log that was listed a moment ago; None if it was taken away meanwhile, as when a
 /// sync service puts a new version in its place.
 pub(crate) fn read_log(path: &Path) -> io::Result<Option<String>> {
-    match fs::read(path) {
+    match log_bytes(path) {
         Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -251,6 +264,9 @@ pub(crate) fn append_lines(dir: &Path, device: &str, lines: &str) -> io::Result<
     }
     // In one write, also the end of a line cut short.
     let start = if last[0] == b'\n' { "" } else { "\n" };
+    if len.saturating_add((start.len() + lines.len()) as u64) > MAX_LOG_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "log exceeds 128 MiB"));
+    }
     f.write_all(format!("{start}{lines}").as_bytes())?;
     f.sync_data()
 }
@@ -292,6 +308,17 @@ pub fn write_atomic(dest: &Path, write: impl FnOnce(&mut File) -> io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_logs_are_rejected_before_allocation() {
+        let path = std::env::temp_dir().join(format!("notation-large-log-{}", std::process::id()));
+        let f = std::fs::File::create_new(&path).unwrap();
+        f.set_len((128 << 20) + 1).unwrap();
+        drop(f);
+        let result = super::read_log(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+    }
 
     #[test]
     fn failed_write_preserves_the_previous_export() {

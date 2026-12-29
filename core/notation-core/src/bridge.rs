@@ -7,14 +7,14 @@
 //! clear in either folder (`is_replaced`).
 
 use crate::library::LIBRARY_DIR;
-use crate::store::{device_of_log, log_files, read_log, read_manifest, replace, Manifest, Replaced, ASSETS_DIR, OPS_DIR, PACKAGE_EXTENSION};
+use crate::store::{device_of_log, log_bytes, read_manifest, replace, Manifest, Replaced, PACKAGE_EXTENSION};
 use crate::transfer::{self, files, join_logs, merge_package};
 use crate::vault::LOCK_FILE;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// A notebook has to be missing from the main folder this long: services take folders
 /// away and bring them back, one notebook at a time, when an account or a disk changes.
@@ -95,32 +95,16 @@ fn arrived(package: &Path) -> Option<Manifest> {
     read_manifest(package).ok().filter(|m| m.secure == package.join(LOCK_FILE).exists())
 }
 
-/// The numbers of the operations in the logs of a notebook, which can be read also if it
-/// is encrypted. None if there is something else in them.
-fn numbers(package: &Path) -> Option<BTreeMap<String, BTreeSet<u64>>> {
-    let mut out: BTreeMap<String, BTreeSet<u64>> = BTreeMap::new();
-    for (device, files) in log_files(&package.join(OPS_DIR)).ok()? {
-        let numbers = out.entry(device).or_default();
-        for path in files {
-            for line in read_log(&path).ok()??.lines().filter(|l| !l.is_empty()) {
-                numbers.insert(serde_json::from_str::<serde_json::Value>(line).ok()?.get("lamport")?.as_u64()?);
-            }
-        }
+/// Compare the actual contents on each side before scheduling removal.
+/// A locked vault cannot prove a conversion. Leave both versions alone until unlock.
+fn is_replaced(old: &Path, new: &Path, by: &Replaced) -> Option<bool> {
+    let (a, b) = (arrived(old)?, arrived(new)?);
+    if a.id != by.id || a.id == b.id || a.secure == b.secure || b.replaces.as_ref()?.id != a.id {
+        return Some(false);
     }
-    Some(out)
-}
-
-/// Whether all that is in the notebook `old` is in `new`, which was made of it: nothing
-/// was written in it since, and `new` is not still arriving.
-fn is_replaced(old: &Path, new: &Path, by: &Replaced) -> bool {
-    let (Some(before), Some(after)) = (numbers(old), numbers(new)) else { return false };
-    let has_logs = before.iter().all(|(device, numbers)| {
-        let last = by.last.get(device).copied().unwrap_or(0);
-        numbers.iter().all(|n| *n <= last && after.get(device).is_some_and(|a| a.contains(n)))
-    });
-    let assets = |package: &Path| -> Option<Vec<PathBuf>> { Some(files(package).ok()?.into_iter().filter(|p| p.starts_with(ASSETS_DIR)).collect()) };
-    let (Some(before), Some(after)) = (assets(old), assets(new)) else { return false };
-    has_logs && before.iter().all(|p| after.contains(p))
+    files(old).ok()?;
+    files(new).ok()?;
+    crate::vault::contains_original(old, &a, new, &b, by).ok()
 }
 
 fn save(state: &State, file: &Path) -> io::Result<()> {
@@ -161,8 +145,15 @@ pub fn plan(main: &Path, copy: &Path, state_file: &Path, now: u64) -> io::Result
         let (a, b) = (main.join(name), copy.join(name));
         let old = if here.contains(name) { &a } else { &b };
         if let Some((new, by)) = arrived(old).and_then(|m| made.get(&m.id)) {
-            let has = |root: &Path| arrived(&root.join(new)).is_some() && [(&a, &here), (&b, &there)].iter().all(|(old, all)| !all.contains(name) || is_replaced(old, &root.join(new), by));
-            let (in_main, in_copy) = (has(main), has(copy));
+            let has = |root: &Path| {
+                let target = root.join(new);
+                if arrived(&target).is_none() { return Some(false); }
+                for (original, all) in [(&a, &here), (&b, &there)] {
+                    if all.contains(name) && !is_replaced(original, &target, by)? { return Some(false); }
+                }
+                Some(true)
+            };
+            let (Some(in_main), Some(in_copy)) = (has(main), has(copy)) else { continue };
             if in_main && in_copy {
                 let list = if there.contains(name) { &mut plan.replaced } else { &mut plan.replaced_main };
                 list.push(name.clone());
@@ -170,6 +161,11 @@ pub fn plan(main: &Path, copy: &Path, state_file: &Path, now: u64) -> io::Result
             // In one only: the new one gets to the other folder first.
             if in_main || in_copy {
                 continue;
+            }
+            // A mismatched conversion must never fall through to timed deletion,
+            // even if the remaining original has exactly the last recorded size.
+            if !here.contains(name) {
+                state.known.remove(name);
             }
         }
         let changed = || Changed {
@@ -267,8 +263,8 @@ pub fn bring_library(from: &Path, into: &Path, only_look: bool) -> io::Result<bo
             continue;
         }
         let dest = into.join(&name);
-        let old = if dest.exists() { fs::read(&dest)? } else { Vec::new() };
-        if let Some(joined) = join_logs(&fs::read(from.join(&name))?, &old)? {
+        let old = if dest.exists() { log_bytes(&dest)? } else { Vec::new() };
+        if let Some(joined) = join_logs(&log_bytes(&from.join(&name))?, &old)? {
             added = true;
             if !only_look {
                 replace(&dest, &mut joined.as_slice())?;

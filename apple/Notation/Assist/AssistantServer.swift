@@ -31,14 +31,38 @@ final class AssistantServer: ObservableObject {
     private var listener: NWListener?
     private static let keyKey = "notation.assist.key"
 
-    private init() { key = UserDefaults.standard.string(forKey: Self.keyKey) ?? "" }
+    private static func loadKey() -> String {
+        #if DEBUG
+        if testLibraryName != nil { return UserDefaults.standard.string(forKey: keyKey) ?? "" }
+        #endif
+        if let saved = ServiceSecret.read(keyKey) {
+            UserDefaults.standard.removeObject(forKey: keyKey)
+            return saved
+        }
+        guard let old = UserDefaults.standard.string(forKey: keyKey), !old.isEmpty,
+              ServiceSecret.write(old, for: keyKey) else { return "" }
+        UserDefaults.standard.removeObject(forKey: keyKey)
+        return old
+    }
+
+    private init() { key = Self.loadKey() }
 
     /// Another key: programs that have the old one are kept out.
     func renewKey() {
         var bytes = [UInt8](repeating: 0, count: 24)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return }
-        key = bytes.map { String(format: "%02x", $0) }.joined()
-        UserDefaults.standard.set(key, forKey: Self.keyKey)
+        let next = bytes.map { String(format: "%02x", $0) }.joined()
+        if testLibraryName != nil {
+            UserDefaults.standard.set(next, forKey: Self.keyKey)
+        } else {
+            guard ServiceSecret.write(next, for: Self.keyKey) else {
+                stop()
+                state = .failed(loc("No key could be made."))
+                return
+            }
+            UserDefaults.standard.removeObject(forKey: Self.keyKey)
+        }
+        key = next
         if !isService { SearchService.Signal.settings.send() }
     }
 
@@ -49,7 +73,7 @@ final class AssistantServer: ObservableObject {
 
     /// In the service: the settings were changed in the app.
     func reload() {
-        key = UserDefaults.standard.string(forKey: Self.keyKey) ?? ""
+        key = Self.loadKey()
         update()
     }
 
@@ -57,14 +81,18 @@ final class AssistantServer: ObservableObject {
     func update() {
         let isWanted = UserDefaults.standard.bool(forKey: Assistant.serverKey)
         // Made by the app, that shows it.
-        if isWanted, key.isEmpty { renewKey() }
+        if isWanted, key.isEmpty, !isService { renewKey() }
         if !isService { SearchService.Signal.settings.send() }
         guard isWanted, isService || !SearchService.shared.isOn else { return stop() }
+        guard !key.isEmpty else {
+            stop()
+            state = .failed(loc("No key could be made."))
+            return
+        }
         guard listener == nil else { return }
-        guard !key.isEmpty else { return state = .failed(loc("No key could be made.")) }
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.port)!)
-        parameters.allowLocalEndpointReuse = true
+        parameters.allowLocalEndpointReuse = false
         do {
             let new = try NWListener(using: parameters)
             state = .starting
@@ -117,13 +145,18 @@ final class AssistantServer: ObservableObject {
         var data: [String: Any]?
     }
 
+    fileprivate func authorized(_ headers: [String: String]) -> Bool {
+        guard !key.isEmpty, let given = headers["authorization"] else { return false }
+        return Self.isSame(given, "Bearer \(key)")
+    }
+
     func answer(_ request: HTTPRequest) async -> HTTPResponse {
         // A web page must not reach it through the browser.
         let hosts = ["127.0.0.1:\(Self.port)", "localhost:\(Self.port)"]
         guard let host = request.headers["host"], hosts.contains(host.lowercased()),
               request.headers["origin"].map({ hosts.map { "http://" + $0 }.contains($0.lowercased()) }) ?? true else { return HTTPResponse(status: 403) }
         guard request.path == "/mcp" else { return HTTPResponse(status: 404) }
-        guard let given = request.headers["authorization"], Self.isSame(given, "Bearer \(key)") else {
+        guard authorized(request.headers) else {
             return HTTPResponse(status: 401, headers: ["WWW-Authenticate": "Bearer"])
         }
         guard request.method == "POST" else { return HTTPResponse(status: 405, headers: ["Allow": "POST"]) }
@@ -377,7 +410,8 @@ private final class HTTPConnection {
                     self.timeout = nil
                     switch done {
                     case .success(let request): Task { self.send(await self.answer(request)) }
-                    case .failure(let status): self.send(HTTPResponse(status: status.code))
+                    case .failure(let status):
+                        self.send(HTTPResponse(status: status.code, headers: status.code == 401 ? ["WWW-Authenticate": "Bearer"] : [:]))
                     }
                 } else if isLast || error != nil {
                     self.close()
@@ -393,10 +427,11 @@ private final class HTTPConnection {
     /// nil: there is more to come.
     private func parse() -> Result<HTTPRequest, Status>? {
         guard let end = received.range(of: Data("\r\n\r\n".utf8)) else { return received.count > Self.mostHead ? .failure(Status(code: 413)) : nil }
+        guard end.lowerBound <= Self.mostHead else { return .failure(Status(code: 413)) }
         guard let head = String(data: received[..<end.lowerBound], encoding: .utf8) else { return .failure(Status(code: 400)) }
         var lines = head.components(separatedBy: "\r\n")
         let first = lines.removeFirst().split(separator: " ", omittingEmptySubsequences: false)
-        guard first.count == 3, first[2] == "HTTP/1.1" || first[2] == "HTTP/1.0" else { return .failure(Status(code: 400)) }
+        guard first.count == 3, !first[1].isEmpty, first[2] == "HTTP/1.1" || first[2] == "HTTP/1.0" else { return .failure(Status(code: 400)) }
         var headers: [String: String] = [:]
         for line in lines {
             guard let colon = line.firstIndex(of: ":") else { return .failure(Status(code: 400)) }
@@ -407,6 +442,7 @@ private final class HTTPConnection {
         if headers["transfer-encoding"] != nil { return .failure(Status(code: 411)) }
         guard let length = Int(headers["content-length"] ?? "0"), length >= 0 else { return .failure(Status(code: 400)) }
         guard length <= Self.mostBody else { return .failure(Status(code: 413)) }
+        guard AssistantServer.shared.authorized(headers) else { return .failure(Status(code: 401)) }
         let body = received[end.upperBound...]
         guard body.count >= length else { return nil }
         let path = first[1].split(separator: "?", omittingEmptySubsequences: false)[0]
