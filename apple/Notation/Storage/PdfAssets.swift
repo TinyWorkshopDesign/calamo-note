@@ -42,7 +42,7 @@ enum PdfAssets {
         let accessing = source.startAccessingSecurityScopedResource()
         defer { if accessing { source.stopAccessingSecurityScopedResource() } }
         let path = "\(directory)/\(UUID().uuidString).pdf"
-        let dest = package.appendingPathComponent(path)
+        guard let dest = assetURL(path, in: package) else { throw CoreError(message: loc("The PDF could not be read.")) }
         var coordinationError: NSError?
         var result: Result<Imported, Error> = .failure(CoreError(message: loc("The PDF could not be read.")))
         NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges,
@@ -61,7 +61,7 @@ enum PdfAssets {
     /// Copies a file into a package, encrypted if it is a secure one.
     static func store(_ source: URL, as path: String, in package: URL) throws {
         if Core.isSecure(package) { return try Core.addDocument(source, as: path, to: package) }
-        let dest = package.appendingPathComponent(path)
+        guard let dest = assetURL(path, in: package) else { throw CoreError(message: loc("The PDF could not be read.")) }
         try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         // A clone when both are on the same volume: no data is copied.
         try FileManager.default.copyItem(at: source, to: dest)
@@ -74,11 +74,22 @@ enum PdfAssets {
         guard parts.count == 2, parts[0] == directory else { return nil }
         let name = String(parts[1])
         guard !name.isEmpty, name != ".", name != "..", !name.hasPrefix("."), !name.contains("\\"), !name.contains("\0") else { return nil }
-        let base = package.appendingPathComponent(directory, isDirectory: true).standardizedFileURL
-        let url = base.appendingPathComponent(name, isDirectory: false).standardizedFileURL
-        guard url.deletingLastPathComponent() == base else { return nil }
-        if (try? base.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return nil }
-        if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return nil }
+        // Standardizing a file URL can resolve the link before we inspect it.
+        // Missing components are allowed for a new import.
+        func accepts(_ item: URL, type: FileAttributeType) -> Bool {
+            do {
+                let attributes = try FileManager.default.attributesOfItem(atPath: item.path)
+                return attributes[.type] as? FileAttributeType == type
+            } catch CocoaError.fileReadNoSuchFile {
+                return true
+            } catch {
+                return false
+            }
+        }
+        let base = package.appendingPathComponent(directory, isDirectory: true)
+        let url = base.appendingPathComponent(name, isDirectory: false)
+        guard url.deletingLastPathComponent() == base,
+              accepts(base, type: .typeDirectory), accepts(url, type: .typeRegular) else { return nil }
         return url
     }
 

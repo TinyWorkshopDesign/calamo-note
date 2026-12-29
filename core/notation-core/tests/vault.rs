@@ -464,3 +464,24 @@ fn symlink_assets_and_excessive_kdf_memory_are_refused() {
     assert!(vault::unlock_with(&lock.to_string(), "pw").is_err());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_assets_directory_is_refused() {
+    use std::os::unix::fs::symlink;
+    let (_guard, dir) = start("linked-assets");
+    let plain = dir.join("plain.notation");
+    Notebook::create(&plain, "deviceA", "nb1", "Plain", PageTemplate::Lined).unwrap().flush().unwrap();
+    let outside = dir.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let source = outside.join("original.pdf");
+    fs::write(&source, "document").unwrap();
+    symlink(&outside, plain.join("assets")).unwrap();
+
+    assert!(vault::read_asset(&plain, "assets/original.pdf").is_err());
+    assert!(vault::add_asset(&plain, "assets/new.pdf", &source).is_err());
+    assert!(!outside.join("new.pdf").exists());
+    let id = vault::create("pw").unwrap();
+    assert!(vault::protect(&plain, &dir.join("sealed.notation"), "nb2", &id).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}

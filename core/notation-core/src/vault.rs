@@ -568,11 +568,23 @@ pub(crate) fn open_log(key: &Key, device: &str, log: &str) -> Zeroizing<String> 
 
 // MARK: - Documents
 
+/// The directory can be absent until the first import. Check it separately:
+/// metadata for a document alone would follow a link at the directory.
+fn asset_directory(package: &Path) -> io::Result<PathBuf> {
+    let dir = package.join(ASSETS_DIR);
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.is_dir() => Ok(dir),
+        Ok(_) => Err(invalid("invalid assets directory")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(dir),
+        Err(e) => Err(e),
+    }
+}
+
 /// Path of a document in a package; only names right inside `assets`.
 fn asset_path(package: &Path, path: &str) -> io::Result<PathBuf> {
     let mut parts = Path::new(path).components();
     match (parts.next(), parts.next(), parts.next()) {
-        (Some(Component::Normal(dir)), Some(Component::Normal(_)), None) if dir == ASSETS_DIR => Ok(package.join(path)),
+        (Some(Component::Normal(dir)), Some(Component::Normal(name)), None) if dir == ASSETS_DIR => Ok(asset_directory(package)?.join(name)),
         _ => Err(invalid("invalid document name")),
     }
 }
@@ -751,7 +763,7 @@ fn convert(from: &Path, into: &Path, id: &str, how: Target) -> io::Result<()> {
 }
 
 fn assets(package: &Path) -> io::Result<Vec<String>> {
-    let entries = match fs::read_dir(package.join(ASSETS_DIR)) {
+    let entries = match fs::read_dir(asset_directory(package)?) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),

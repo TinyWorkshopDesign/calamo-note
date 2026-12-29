@@ -110,7 +110,9 @@ struct RootView: View {
     /// At first the one left by a window that was closed before all of it could be saved.
     @State private var session = NotebookStore.shared.openSession
     @State private var openError: String?
+    #if DEBUG
     @State private var autoOpened = false
+    #endif
     /// Given by the system to open, until it can be done.
     @State private var toOpen: [OpenedFile] = []
     /// A secure notebook to open once it is unlocked, and where.
@@ -126,7 +128,12 @@ struct RootView: View {
     @State private var compactColumn = NavigationSplitViewColumn.detail
     /// First launch: ask for the writing hand (skipped by the debug auto-open). The mouse has none,
     /// and on an iPhone fingers write: there it is only in the menu.
-    @State private var askHand = !isMac && !isPhone && !WritingHand.isChosen && !UserDefaults.standard.bool(forKey: "openFirst")
+    @State private var askHand = {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "openFirst") { return false }
+        #endif
+        return !isMac && !isPhone && !WritingHand.isChosen
+    }()
 
     // In two parts: the compiler gives up on all of it at once.
     var body: some View {
@@ -281,7 +288,7 @@ struct RootView: View {
     /// The service has no launch arguments of ours: it finds the test library in the preferences.
     private func testService() async {
         let d = UserDefaults.standard, service = SearchService.shared
-        guard let library = d.string(forKey: "testLibrary"), !service.isOn else { return NSLog("The service is on, or there is no test library") }
+        guard let library = testLibraryName, !service.isOn else { return NSLog("The service is on, or there is no test library") }
         let domain = Bundle.main.bundleIdentifier ?? ""
         var kept = d.persistentDomain(forName: domain) ?? [:]
         kept["testLibrary"] = library
