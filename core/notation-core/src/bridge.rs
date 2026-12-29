@@ -162,6 +162,11 @@ pub fn plan(main: &Path, copy: &Path, state_file: &Path, now: u64) -> io::Result
             if in_main || in_copy {
                 continue;
             }
+            // A mismatched conversion must never fall through to timed deletion,
+            // even if the remaining original has exactly the last recorded size.
+            if !here.contains(name) {
+                state.known.remove(name);
+            }
         }
         let changed = || Changed {
             name: name.clone(),

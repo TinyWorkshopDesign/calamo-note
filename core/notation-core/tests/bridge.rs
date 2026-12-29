@@ -385,6 +385,9 @@ fn replacement_requires_matching_document_and_operation_contents() {
     let old = t.copy.join("one.notation");
     fs::write(old.join("assets/doc.pdf"), b"modified").unwrap();
     assert!(!can_remove());
+    let later = plan(&t.main, &t.copy, &t.state, 4 + MISSING_MS).unwrap();
+    assert!(later.gone.is_empty());
+    assert!(later.join.iter().any(|change| change.name == "one.notation"));
     fs::write(old.join("assets/doc.pdf"), b"original").unwrap();
     assert!(can_remove());
     let log = old.join("ops/pad.jsonl");
