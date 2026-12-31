@@ -66,7 +66,7 @@ if [[ $where == mac ]]; then
   for part in Info.plist PkgInfo MacOS Resources; do ditto $app/Contents/$part $copy/Contents/$part; done
   plutil -replace CFBundleIdentifier -string design.tinyworkshop.notation.sheets $copy/Contents/Info.plist
   plutil -remove CFBundleDocumentTypes $copy/Contents/Info.plist >/dev/null || true
-  codesign -f -s - --entitlements $root/apple/Notation/Notation-Mac.entitlements $copy/Contents/MacOS/NotationSearch $copy 2>/dev/null
+  codesign -f -s - --entitlements $root/apple/Notation/Notation-Mac.entitlements $copy 2>/dev/null
   picture() { screencapture -x -o -l$($see window $(running)) $1 }
   for sheet in $sheets; do
     open -g -n $copy --args $common ${(Q)${(z)opens[$sheet]}}
