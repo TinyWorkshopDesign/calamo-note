@@ -4,6 +4,7 @@ description = "C ABI over notation-core for the platform shells."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lib]
 name = "notation_ffi"
