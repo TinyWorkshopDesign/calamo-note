@@ -52,6 +52,7 @@ notation [NOTEBOOK]
   --library FOLDER     where the notebooks are, from now on
   --config FOLDER      another place for the settings (for tests)
   --language CODE      instead of that of the system
+  --version            prints the version
   --pen                prints what the pen and the touch screen say
   --picture FILE       writes a picture of the app instead of opening a window, after
                        --do \"ACTIONS\" (see src/picture.rs); --size 1200x800, --scale 2, --dark,
@@ -64,6 +65,7 @@ struct Arguments {
     library: Option<PathBuf>,
     config: Option<PathBuf>,
     language: Option<String>,
+    version: bool,
     pen: bool,
     picture: Option<PathBuf>,
     actions: String,
@@ -84,6 +86,7 @@ fn read(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Arguments
             "--library" => out.library = Some(absolute(value()?)?),
             "--config" => out.config = Some(absolute(value()?)?),
             "--language" => out.language = Some(value()?.to_string_lossy().into_owned()),
+            "--version" => out.version = true,
             "--pen" => out.pen = true,
             "--picture" => out.picture = Some(absolute(value()?)?),
             "--do" => out.actions = value()?.to_string_lossy().into_owned(),
@@ -103,6 +106,11 @@ fn read(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Arguments
 
 fn run() -> Result<(), String> {
     let a = read(std::env::args_os().skip(1))?;
+    // scripts/update.sh asks for it.
+    if a.version {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     lang::start(a.language.as_deref());
     // Tests leave what is installed as it is.
     let is_installed = a.config.is_none();

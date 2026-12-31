@@ -16,6 +16,14 @@ done
 printf '#!/bin/sh\nexit 1\n' > "$out/bin/cargo"
 chmod +x "$out/bin/"*
 export PATH="$out/bin:$PATH"
+# The app that is installed, on the Mac and on Linux.
+export NOTATION_APP="$out/Calamo Note.app"
+mkdir -p "$NOTATION_APP/Contents" "$HOME/.local/bin"
+app_says() {
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>%s</string></dict></plist>\n' "$1" > "$NOTATION_APP/Contents/Info.plist"
+    printf '#!/bin/sh\n[ "$1" = --version ] && echo "%s"\n' "$1" > "$HOME/.local/bin/notation"
+    chmod +x "$HOME/.local/bin/notation"
+}
 git config --global user.name test
 git config --global user.email test@example.invalid
 git config --global init.defaultBranch main
@@ -66,9 +74,17 @@ echo "release@calamo-note namespaces=\"git\" $(cut -d ' ' -f 1,2 "$out/key.pub")
 version 1.0.1
 version 1.0
 check "a second key is refused" refused "$work/scripts/release.sh" key
+# The files are of 1.0: what counts is the app.
+app_says 'no version'
+CALAMO_UPDATE_HOME="$out/first" "$work/scripts/update.sh" on >/dev/null 2>&1
+check "an app that does not say its version is taken for an old one" grep -qx v0.0 "$out/first/installed"
+app_says 0.9
+CALAMO_UPDATE_HOME="$out/second" "$work/scripts/update.sh" on >/dev/null 2>&1
+check "with newer files, the version installed is that of the app" grep -qx v0.9 "$out/second/installed"
+app_says 1.0
 check "it is turned on" "$work/scripts/update.sh" on
 check "a timer is started" grep -qE 'launchctl bootstrap|systemctl --user enable' "$out/calls"
-check "the version of the files is the one installed" has v1.0.0
+check "the version of the app is written down" has v1.0
 git -C "$work" tag -a -m x v1.0 && publish v1.0
 check "the same version is not installed again" "$update" now
 check "nothing was installed" ran 0
