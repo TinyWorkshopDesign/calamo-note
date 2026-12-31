@@ -7,7 +7,7 @@ Your notebooks are files in a folder of yours. No account, no server, no trackin
 
 <p align="center"><a href="#installing">Install it</a> · <a href="https://ko-fi.com/K8C82AR8S0">Help it get to the App Store</a></p>
 
-![A notebook open on Linux: two waves drawn with the pen](docs/images/notebook.png)
+![A Mac notebook with a pen sketch of Lago di Braies and handwritten annotations](docs/images/notebook.png)
 
 ## Your notes stay yours
 
@@ -42,12 +42,17 @@ the copies from before it was made secure can remain in your backups.
 | AI apps, through MCP | | ✓ | |
 | Colors of the Omarchy theme | | | ✓ |
 
+**Tables on the page.** Add a table beside your sketches and use formulas to keep
+totals up to date. Here, `=SUM(C2:C5)` adds up the ascent over four hikes.
+
+![Calamo Note on Mac with four selected cells and a total ascent of 1,250 meters](docs/images/tables.png)
+
 **AI apps, if you want them.** The Mac app can be a server for the Model Context Protocol. It
 is off until you turn it on, answers only to programs on the same Mac that have its key, and
 can search, read and add, never change or delete. Secure notebooks are never shown to it. An
 AI that runs on the internet receives what it reads.
 
-![The library, with four notebooks](docs/images/library.png)
+![The Mac library in dark mode with colored folders and six recent notebook covers](docs/images/library.png)
 
 ## Installing
 

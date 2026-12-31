@@ -11,7 +11,7 @@ use std::path::PathBuf;
 pub const MAX_DEPTH: usize = 2;
 
 /// Pictures a folder can have, with the names of the file format and their English names.
-pub const SYMBOLS: [(&str, &str); 41] = [
+pub const SYMBOLS: [(&str, &str); 61] = [
     ("book", "Book"), ("school", "School"), ("science", "Science"), ("math", "Math"), ("language", "Language"),
     ("history", "History"), ("music", "Music"), ("art", "Art"), ("work", "Work"), ("home", "Home"),
     ("travel", "Travel"), ("idea", "Idea"), ("heart", "Heart"), ("star", "Star"), ("code", "Code"),
@@ -21,6 +21,10 @@ pub const SYMBOLS: [(&str, &str); 41] = [
     ("mountains", "Mountains"), ("sun", "Sun"), ("weather", "Weather"), ("nature", "Nature"), ("location", "Location"),
     ("car", "Car"), ("coffee", "Coffee"), ("gift", "Gift"), ("tools", "Tools"), ("chart", "Statistics"),
     ("motocross", "Motocross"),
+    ("homeAssistant", "Home Assistant"), ("wifi", "Wi-Fi"), ("bolt", "Energy"), ("gear", "Settings"), ("key", "Key"),
+    ("shield", "Shield"), ("network", "Network"), ("phone", "Phone"), ("headphones", "Headphones"), ("games", "Games"),
+    ("people", "People"), ("pets", "Pets"), ("shopping", "Shopping"), ("tag", "Tag"), ("documents", "Documents"),
+    ("drawing", "Drawing"), ("bell", "Bell"), ("moon", "Moon"), ("flame", "Fire"), ("bike", "Bicycle"),
 ];
 
 /// Colors a folder can have; the first is the app's own.

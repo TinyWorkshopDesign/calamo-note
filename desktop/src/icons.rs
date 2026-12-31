@@ -404,6 +404,99 @@ pub fn symbol(painter: &Painter, rect: Rect, name: &str, color: Color32) {
             fill(&[(2.0, 19.0), (13.0, 8.0), (16.0, 11.0), (5.0, 22.0)]);
             fill(&[(8.0, 6.0), (13.0, 2.0), (22.0, 11.0), (18.0, 15.0)]);
         }
+        "homeAssistant" => {
+            for part in paths("home-assistant") {
+                line(part);
+            }
+        }
+        "gear" => draw(painter, rect, Icon::Gear, color),
+        "drawing" => draw(painter, rect, Icon::Pencil, color),
+        "wifi" => {
+            for r in [7.0, 12.0, 17.0] {
+                let arc: Vec<_> = (-8..=8).map(|i| {
+                    let a = i as f32 * 0.085;
+                    (12.0 + r * a.sin(), 21.0 - r * a.cos())
+                }).collect();
+                line(&arc);
+            }
+            painter.circle_filled(p(12.0, 19.5), 1.8 * k, color);
+        }
+        "bolt" => {
+            fill(&[(14.0, 1.0), (4.0, 14.0), (12.0, 14.0)]);
+            fill(&[(10.0, 23.0), (20.0, 10.0), (12.0, 10.0)]);
+        }
+        "key" => {
+            painter.circle_stroke(p(16.0, 8.0), 5.0 * k, stroke);
+            line(&[(12.5, 11.5), (3.0, 21.0), (7.0, 21.0)]);
+            line(&[(7.0, 17.0), (9.0, 19.0)]);
+        }
+        "shield" => fill(&[(12.0, 2.0), (21.0, 5.0), (20.0, 15.0), (17.0, 19.0), (12.0, 22.0), (7.0, 19.0), (4.0, 15.0), (3.0, 5.0)]),
+        "network" => {
+            painter.circle_stroke(p(12.0, 12.0), 9.5 * k, stroke);
+            line(&[(2.5, 12.0), (21.5, 12.0)]);
+            for d in [-4.0, 4.0] {
+                line(&[(12.0, 2.5), (12.0 + d, 8.0), (12.0 + d, 16.0), (12.0, 21.5)]);
+            }
+        }
+        "phone" => {
+            painter.rect_stroke(rect_at(6.0, 2.0, 18.0, 22.0), 2.5 * k, stroke, egui::StrokeKind::Middle);
+            line(&[(10.0, 18.5), (14.0, 18.5)]);
+        }
+        "headphones" => {
+            line(&[(3.0, 17.0), (3.0, 10.0), (5.0, 6.0), (9.0, 3.0), (15.0, 3.0), (19.0, 6.0), (21.0, 10.0), (21.0, 17.0)]);
+            for x in [2.0, 17.0] {
+                painter.rect_filled(rect_at(x, 12.0, x + 5.0, 21.0), 2.0 * k, color);
+            }
+        }
+        "games" => {
+            line(&[(5.0, 6.0), (19.0, 6.0), (22.0, 17.0), (20.0, 19.0), (16.0, 15.0), (8.0, 15.0), (4.0, 19.0), (2.0, 17.0), (5.0, 6.0)]);
+            line(&[(6.0, 10.5), (10.0, 10.5)]);
+            line(&[(8.0, 8.5), (8.0, 12.5)]);
+            painter.circle_filled(p(16.0, 10.5), 1.6 * k, color);
+        }
+        "people" => {
+            for x in [7.0, 17.0] {
+                painter.circle_filled(p(x, 7.0), 3.5 * k, color);
+                painter.rect_filled(rect_at(x - 4.5, 12.0, x + 4.5, 20.0), 3.5 * k, color);
+            }
+        }
+        "pets" => {
+            for (x, y) in [(4.0, 10.0), (9.0, 5.5), (15.0, 5.5), (20.0, 10.0)] {
+                painter.circle_filled(p(x, y), 2.3 * k, color);
+            }
+            fill(&[(5.0, 18.0), (10.0, 11.0), (14.0, 11.0), (19.0, 18.0), (17.0, 21.0), (7.0, 21.0)]);
+        }
+        "shopping" => {
+            line(&[(2.0, 4.0), (5.0, 4.0), (8.0, 16.0), (19.0, 16.0), (22.0, 7.0), (6.0, 7.0)]);
+            for x in [9.0, 18.0] {
+                painter.circle_filled(p(x, 20.0), 1.7 * k, color);
+            }
+        }
+        "tag" => {
+            line(&[(3.0, 3.0), (12.0, 3.0), (22.0, 13.0), (13.0, 22.0), (3.0, 12.0), (3.0, 3.0)]);
+            painter.circle_filled(p(8.0, 8.0), 1.7 * k, color);
+        }
+        "documents" => {
+            line(&[(5.0, 2.0), (13.0, 2.0), (19.0, 8.0), (19.0, 22.0), (5.0, 22.0), (5.0, 2.0)]);
+            line(&[(13.0, 2.0), (13.0, 8.0), (19.0, 8.0)]);
+            for y in [12.0, 16.0] {
+                line(&[(8.0, y), (16.0, y)]);
+            }
+        }
+        "bell" => {
+            fill(&[(3.0, 17.0), (6.0, 6.0), (12.0, 2.0), (18.0, 6.0), (21.0, 17.0)]);
+            painter.circle_filled(p(12.0, 20.0), 2.0 * k, color);
+        }
+        "moon" => line(&[(11.0, 3.0), (6.0, 5.0), (3.0, 10.0), (4.0, 16.0), (8.0, 20.0), (15.0, 21.0), (21.0, 16.0), (15.0, 15.0), (11.0, 11.0), (11.0, 3.0)]),
+        "flame" => line(&[(11.0, 2.0), (17.0, 8.0), (20.0, 15.0), (18.0, 20.0), (12.0, 22.0), (6.0, 20.0), (4.0, 14.0), (7.0, 9.0), (9.0, 13.0), (12.0, 8.0), (11.0, 2.0)]),
+        "bike" => {
+            for x in [5.0, 19.0] {
+                painter.circle_stroke(p(x, 16.0), 3.8 * k, stroke);
+            }
+            line(&[(5.0, 16.0), (9.0, 8.0), (16.0, 8.0), (11.0, 16.0), (5.0, 16.0)]);
+            line(&[(11.0, 16.0), (8.0, 5.0), (5.0, 5.0)]);
+            line(&[(19.0, 16.0), (15.0, 4.0), (19.0, 4.0)]);
+        }
         "motocross" => {
             for x in [4.7, 19.3] {
                 painter.circle_stroke(p(x, 16.5), 3.5 * k, stroke);
@@ -434,7 +527,7 @@ pub enum FolderState {
     Closed,
     /// The one shown, or under the pointer.
     Open,
-    /// With notebooks in it.
+    /// With notebooks or subfolders in it.
     Full,
     /// Chosen in the list.
     Selected,
@@ -448,46 +541,48 @@ pub fn folder(painter: &Painter, rect: Rect, color: Color32, state: FolderState)
         FolderState::Full => "folder-full",
         FolderState::Selected => "folder-selected",
     });
-    // What is drawn is 21 by 19 on the grid, whatever the state.
-    let k = (rect.width() / 21.0).min(rect.height() / 19.0);
-    let origin = rect.center() - egui::vec2(12.0, 11.0) * k;
+    let k = (rect.width() / 22.0).min(rect.height() / 18.0);
+    let origin = rect.center() - egui::Vec2::splat(12.0 * k);
     let p = |q: &(f32, f32)| origin + egui::vec2(q.0, q.1) * k;
-    let sides: Vec<&[(f32, f32)]> = parts.iter().map(|l| without_end(l)).filter(|l| l.1).map(|l| l.0).collect();
-    let dark = crate::theme::mix(color, Color32::BLACK, 0.24);
-    for (i, side) in sides.iter().enumerate() {
+    let open = state == FolderState::Open;
+    let front = if state == FolderState::Full { 3 } else { 1 };
+    for (i, part) in parts.iter().enumerate() {
+        let (points, closed) = without_end(part);
+        let points: Vec<_> = points.iter().map(p).collect();
+        if !closed {
+            painter.add(Shape::line(points, Stroke::new(1.8 * k, folder_ink(color))));
+            continue;
+        }
         let fill = match i {
-            0 => dark,
-            _ if i + 1 == sides.len() => color,
-            1 => Color32::from_rgb(0xE9, 0xE4, 0xD6),
-            _ => Color32::from_rgb(0xFF, 0xFD, 0xF6),
+            0 => crate::theme::mix(color, Color32::BLACK, 0.32),
+            1 if state == FolderState::Full => Color32::from_rgb(0xD7, 0xC6, 0xA5),
+            2 if state == FolderState::Full => Color32::from_rgb(0xFF, 0xFA, 0xF0),
+            _ => color,
         };
-        fill_around(painter, &side.iter().map(p).collect::<Vec<_>>(), fill, 0.5 * k);
+        fill_folder_layer(painter, &points, fill, i == front);
     }
-    let front = sides[sides.len() - 1];
-    // Light along the top of the front.
-    let y = front.iter().map(|q| q.1).fold(f32::MAX, f32::min);
-    let top: Vec<Pos2> = front.iter().filter(|q| q.1 == y).map(p).collect();
-    if let [a, b] = top[..] {
-        painter.line_segment([a, b], (0.7 * k, crate::theme::mix(color, Color32::WHITE, 0.4)));
-    }
-    for line in parts.iter().map(|l| without_end(l)).filter(|l| !l.1) {
-        painter.add(Shape::line(line.0.iter().map(p).collect(), Stroke::new(1.8 * k, Color32::WHITE)));
-    }
-    Rect::from_center_size(p(&(12.0, (y + 20.0) / 2.0 + 0.2)), egui::Vec2::splat(7.6 * k))
+    let center = if open { (13.0, 15.25) } else { (12.0, 14.25) };
+    Rect::from_center_size(p(&center), egui::Vec2::splat(if open { 8.0 } else { 9.5 }) * k)
 }
 
-/// Fills a shape whose sides are all seen from its middle, with soft corners.
-fn fill_around(painter: &Painter, points: &[Pos2], color: Color32, corner: f32) {
+pub fn folder_ink(color: Color32) -> Color32 {
+    if crate::theme::contrast(Color32::WHITE, color) >= 3.5 { Color32::WHITE } else { Color32::from_rgb(0x15, 0x18, 0x1F) }
+}
+
+fn fill_folder_layer(painter: &Painter, points: &[Pos2], color: Color32, front: bool) {
     let bounds = Rect::from_points(points);
     // Low enough to see over the tab of a folder.
     let middle = pos2(bounds.center().x, egui::lerp(bounds.y_range(), 0.6));
     let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(middle, color);
-    points.iter().for_each(|q| mesh.colored_vertex(*q, color));
+    let top = crate::theme::mix(color, Color32::WHITE, 0.20);
+    let bottom = crate::theme::mix(color, Color32::BLACK, 0.10);
+    for &point in std::iter::once(&middle).chain(points) {
+        let t = (point.y - bounds.top()) / bounds.height();
+        mesh.colored_vertex(point, if front { crate::theme::mix(top, bottom, t) } else { color });
+    }
     let n = points.len() as u32;
     (0..n).for_each(|i| mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n));
     painter.add(Shape::mesh(mesh));
-    painter.add(Shape::closed_line(points.to_vec(), Stroke::new(corner, color)));
 }
 
 #[cfg(test)]

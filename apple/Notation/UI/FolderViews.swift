@@ -4,10 +4,31 @@ import SwiftUI
 enum FolderSymbol: String, CaseIterable, Identifiable {
     case book, school, science, math, language, history, music, art, work, home, travel, idea, heart, star, code, sport, health, food, money, archive
     case calendar, tasks, clock, flag, bookmark, camera, film, computer, mail, chat, mountains, sun, weather, nature, location, car, coffee, gift, tools, chart, motocross
+    case homeAssistant, wifi, bolt, gear, key, shield, network, phone, headphones, games, people, pets, shopping, tag, documents, drawing, bell, moon, flame, bike
     var id: String { rawValue }
 
     var name: String {
         switch self {
+        case .homeAssistant: return loc("Home Assistant")
+        case .wifi: return loc("Wi-Fi")
+        case .bolt: return loc("Energy")
+        case .gear: return loc("Settings")
+        case .key: return loc("Key")
+        case .shield: return loc("Shield")
+        case .network: return loc("Network")
+        case .phone: return loc("Phone")
+        case .headphones: return loc("Headphones")
+        case .games: return loc("Games")
+        case .people: return loc("People")
+        case .pets: return loc("Pets")
+        case .shopping: return loc("Shopping")
+        case .tag: return loc("Tag")
+        case .documents: return loc("Documents")
+        case .drawing: return loc("Drawing")
+        case .bell: return loc("Bell")
+        case .moon: return loc("Moon")
+        case .flame: return loc("Fire")
+        case .bike: return loc("Bicycle")
         case .book: return loc("Book")
         case .school: return loc("School")
         case .science: return loc("Science")
@@ -55,6 +76,26 @@ enum FolderSymbol: String, CaseIterable, Identifiable {
     var image: Image {
         switch self {
         case .motocross: return Image("Motocross")
+        case .homeAssistant: return Image("GlyphHomeAssistant")
+        case .wifi: return Image(systemName: "wifi")
+        case .bolt: return Image(systemName: "bolt.fill")
+        case .gear: return Image(systemName: "gearshape.fill")
+        case .key: return Image(systemName: "key.fill")
+        case .shield: return Image(systemName: "shield.fill")
+        case .network: return Image(systemName: "network")
+        case .phone: return Image(systemName: "iphone")
+        case .headphones: return Image(systemName: "headphones")
+        case .games: return Image(systemName: "gamecontroller.fill")
+        case .people: return Image(systemName: "person.2.fill")
+        case .pets: return Image(systemName: "pawprint.fill")
+        case .shopping: return Image(systemName: "cart.fill")
+        case .tag: return Image(systemName: "tag.fill")
+        case .documents: return Image(systemName: "doc.fill")
+        case .drawing: return Image(systemName: "pencil")
+        case .bell: return Image(systemName: "bell.fill")
+        case .moon: return Image(systemName: "moon.fill")
+        case .flame: return Image(systemName: "flame.fill")
+        case .bike: return Image(systemName: "bicycle")
         case .book: return Image(systemName: "book.fill")
         case .school: return Image(systemName: "graduationcap.fill")
         case .science: return Image(systemName: "atom")
@@ -106,9 +147,18 @@ enum FolderColor {
         ("#2a8c99", loc("Teal")), ("#4a55c0", loc("Indigo")), ("#8547a8", loc("Purple")), ("#d0608f", loc("Pink")), ("#8a6242", loc("Brown")), ("#66707a", loc("Gray")),
     ]
 
+    static func rgb(_ hex: String) -> UInt32? {
+        guard hex.count == 7, hex.hasPrefix("#") else { return nil }
+        return UInt32(hex.dropFirst(), radix: 16)
+    }
+
+    static func ink(_ hex: String, palette: Palette) -> Color {
+        Palette.contrast(0xFFFFFF, rgb(hex) ?? palette.accent) >= 3.5 ? .white : Color(rgb: 0x15181F)
+    }
+
     static func color(_ hex: String) -> Color {
-        guard hex.count == 7, hex.hasPrefix("#"), let rgb = UInt32(hex.dropFirst(), radix: 16) else { return .accentColor }
-        return Color(rgba: rgb << 8 | 0xFF)
+        guard let value = rgb(hex) else { return .accentColor }
+        return Color(rgb: value)
     }
 }
 
@@ -118,15 +168,6 @@ enum FolderState {
     /// Shown now, or about to take what is dragged over it.
     case open
     case selected
-
-    var glyph: String {
-        switch self {
-        case .empty: return "GlyphFolder"
-        case .full: return "GlyphFolderFull"
-        case .open: return "GlyphFolderOpen"
-        case .selected: return "GlyphFolderSelected"
-        }
-    }
 }
 
 /// A folder in its color, with its symbol on it.
@@ -140,25 +181,34 @@ struct FolderIcon: View {
     var size: CGFloat
     var state = FolderState.empty
 
+    @Environment(\.palette) private var palette
+
     var body: some View {
-        let side = size * 1.25, color = FolderColor.color(color)
-        Image(state.glyph)
-            .resizable()
-            .scaledToFit()
-            .overlay {
-                // In the place of the tick, on the front of the folder.
-                if state != .selected, let s = FolderSymbol(rawValue: symbol) {
-                    s.image
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: side * 0.4, height: side * 0.26)
-                        .offset(y: side * 0.145)
-                }
+        let side = size * 1.25
+        let tint = FolderColor.color(color)
+        let ink = FolderColor.ink(color, palette: palette)
+        let open = state == .open
+        ZStack {
+            Image("GlyphFolderBack").resizable()
+                .foregroundStyle(tint.mix(with: .black, by: 0.32))
+            if state == .full {
+                Image("GlyphFolderRear").resizable().foregroundStyle(Color(rgb: 0xD7C6A5))
+                Image("GlyphFolderPaper").resizable().foregroundStyle(Color(rgb: 0xFFFAF0))
             }
-            .foregroundStyle(color)
-            .frame(width: side, height: side)
-            .frame(width: side, height: size)
-            .accessibilityHidden(true)
+            Image(open ? "GlyphFolderLip" : "GlyphFolderFront").resizable()
+                .foregroundStyle(LinearGradient(
+                    colors: [tint.mix(with: .white, by: 0.20), tint, tint.mix(with: .black, by: 0.13)],
+                    startPoint: UnitPoint(x: 0.5, y: open ? 0.42 : 0.33), endPoint: .bottom))
+            if let mark = state == .selected ? Image(systemName: "checkmark") : FolderSymbol(rawValue: symbol)?.image {
+                mark.resizable().scaledToFit().fontWeight(.semibold)
+                    .foregroundStyle(ink)
+                    .frame(width: side * 0.42, height: side * (open ? 0.27 : 0.31))
+                    .offset(x: open ? side * 0.04 : 0, y: side * (open ? 0.135 : 0.094))
+            }
+        }
+        .frame(width: side, height: side)
+        .frame(width: side, height: size)
+        .accessibilityHidden(true)
     }
 }
 
@@ -208,7 +258,7 @@ struct FolderCard: View {
         .contentShape(Rectangle())
     }
 
-    private var isEmpty: Bool { !store.listed.contains { folder.contains($0.info.folder) } }
+    private var isEmpty: Bool { store.subfolders(of: folder.path).isEmpty && !store.listed.contains { folder.contains($0.info.folder) } }
 
     private var contents: String {
         let count = store.listed.reduce(0) { $0 + (folder.contains($1.info.folder) ? 1 : 0) }
@@ -415,6 +465,7 @@ struct FolderEdit: Identifiable {
 struct FolderSheet: View {
     @EnvironmentObject private var store: NotebookStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var palette
     var edit: FolderEdit
     @State private var name: String
     @State private var parent: String
@@ -510,7 +561,7 @@ struct FolderSheet: View {
             image
                 .font(.system(size: 19))
                 .frame(width: 42, height: 42)
-                .foregroundStyle(selected ? .white : .primary)
+                .foregroundStyle(selected ? FolderColor.ink(color, palette: palette) : .primary)
                 .background(selected ? FolderColor.color(color) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
