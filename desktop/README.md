@@ -12,6 +12,19 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 `sudo pacman -S --needed rust base-devel`, and the Vulkan driver of the graphics card
 (`vulkan-intel`, `vulkan-radeon`…). It installs for the user only, in `~/.local`.
 
+## Updates
+
+    scripts/update.sh on
+
+From then on a timer of systemd looks every three hours for a newer version, builds it
+here and installs it as `install.sh` does; what is open goes on with the old one until it
+is closed. `now` looks at once, `off` stops it, `status` says how it is. The app itself
+never uses the network: the script does, and only to ask GitHub for the versions.
+
+Only tags signed with the release key are taken. `scripts/release.sh` makes the key, once,
+and then publishes a version; the key is on the computer of who publishes, not on GitHub.
+`scripts/test-update.sh` tries all this without installing anything.
+
 ## Search privacy
 
 The library search keeps extracted PDF text in memory during the search.

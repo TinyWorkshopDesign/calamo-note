@@ -255,6 +255,18 @@ another name: they are the same app for the system.
 Once a signed build has run, macOS keeps the data of the app from other programs, and
 from builds with another signature.
 
+### Updates on the Mac
+
+`NOTATION_TEAM=<team> scripts/install-mac.sh` does the build above and puts it in
+Applications. Then `scripts/update.sh on` keeps it up to date: a launch agent looks every
+three hours for a newer version signed with the release key, builds it here and puts it in
+place of the old one, signed by the same team. It waits for the app to be closed, and says so.
+The rest is as on Linux (`desktop/README.md`, "Updates").
+
+It needs Xcode. An app to download, for Macs without it, would need a Developer ID and
+the notarization of Apple: signed for development it opens only on the Macs of the
+developer, and has their name in it.
+
 ## Files from other apps
 
 - PDFs and notebooks can be dragged from Finder or Files onto the list, a folder, a
