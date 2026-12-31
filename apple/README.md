@@ -75,6 +75,40 @@ xcrun devicectl device install app --device <device id> \
   ~/.cache/build/notation/DerivedData/Build/Products/Release-iphoneos/Notation.app
 ```
 
+### On your iPhone or iPad
+
+Without a paid account Apple lets you put an app you build on your own devices. You need a
+Mac with Apple silicon, Xcode 27.1 or later, a cable and a free Apple account.
+
+1. Install Rust from <https://rustup.rs>, then what it needs for the iPhone and iPad:
+
+   ```sh
+   rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+   ```
+
+2. Get the code, and give the app an identifier of your own: that of the project belongs to
+   its team, and Apple does not give it to another. Use only letters, digits and points.
+
+   ```sh
+   git clone https://github.com/TinyWorkshopDesign/calamo-note.git
+   cd calamo-note
+   sed -i '' 's/= design\.tinyworkshop\.notation/= com.example.yourname.notation/' apple/Notation.xcodeproj/project.pbxproj
+   open apple/Notation.xcodeproj
+   ```
+
+3. In Xcode › Settings › Accounts add your Apple account.
+4. Choose the project, and in Signing & Capabilities your *Personal Team* for the three
+   targets `Notation`, `NotationThumbnails` and `NotationPreview`.
+5. Connect the device, trust the Mac, and turn on Settings › Privacy & Security › Developer Mode.
+6. Choose the device at the top of the window and press Run. The first build takes some minutes.
+7. If the device says that the developer is not trusted, allow it in Settings › General ›
+   VPN & Device Management.
+
+With a free account the app stops opening after 7 days: connect the device and press Run
+again. The notebooks stay where they are, as long as the app is not deleted. Choose
+a folder in iCloud Drive in Settings › Notebooks, and they are safe also then. The app's own
+iCloud container needs a paid account; a folder of choice does not.
+
 XCFramework of the core for other uses: `scripts/build-core-apple.sh xcframework`.
 Core tests: `cd core && CARGO_TARGET_DIR=~/.cache/build/notation/cargo cargo test`.
 
@@ -265,6 +299,9 @@ Applications. Then `scripts/update.sh on` keeps it up to date: a launch agent lo
 three hours for a newer version signed with the release key, builds it here and puts it in
 place of the old one, signed by the same team. It waits for the app to be closed, and says so.
 The rest is as on Linux (`desktop/README.md`, "Updates").
+
+This is for the team that has the identifier of the app. Another team can not sign with it:
+build it as in [Mac](#mac), without Touch ID and the server for AI apps.
 
 It needs Xcode. An app to download, for Macs without it, would need a Developer ID and
 the notarization of Apple: signed for development it opens only on the Macs of the
