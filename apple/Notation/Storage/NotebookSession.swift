@@ -170,7 +170,8 @@ final class NotebookSession: NSObject, ObservableObject {
         }
         if let error { throw error }
         let core = try result.get()
-        if Core.isSecure(url) {
+        let isSecure = try Core.isSecure(url)
+        if isSecure {
             var failure: Error?
             NSFileCoordinator().coordinate(writingItemAt: url, options: .forMerging, error: &error) { _ in
                 do { try core.secureRecovery(saving: false) } catch { failure = error }
@@ -178,13 +179,13 @@ final class NotebookSession: NSObject, ObservableObject {
             if let error { throw error }
             if let failure { throw failure }
         }
-        return NotebookSession(url: url, core: core)
+        return NotebookSession(url: url, core: core, isSecure: isSecure)
     }
 
-    private init(url: URL, core: CoreNotebook) {
+    private init(url: URL, core: CoreNotebook, isSecure: Bool) {
         self.url = url
         self.core = core
-        isSecure = Core.isSecure(url)
+        self.isSecure = isSecure
         let info = core.info
         self.info = info
         inkBefore = Dictionary(info.pages.map { ($0.id, $0.ink) }, uniquingKeysWith: { a, _ in a })

@@ -165,6 +165,9 @@ Apple side is only the keychain and the screens:
   the app is back, still under the cover.
 - Nothing of a secure notebook is written elsewhere: recognized text and thumbnails
   stay in memory and are dropped at the lock. Documents are decrypted in memory.
+- A package whose manifest or lock can not be read, as while a sync service replaces it, is
+  neither secure nor in clear: `Core.isSecure` throws, and nothing is added or read until it
+  is back. `scripts/test-unreadable-lock.sh` checks it on the Mac.
 - Making a notebook secure makes a new package, compares it, and removes the old one.
   A sync service can keep the old version, in clear, for as long as it lets people
   recover files. Deleted ones go to Recently Deleted, like the others.
