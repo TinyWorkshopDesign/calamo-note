@@ -28,7 +28,7 @@ if [[ $1 == mac ]]; then
   for part in Info.plist PkgInfo MacOS Resources; do ditto $app/Contents/$part $copy/Contents/$part; done
   plutil -replace CFBundleIdentifier -string design.tinyworkshop.notation.sheets $copy/Contents/Info.plist
   plutil -remove CFBundleDocumentTypes $copy/Contents/Info.plist >/dev/null || true
-  codesign -f -s - --entitlements $root/apple/Notation/Notation-Mac.entitlements $copy/Contents/MacOS/NotationSearch $copy 2>/dev/null
+  codesign -f -s - --entitlements $root/apple/Notation/Notation-Mac.entitlements $copy 2>/dev/null
   out=$work/mac-$(date +%m%d-%H%M%S).txt
   : > $out
   open -g -n --stdout $out $copy --args -testLibrary tables-$RANDOM$RANDOM -openFirst YES -testTableSteps YES -AppleLanguages "(${LANGUAGE:-en})" -AppleLocale ${LOCALE:-en_US}
