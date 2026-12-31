@@ -233,7 +233,7 @@ impl Canvas {
             sheet: tables::Sheet::new(crate::lang::locale()),
             inked: None,
         };
-        c.secure = notation_core::store::read_manifest(c.notebook.dir()).is_ok_and(|m| m.secure);
+        c.secure = c.notebook.is_secure();
         // The list reads it in clear while it is locked.
         if c.secure {
             c.notebook.update_listing();
