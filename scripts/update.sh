@@ -38,6 +38,15 @@ tell() {
 
 installed() { cat "$home/installed" 2>/dev/null || echo v0.0; }
 
+# What the app itself says; those before 1.1 can not on Linux, and are updated.
+version_of_app() {
+    case $system in
+        Darwin) found=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${NOTATION_APP:-/Applications/Calamo Note.app}/Contents/Info.plist" 2>/dev/null) || found= ;;
+        *) found=$("$HOME/.local/bin/notation" --version 2>/dev/null) || found= ;;
+    esac
+    if echo "$found" | grep -qE '^[0-9]+(\.[0-9]+){1,2}$'; then echo "v$found"; else echo v0.0; fi
+}
+
 # Whether version $1 comes after $2: v1.10 after v1.9, v1.0.0 the same as v1.0.
 is_newer() {
     printf '%s %s\n' "${1#v}" "${2#v}" | awk '{
@@ -117,8 +126,8 @@ turn_on() {
         grep -q ssh- "$here/release-signers" 2>/dev/null || fail "There is no release key yet: see scripts/release.sh"
         mkdir -p "$home"
         keep_tools "$here"
-        # What is installed is taken to be the version of these files.
-        if [ ! -f "$home/installed" ]; then sed -n 's/^version = "\(.*\)"$/v\1/p' "$here/../desktop/Cargo.toml" | head -n 1 > "$home/installed"; fi
+        # Not the version of these files, that can be newer than the app.
+        [ -f "$home/installed" ] || version_of_app > "$home/installed"
     fi
     case $system in
         Darwin)
