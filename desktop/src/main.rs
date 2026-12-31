@@ -4,6 +4,8 @@ mod actions;
 mod app;
 mod app_icon;
 /// The icons, drawn once for all platforms.
+// Generated: a coordinate of 3.14 is not a rounded pi.
+#[allow(clippy::approx_constant)]
 #[path = "../../assets/calamo-v2/native/calamo_paths.rs"]
 mod calamo_paths;
 mod canvas;
