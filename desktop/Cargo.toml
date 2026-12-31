@@ -4,6 +4,7 @@ description = "Calamo Note for Linux."
 version = "1.0.0"
 edition = "2024"
 publish = false
+license = "Apache-2.0"
 
 # Apart from core/, so that building for Apple systems does not need any of this.
 [workspace]
