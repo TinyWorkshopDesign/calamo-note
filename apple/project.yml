@@ -49,8 +49,8 @@ targetTemplates:
         LIBRARY_SEARCH_PATHS: $(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../core/notation-ffi/include
         OTHER_LDFLAGS: -lnotation_ffi
-        MARKETING_VERSION: "1.1.1"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "1.1.2"
+        CURRENT_PROJECT_VERSION: "5"
         CODE_SIGN_STYLE: Automatic
         EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 aggregateTargets:
@@ -108,8 +108,8 @@ targets:
         INFOPLIST_KEY_LSBackgroundOnly: YES
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_DEBUG_DYLIB: NO
-        MARKETING_VERSION: "1.1.1"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "1.1.2"
+        CURRENT_PROJECT_VERSION: "5"
         ARCHS: arm64
         CODE_SIGN_STYLE: Automatic
         # Without the keychain, that scripts/sign-mac-service.sh adds to signed builds.
@@ -260,8 +260,8 @@ targets:
         "NOTATION_KEEPS_RUNNING[sdk=macosx*]": "YES"
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements
         "LIBRARY_SEARCH_PATHS[sdk=macosx*]": $(NOTATION_BUILD_DIR)/lib/maccatalyst
-        MARKETING_VERSION: "1.1.1"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "1.1.2"
+        CURRENT_PROJECT_VERSION: "5"
         CODE_SIGN_STYLE: Automatic
         # DEVELOPMENT_TEAM is passed on the command line or picked in Xcode; it is not committed.
         # Personal teams cannot use iCloud: the default entitlements are empty and the app

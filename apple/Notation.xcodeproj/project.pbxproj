@@ -1130,7 +1130,7 @@
 				"ARCHS[sdk=macosx*]" = arm64;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "QuickLook/QuickLook-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = "QuickLook/Thumbnails-Info.plist";
@@ -1141,7 +1141,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.1.2;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation.NotationThumbnails;
 				SDKROOT = iphoneos;
@@ -1222,7 +1222,7 @@
 				"ARCHS[sdk=macosx*]" = arm64;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "QuickLook/QuickLook-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = "QuickLook/Thumbnails-Info.plist";
@@ -1233,7 +1233,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.1.2;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation.NotationThumbnails;
 				SDKROOT = iphoneos;
@@ -1253,7 +1253,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
@@ -1264,7 +1264,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.1.2;
 				NOTATION_KEEPS_RUNNING = NO;
 				"NOTATION_KEEPS_RUNNING[sdk=macosx*]" = YES;
 				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
@@ -1286,7 +1286,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Notation/Notation-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				ENABLE_DEBUG_DYLIB = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSBackgroundOnly = YES;
@@ -1296,7 +1296,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/macosx";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.1.2;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation;
 				PRODUCT_NAME = NotationSearch;
@@ -1315,7 +1315,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Notation/Notation-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				ENABLE_DEBUG_DYLIB = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSBackgroundOnly = YES;
@@ -1325,7 +1325,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/macosx";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.1.2;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation;
 				PRODUCT_NAME = NotationSearch;
@@ -1346,7 +1346,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
@@ -1357,7 +1357,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.1.2;
 				NOTATION_KEEPS_RUNNING = NO;
 				"NOTATION_KEEPS_RUNNING[sdk=macosx*]" = YES;
 				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
@@ -1386,7 +1386,7 @@
 				"ARCHS[sdk=macosx*]" = arm64;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "QuickLook/QuickLook-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = "QuickLook/Preview-Info.plist";
@@ -1397,7 +1397,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.1.2;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation.NotationPreview;
 				SDKROOT = iphoneos;
@@ -1413,7 +1413,7 @@
 				"ARCHS[sdk=macosx*]" = arm64;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "QuickLook/QuickLook-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = "QuickLook/Preview-Info.plist";
@@ -1424,7 +1424,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.1.2;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation.NotationPreview;
 				SDKROOT = iphoneos;
