@@ -32,6 +32,13 @@ enum ServiceSecret {
         add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
+
+    /// Whether the keychain can be used at all: it leaves nothing there.
+    static func works() -> Bool {
+        let name = "check-" + UUID().uuidString
+        defer { SecItemDelete(item(name) as CFDictionary) }
+        return write(name, for: name) && read(name) == name
+    }
 }
 import ServiceManagement
 
@@ -43,7 +50,7 @@ import ServiceManagement
 /// It is made of the same files as the app, but it is a program of the Mac, without UIKit:
 /// one with UIKit is an app for the system, that suspends it as soon as it has read
 /// something, as it does with apps in the background. It is signed with the identifier of
-/// the app, and so has its folder, its preferences and its texts.
+/// the app, and so has its folder, its preferences and its keychain. It has its own copy of the texts.
 @MainActor
 final class SearchService: ObservableObject {
     static let shared = SearchService()
@@ -111,7 +118,7 @@ final class SearchService: ObservableObject {
     }
 
     /// When the service was built: after an update it has to be the new one.
-    static let program = (Bundle.main.url(forAuxiliaryExecutable: "NotationSearch")
+    static let program = ((isService ? Bundle.main.executableURL : Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/NotationSearch.bundle/Contents/MacOS/NotationSearch"))
         .flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } ?? .distantPast)
         .timeIntervalSinceReferenceDate
 

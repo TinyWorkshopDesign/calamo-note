@@ -226,7 +226,8 @@ delete.
   `read_notebook`, `view_page`, `create_notebook`, `add_text`.
 
 - **Always ready** (`SearchService.swift`): on the Mac, a launch agent that runs
-  `NotationSearch`, a program without windows inside the app. It reads new handwriting and scans
+  `NotationSearch`, a program without windows inside the app, in
+  `Contents/Helpers/NotationSearch.bundle`. It reads new handwriting and scans
   20 seconds after they stop changing, one page at a time, not while the Mac is hot or
   saves its battery; looks for changes every 30 seconds and before each answer; keeps the
   second folder the same as the library, looking every 5 seconds (`LibraryCopy.swift`); leaves
@@ -241,20 +242,25 @@ delete.
   system, that suspends it when a framework gives back the time it asked for to work,
   as text recognition does. Tests did not show it, because a program started by hand or
   with `launchctl` is not treated so before it asks. `NotationSearch` has the identifier
-  of the app, and with it its folder, preferences and texts; when the app finds a service of
-  another build, it registers it again. Only the tool's embedded Info.plist sets
+  of the app, and with it its folder and preferences, and a copy of the texts; when the app
+  finds a service of another build, it registers it again. Only its Info.plist sets
   `LSBackgroundOnly`. Without it, macOS can give the service a second Dock icon
   when it starts processing text.
 
   The signed app and helper share the data protection keychain. Use
-  `NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed` for both. The app migrates
+  `NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed`, then `scripts/sign-mac-service.sh <app>`:
+  the keychain is only for a bundle with a provisioning profile, and the script gives the
+  service the one of the app. In 1.1 the service was a bare program beside the app, that can not
+  have a profile: the signature was valid and macOS did not let it start. So the script also
+  starts it with `--check`, that tries the keychain, looks at no notebook and ends. It is not
+  an `.app`, or the system would know two with the same identifier. The app migrates
   the legacy bearer token after a successful keychain write. Without keychain
   access the server stays off. Use an isolated Debug test library for unsigned
   tests. Darwin notifications only wake the receiver. A changed revision in
   the shared keychain authorizes the command and is consumed once per process.
 
   To try it, start the Debug service as a child of something else, with a library and a port of its own:
-  `sh -c '…/Notation.app/Contents/MacOS/NotationSearch -testLibrary t -testPort 47899
+  `sh -c '…/Notation.app/Contents/Helpers/NotationSearch.bundle/Contents/MacOS/NotationSearch -testLibrary t -testPort 47899
   -notation.assist.server YES -notation.assist.key k; true'`, and give it a scan with Arabic
   text, which is what makes the system look at it. After searching, check
   `lsappinfo list` for the two executable paths. `NotationSearch` should stay
@@ -284,6 +290,7 @@ Touch ID needs the keychain, and that a signature; the service should have one t
 xcodebuild -project Notation.xcodeproj -scheme Notation -configuration Release \
   -destination 'platform=macOS,variant=Mac Catalyst,arch=arm64' -derivedDataPath <folder> \
   DEVELOPMENT_TEAM=<team> NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed -allowProvisioningUpdates build
+../scripts/sign-mac-service.sh <folder>/Build/Products/Release-maccatalyst/Notation.app
 ```
 
 Put it in Applications as `Calamo Note.app`, as Finder shows the name of the file, before
@@ -295,7 +302,7 @@ from builds with another signature.
 ### Updates on the Mac
 
 `NOTATION_TEAM=<team> scripts/install-mac.sh` does the build above and puts it in
-Applications. Then `scripts/update.sh on` keeps it up to date: a launch agent looks every
+Applications, if macOS lets its service start: if not, the copy that is there stays. Then `scripts/update.sh on` keeps it up to date: a launch agent looks every
 three hours for a newer version signed with the release key, builds it here and puts it in
 place of the old one, signed by the same team. It waits for the app to be closed, and says so.
 The rest is as on Linux (`desktop/README.md`, "Updates").

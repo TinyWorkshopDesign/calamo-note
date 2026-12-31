@@ -49,8 +49,8 @@ targetTemplates:
         LIBRARY_SEARCH_PATHS: $(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../core/notation-ffi/include
         OTHER_LDFLAGS: -lnotation_ffi
-        MARKETING_VERSION: "1.1"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.1.1"
+        CURRENT_PROJECT_VERSION: "4"
         CODE_SIGN_STYLE: Automatic
         EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 aggregateTargets:
@@ -78,9 +78,10 @@ aggregateTargets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
 targets:
   # The service that keeps search ready on the Mac: files of the app, without its screens
-  # and without UIKit (see Notation/Assist/SearchService.swift).
+  # and without UIKit (see Notation/Assist/SearchService.swift). A bundle of its own, though it
+  # has no windows: macOS lets it in the keychain only with a provisioning profile beside it.
   NotationSearch:
-    type: tool
+    type: application
     platform: macOS
     deploymentTarget: "15.0"
     dependencies:
@@ -94,21 +95,25 @@ targets:
         includes: [AppFont.swift, Covers.swift, PaperTexture.swift, Renderer.swift, Tables.swift, TextBoxes.swift, TextFormatting.swift, Thumbnails.swift]
       - path: Notation/Assist
         excludes: [SiriIntents.swift]
+      # It does not find those of the app.
+      - path: Localization/Localizable.xcstrings
     settings:
       base:
         # The identifier of the app: it is what gives it the folder and the preferences of the app.
         PRODUCT_BUNDLE_IDENTIFIER: design.tinyworkshop.notation
         PRODUCT_NAME: NotationSearch
+        # Not .app: the system would take it for a second app with that identifier.
+        WRAPPER_EXTENSION: bundle
         # The launch agent must never appear as another app in the Dock.
         INFOPLIST_KEY_LSBackgroundOnly: YES
         GENERATE_INFOPLIST_FILE: YES
-        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
-        MARKETING_VERSION: "1.1"
-        CURRENT_PROJECT_VERSION: "3"
+        ENABLE_DEBUG_DYLIB: NO
+        MARKETING_VERSION: "1.1.1"
+        CURRENT_PROJECT_VERSION: "4"
         ARCHS: arm64
         CODE_SIGN_STYLE: Automatic
-        NOTATION_MAC_ENTITLEMENTS: Notation-Mac
-        CODE_SIGN_ENTITLEMENTS: Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements
+        # Without the keychain, that scripts/sign-mac-service.sh adds to signed builds.
+        CODE_SIGN_ENTITLEMENTS: Notation/Notation-Mac.entitlements
         SKIP_INSTALL: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../core/notation-ffi/include
         LIBRARY_SEARCH_PATHS: $(NOTATION_BUILD_DIR)/lib/macosx
@@ -172,7 +177,8 @@ targets:
         embed: true
         codeSign: true
         copy:
-          destination: executables
+          destination: wrapper
+          subpath: Contents/Helpers
     info:
       path: Notation/Info.plist
       properties:
@@ -254,8 +260,8 @@ targets:
         "NOTATION_KEEPS_RUNNING[sdk=macosx*]": "YES"
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements
         "LIBRARY_SEARCH_PATHS[sdk=macosx*]": $(NOTATION_BUILD_DIR)/lib/maccatalyst
-        MARKETING_VERSION: "1.1"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.1.1"
+        CURRENT_PROJECT_VERSION: "4"
         CODE_SIGN_STYLE: Automatic
         # DEVELOPMENT_TEAM is passed on the command line or picked in Xcode; it is not committed.
         # Personal teams cannot use iCloud: the default entitlements are empty and the app

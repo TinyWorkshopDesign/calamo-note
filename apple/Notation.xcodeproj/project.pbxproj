@@ -58,6 +58,7 @@
 		28CB2806FE703672A84DF531 /* Renderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A2D064E9D00406CE8FE5B9 /* Renderer.swift */; };
 		28E259FBEBB9C189BC7E78CC /* AssistantSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 984915847E402862A1A2CA0C /* AssistantSettings.swift */; };
 		2A1E2B6E18BC671F119F7951 /* SpotlightIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFDC6AE8FD5C398579ED545 /* SpotlightIndex.swift */; };
+		2BF8BE398CCDA1AAB5FA1257 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 56FFCC0CA8281F5EF9D480CB /* Localizable.xcstrings */; };
 		301599EFB0DC7EFBA1690CC4 /* CoreVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CF3641E2CF58DA676488CDD /* CoreVault.swift */; };
 		30493563C14DD4335DB67E2C /* NotebookBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5274BCB3541B79B8167A6EFC /* NotebookBar.swift */; };
 		3116F2E383D6A8B88A4C3B0A /* AppIconSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26F9F816BA509B8B54984DB /* AppIconSheet.swift */; };
@@ -123,6 +124,7 @@
 		986ADFAAE2A843F3FFA7771B /* Covers.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5F3209331BC80AE0FCACF0 /* Covers.swift */; };
 		9B08517A7AB5955037B4AF16 /* PdfAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327C07274A4E78950812FDB0 /* PdfAssets.swift */; };
 		9D2DC15E81A6EE6325A57C83 /* TextFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEB9D67661C21EEF69C89183 /* TextFormatting.swift */; };
+		9E17EF48CDA61B4B2583C0FD /* NotationSearch.app in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = B4458EFC57FBBFF6AF33BC72 /* NotationSearch.app */; platformFilters = (maccatalyst, ); settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		9F4047631D354D8E68FB8790 /* DocumentSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA89B84886DBB77809A49677 /* DocumentSearch.swift */; };
 		9F68FA7AA6A095B8A63862CC /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 56FFCC0CA8281F5EF9D480CB /* Localizable.xcstrings */; };
 		A0438BA9668C0CB53036A330 /* NotationThumbnails.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 26647049B7DA1F187598252C /* NotationThumbnails.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -135,7 +137,6 @@
 		B0158C5423097EF7FBA2CEB6 /* Covers.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5F3209331BC80AE0FCACF0 /* Covers.swift */; };
 		B0E0F3BC5747802F149F9F70 /* PaperTexture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEF7F845010D03EEB1AE02C /* PaperTexture.swift */; };
 		B33049AC1D7917A49273425B /* Platform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0BCBFF2F49C51B557974DB /* Platform.swift */; };
-		B35D7A6B7B673D3FC355CA93 /* NotationSearch in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 85E00B6D0C87B3A2A52A1E9F /* NotationSearch */; platformFilters = (maccatalyst, ); settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		B71E22D5B988118545588A57 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E905E34C38CE7BFB256A1F2 /* main.swift */; };
 		B7236124C6510FD546F4F159 /* Handwriting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 680895585AF71AB274872D08 /* Handwriting.swift */; };
 		B83117C66642049FC240E2C1 /* Assistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1033AE45CB398DC0A231E804 /* Assistant.swift */; };
@@ -269,10 +270,10 @@
 		FBABA2643A6508855C757E21 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 6;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
 			files = (
-				B35D7A6B7B673D3FC355CA93 /* NotationSearch in Embed Dependencies */,
+				9E17EF48CDA61B4B2583C0FD /* NotationSearch.app in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -330,7 +331,6 @@
 		809991C3AA94023C183E9184 /* AppFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppFont.swift; sourceTree = "<group>"; };
 		80CA991E96C2D030E821712A /* SecureNotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureNotesView.swift; sourceTree = "<group>"; };
 		832D32DF0857F2B9A32D55E9 /* LibraryLocationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryLocationView.swift; sourceTree = "<group>"; };
-		85E00B6D0C87B3A2A52A1E9F /* NotationSearch */ = {isa = PBXFileReference; includeInIndex = 0; path = NotationSearch; sourceTree = BUILT_PRODUCTS_DIR; };
 		89D1246E1F391226E8B35C5F /* ToolPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolPicker.swift; sourceTree = "<group>"; };
 		8CC7A35FA2C8A6F0DE40BA7A /* PencilInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilInput.swift; sourceTree = "<group>"; };
 		8FCBA249C5077FF7F6F7522F /* NotebookSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookSession.swift; sourceTree = "<group>"; };
@@ -353,6 +353,7 @@
 		AB92F37C6D4ADEF33348B378 /* SiriIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriIntents.swift; sourceTree = "<group>"; };
 		AEA12865454F054710743D59 /* LibraryResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryResults.swift; sourceTree = "<group>"; };
 		B4102C6B259231C3E51C3D8C /* OverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewView.swift; sourceTree = "<group>"; };
+		B4458EFC57FBBFF6AF33BC72 /* NotationSearch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NotationSearch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B5C1FA7BD3BFA15151169392 /* Tables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tables.swift; sourceTree = "<group>"; };
 		BAFFED6D959EDA5899E80514 /* LibrarySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySearch.swift; sourceTree = "<group>"; };
 		C0373DE696050CFFA9D926A0 /* NotationPreview.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotationPreview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -564,7 +565,7 @@
 			children = (
 				78DC8AD8B04F1B0213FF8731 /* Notation.app */,
 				C0373DE696050CFFA9D926A0 /* NotationPreview.appex */,
-				85E00B6D0C87B3A2A52A1E9F /* NotationSearch */,
+				B4458EFC57FBBFF6AF33BC72 /* NotationSearch.app */,
 				26647049B7DA1F187598252C /* NotationThumbnails.appex */,
 				AB01AAC2B514721F25265A0F /* NotationUITests.xctest */,
 			);
@@ -626,6 +627,7 @@
 			buildConfigurationList = F13D65D5D7373902B051DA45 /* Build configuration list for PBXNativeTarget "NotationSearch" */;
 			buildPhases = (
 				E880713754F6751C87DE250F /* Sources */,
+				9393FBB9B9DBE4BFF931D53D /* Resources */,
 			);
 			buildRules = (
 			);
@@ -636,8 +638,8 @@
 			packageProductDependencies = (
 			);
 			productName = NotationSearch;
-			productReference = 85E00B6D0C87B3A2A52A1E9F /* NotationSearch */;
-			productType = "com.apple.product-type.tool";
+			productReference = B4458EFC57FBBFF6AF33BC72 /* NotationSearch.app */;
+			productType = "com.apple.product-type.application";
 		};
 		892789B4A60CB9F6FC71FA7F /* NotationThumbnails */ = {
 			isa = PBXNativeTarget;
@@ -745,6 +747,14 @@
 				47FEE2A37AC47989AD18538A /* Assets.xcassets in Resources */,
 				7E662A53A9365D2D2ED76B58 /* InfoPlist.xcstrings in Resources */,
 				4A2E65C7669969C0C4A6EABC /* Localizable.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9393FBB9B9DBE4BFF931D53D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2BF8BE398CCDA1AAB5FA1257 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1120,7 +1130,7 @@
 				"ARCHS[sdk=macosx*]" = arm64;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "QuickLook/QuickLook-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = "QuickLook/Thumbnails-Info.plist";
@@ -1131,7 +1141,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.1.1;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation.NotationThumbnails;
 				SDKROOT = iphoneos;
@@ -1212,7 +1222,7 @@
 				"ARCHS[sdk=macosx*]" = arm64;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "QuickLook/QuickLook-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = "QuickLook/Thumbnails-Info.plist";
@@ -1223,7 +1233,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.1.1;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation.NotationThumbnails;
 				SDKROOT = iphoneos;
@@ -1243,7 +1253,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
@@ -1254,7 +1264,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.1.1;
 				NOTATION_KEEPS_RUNNING = NO;
 				"NOTATION_KEEPS_RUNNING[sdk=macosx*]" = YES;
 				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
@@ -1272,11 +1282,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = arm64;
-				CODE_SIGN_ENTITLEMENTS = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "Notation/Notation-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
+				ENABLE_DEBUG_DYLIB = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSBackgroundOnly = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1285,14 +1296,14 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/macosx";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1;
-				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
+				MARKETING_VERSION = 1.1.1;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation;
 				PRODUCT_NAME = NotationSearch;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../core/notation-ffi/include";
+				WRAPPER_EXTENSION = bundle;
 			};
 			name = Debug;
 		};
@@ -1300,11 +1311,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = arm64;
-				CODE_SIGN_ENTITLEMENTS = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "Notation/Notation-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
+				ENABLE_DEBUG_DYLIB = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSBackgroundOnly = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1313,14 +1325,14 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/macosx";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1;
-				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
+				MARKETING_VERSION = 1.1.1;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation;
 				PRODUCT_NAME = NotationSearch;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../core/notation-ffi/include";
+				WRAPPER_EXTENSION = bundle;
 			};
 			name = Release;
 		};
@@ -1334,7 +1346,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Notation/$(NOTATION_MAC_ENTITLEMENTS).entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
@@ -1345,7 +1357,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.1.1;
 				NOTATION_KEEPS_RUNNING = NO;
 				"NOTATION_KEEPS_RUNNING[sdk=macosx*]" = YES;
 				NOTATION_MAC_ENTITLEMENTS = "Notation-Mac";
@@ -1374,7 +1386,7 @@
 				"ARCHS[sdk=macosx*]" = arm64;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "QuickLook/QuickLook-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = "QuickLook/Preview-Info.plist";
@@ -1385,7 +1397,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.1.1;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation.NotationPreview;
 				SDKROOT = iphoneos;
@@ -1401,7 +1413,7 @@
 				"ARCHS[sdk=macosx*]" = arm64;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "QuickLook/QuickLook-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = "QuickLook/Preview-Info.plist";
@@ -1412,7 +1424,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(NOTATION_BUILD_DIR)/lib/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(NOTATION_BUILD_DIR)/lib/maccatalyst";
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.1.1;
 				OTHER_LDFLAGS = "-lnotation_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = design.tinyworkshop.notation.NotationPreview;
 				SDKROOT = iphoneos;
