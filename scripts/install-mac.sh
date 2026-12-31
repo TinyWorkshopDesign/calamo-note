@@ -11,10 +11,10 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 app=${NOTATION_APP:-/Applications/Calamo Note.app}
 derived="${NOTATION_BUILD_DIR:-$HOME/.cache/build/notation}/mac-install"
 new="$derived/Build/Products/Release-maccatalyst/Notation.app"
-service=design.tinyworkshop.notation.search
+service="gui/$(id -u)/design.tinyworkshop.notation.search"
 
 team_of() { codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p' | grep -v '^not set$' || true; }
-is_open() { pgrep -f "^$app/Contents/MacOS/Notation" >/dev/null; }
+is_open() { pgrep -f "^$app/Contents/MacOS/Notation( |\$)" >/dev/null; }
 
 team=${NOTATION_TEAM:-}
 [ -n "$team" ] || team=$(team_of "$app")
@@ -29,7 +29,7 @@ if [ -z "$state" ] || [ ! -d "$new" ] || [ "$(cat "$derived/built" 2>/dev/null)"
     xcodebuild -quiet -project "$root/apple/Notation.xcodeproj" -scheme Notation -configuration Release \
         -destination 'platform=macOS,variant=Mac Catalyst,arch=arm64' -derivedDataPath "$derived" \
         DEVELOPMENT_TEAM="$team" NOTATION_MAC_ENTITLEMENTS=Notation-Mac-Signed -allowProvisioningUpdates build
-    codesign --verify --deep --strict "$new"
+    "$root/scripts/sign-mac-service.sh" "$new"
     [ "$(team_of "$new")" = "$team" ] || { echo "It was signed by another team." >&2; exit 1; }
     echo "$state" > "$derived/built"
 fi
@@ -48,6 +48,8 @@ if ! mv "$next" "$app"; then
     exit 1
 fi
 rm -rf "$old" "$new" "$derived/built"
-# The service still runs from the old one.
-if [ -z "${NOTATION_APP:-}" ]; then launchctl kickstart -k "gui/$(id -u)/$service" 2>/dev/null || true; fi
+# The service still runs from the old one. If its place in the app changed, the app registers it
+# again when it is opened.
+if [ -z "${NOTATION_APP:-}" ]; then launchctl kickstart -k "$service" 2>/dev/null || true; fi
 echo "Installed: $app"
+echo "Open it once, if Always Ready is on: it puts the new service in place of the old one."
