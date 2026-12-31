@@ -60,7 +60,7 @@ enum PdfAssets {
 
     /// Copies a file into a package, encrypted if it is a secure one.
     static func store(_ source: URL, as path: String, in package: URL) throws {
-        if Core.isSecure(package) { return try Core.addDocument(source, as: path, to: package) }
+        if try Core.isSecure(package) { return try Core.addDocument(source, as: path, to: package) }
         guard let dest = assetURL(path, in: package) else { throw CoreError(message: loc("The PDF could not be read.")) }
         try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         // A clone when both are on the same volume: no data is copied.
@@ -93,9 +93,11 @@ enum PdfAssets {
         return url
     }
 
-    /// A document of a package, read from its file, or from memory if it is secure.
+    /// A document of a package, read from its file, or from memory if it is secure; nil
+    /// also if it can not be told which.
     static func open<Document>(_ path: String, in package: URL, file: (URL) -> Document?, data: (Data) -> Document?) -> Document? {
-        if Core.isSecure(package) { return Core.document(path, in: package).flatMap(data) }
+        guard let isSecure = try? Core.isSecure(package) else { return nil }
+        if isSecure { return Core.document(path, in: package).flatMap(data) }
         return assetURL(path, in: package).flatMap(file)
     }
 

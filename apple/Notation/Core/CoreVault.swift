@@ -18,7 +18,12 @@ extension Core {
         return try? JSONDecoder().decode(PackageID.self, from: Data(json.utf8))
     }
 
-    static func isSecure(_ package: URL) -> Bool { identify(package)?.vault != nil }
+    /// Throws if it can not be told, as while a sync service replaces the lock: a secure
+    /// notebook must never be taken for one in clear.
+    static func isSecure(_ package: URL) throws -> Bool {
+        guard let identity = identify(package) else { throw CoreError(message: loc("It is not a readable notebook.")) }
+        return identity.vault != nil
+    }
 
     /// The same password is typed with different characters on different systems.
     private static func normal(_ password: String) -> String { password.precomposedStringWithCanonicalMapping }

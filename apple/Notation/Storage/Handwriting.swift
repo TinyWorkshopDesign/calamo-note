@@ -127,13 +127,16 @@ actor HandwritingReader {
         return writing
     }
 
-    /// Reads a page of a notebook that is not open; nil if it is not there any more.
+    /// Reads a page of a notebook that is not open; nil if it is not there any more, or
+    /// can not be read now.
     func read(_ page: PageInfo, in package: URL) async -> PageWriting? {
         if opened?.package != package || opened?.core.info.pages.first(where: { $0.id == page.id })?.ink != page.ink {
             opened = (try? CoreNotebook.open(at: package, device: Thumbnails.readerDevice)).map { (package, $0) }
         }
         guard let core = opened?.core, let now = core.info.pages.first(where: { $0.id == page.id }) else { return nil }
-        return await read(now, lines: core.inkLines(now.id), of: core.info.id, isSecure: Core.isSecure(package))
+        // Text of a secure notebook must not get to the caches folder.
+        guard let isSecure = try? Core.isSecure(package) else { return nil }
+        return await read(now, lines: core.inkLines(now.id), of: core.info.id, isSecure: isSecure)
     }
 
     /// Forgets what is only in memory.
