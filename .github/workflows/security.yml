@@ -44,3 +44,12 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  scanner.tar.gz" | sha256sum --check
           tar -xzf scanner.tar.gz gitleaks
           ./gitleaks dir --redact --no-banner "$GITHUB_WORKSPACE"
+  # Which versions the computers that keep themselves up to date accept.
+  updates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: scripts/test-update.sh
