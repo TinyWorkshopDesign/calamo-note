@@ -6,6 +6,7 @@ members = ["notation-core", "notation-ffi"]
 version = "1.0.0"
 edition = "2021"
 publish = false
+license = "Apache-2.0"
 
 [profile.release]
 opt-level = 3
