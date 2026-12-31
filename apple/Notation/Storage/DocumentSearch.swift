@@ -87,9 +87,9 @@ actor DocumentText {
     /// Pages read from the open documents, which keep every page they have opened.
     private var pagesRead = 0
 
-    init(package: URL, isSecure: Bool? = nil) {
+    init(package: URL, isSecure: Bool) {
         self.package = package
-        self.isSecure = isSecure ?? Core.isSecure(package)
+        self.isSecure = isSecure
     }
 
     // MARK: - Loading
