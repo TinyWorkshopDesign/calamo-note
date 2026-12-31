@@ -556,7 +556,7 @@ pub fn folder_icon(ui: &Ui, rect: Rect, color: &str, symbol: &str, state: Folder
     let front = icons::folder(ui.painter(), rect, c, state);
     // Chosen, a check is there.
     if !symbol.is_empty() && state != FolderState::Selected {
-        icons::symbol(ui.painter(), front, symbol, Color32::WHITE);
+        icons::symbol(ui.painter(), front, symbol, icons::folder_ink(c));
     }
 }
 
@@ -628,7 +628,7 @@ fn folder_sheet(
                     let selected = *symbol == id;
                     let fill = if selected { crate::ui::color_of(color) } else { crate::theme::now().button };
                     ui.painter().rect_filled(rect.shrink(2.0), crate::theme::CORNER, fill);
-                    let ink = if selected { Color32::WHITE } else { ui.visuals().text_color() };
+                    let ink = if selected { icons::folder_ink(fill) } else { ui.visuals().text_color() };
                     let r = Rect::from_center_size(rect.center(), Vec2::splat(22.0));
                     if id.is_empty() { icons::folder_outline(ui.painter(), r, ink) } else { icons::symbol(ui.painter(), r, id, ink) }
                     if response.on_hover_text(tr(n)).clicked() {

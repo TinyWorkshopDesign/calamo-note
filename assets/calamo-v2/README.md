@@ -17,7 +17,7 @@ petrol field (#07594f) use the approved V2 coordinates. Do not recenter the slit
 
 ## Controls
 
-Use icons/*.svg as 24-unit template images in the Apple asset catalog. The paths
+Except for the folder previews, use icons/*.svg as 24-unit template images in the Apple asset catalog. The paths
 carry an explicit black 1.8-unit stroke, round caps and joins, and no fill,
 except the nib of felt, which is solid. In Rust, filled("felt") gives the
 indices of the paths to paint inside too.
@@ -34,8 +34,9 @@ short lines in grip and ellipsis are intentional dots.
 For filled folders paint closed polygons in order. The first is the back and
 the last closed polygon is the front. The full state has two intervening sheets.
 The selected state ends with an open check stroke. A sloping lip marks the open
-state. Use contrasting paper and check tints. The full SVG template omits
-occluded edges to avoid dark knots at 24 px.
+state. Use contrasting paper and check tints. The four complete folder SVGs preview
+the states in color. SwiftUI tints the individual back, rear sheet, paper,
+front and open lip masks and places the symbol or check over the pocket.
 
 ## Covers
 

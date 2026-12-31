@@ -510,14 +510,14 @@ fn card(app: &mut App, ui: &mut Ui, item: &Item, kind: Kind, width: f32) {
         let (detail, family) = match item {
             Item::Folder(f) => {
                 let count = app.folders().count(&f.path, app.library.listed());
+                let inside = app.folders().inside(&f.path).len();
                 let state = match chosen {
                     Some(true) => FolderState::Selected,
                     _ if highlighted => FolderState::Open,
-                    _ if count > 0 => FolderState::Full,
+                    _ if count > 0 || inside > 0 => FolderState::Full,
                     _ => FolderState::Closed,
                 };
                 folder_icon(ui, cover.shrink(6.0), &f.color, &f.symbol, state);
-                let inside = app.folders().inside(&f.path).len();
                 let detail = match (count, inside) {
                     (0, 0) => tr("Empty Folder"),
                     (1, _) => tr("1 notebook"),
@@ -815,7 +815,8 @@ fn row(ui: &mut Ui, name: &str, depth: usize, count: usize, selected: bool, look
     let icon = Rect::from_center_size(pos2(left + 11.0, rect.center().y), Vec2::splat(22.0));
     let family = match look {
         Ok(f) => {
-            folder_icon(ui, icon, &f.color, &f.symbol, if selected { FolderState::Open } else { FolderState::Closed });
+            let state = if selected { FolderState::Open } else if count > 0 || chevron.is_some() { FolderState::Full } else { FolderState::Closed };
+            folder_icon(ui, icon, &f.color, &f.symbol, state);
             crate::fonts::folders()
         }
         Err(drawing) => {

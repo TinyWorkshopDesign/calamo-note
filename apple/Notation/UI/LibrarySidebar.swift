@@ -92,7 +92,7 @@ struct LibrarySidebar: View {
     private func folderRow(_ f: NotebookFolder, hasInside: Bool, isClosed: Bool) -> some View {
         let count = store.contents(of: f).count, isCurrent = current == .folder(f.path)
         // Those with a symbol of their own are known by it.
-        return SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.image, folder: isCurrent ? .open : count > 0 ? .full : .empty, color: FolderColor.color(f.color),
+        return SidebarRow(name: f.name, icon: FolderSymbol(rawValue: f.symbol)?.image, folder: isCurrent ? .open : (hasInside || count > 0) ? .full : .empty, folderColor: f.color,
                    count: count, isCurrent: isCurrent, role: .folders,
                    level: NotebookFolder.depth(f.path) - 1, isClosed: hasInside ? isClosed : nil,
                    toggle: { setClosed(f.path, !isClosed) }, drop: { store.drop($0, into: f.path) },
@@ -122,7 +122,7 @@ private struct SidebarRow: View {
     var icon: Image?
     var glyph: String?
     var folder = FolderState.empty
-    var color = Color.accentColor
+    var folderColor = ""
     var count = 0
     var isCurrent: Bool
     var role = AppFonts.Role.interface
@@ -158,11 +158,15 @@ private struct SidebarRow: View {
             Button(action: action) {
                 HStack(spacing: 10) {
                     Group {
-                        if let icon { icon.font(.system(size: 17)) } else {
-                            Image(glyph ?? (targeted ? FolderState.open : folder).glyph).resizable().frame(width: 22, height: 22)
+                        if let icon {
+                            icon.font(.system(size: 17))
+                        } else if let glyph {
+                            Image(glyph).resizable().frame(width: 22, height: 22)
+                        } else {
+                            FolderIcon(color: folderColor, symbol: "", size: 17.6, state: targeted ? .open : folder)
                         }
                     }
-                        .foregroundStyle(color)
+                        .foregroundStyle(FolderColor.color(folderColor))
                         .frame(width: 26)
                     Text(name).appFont(.body, weight: isCurrent ? .semibold : .regular, for: role).lineLimit(1).foregroundStyle(isCurrent ? .theme(\.accent) : .theme(\.ink))
                     Spacer(minLength: 4)
