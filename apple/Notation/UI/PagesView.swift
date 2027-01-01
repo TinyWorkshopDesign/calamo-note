@@ -259,7 +259,21 @@ extension Exporter {
             data = pdf(session.core, title: title, pages: pages, package: session.url)
         }
         let url = dir.appendingPathComponent(name)
-        return (try? data?.write(to: url)) != nil ? url : nil
+        guard let data, (try? data.write(to: url, options: [.atomic, .completeFileProtection])) != nil else {
+            try? FileManager.default.removeItem(at: dir)
+            return nil
+        }
+        return url
+    }
+
+    /// Removes temporary export folders left behind by earlier sessions.
+    static func discardStaleExports() {
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory
+        guard let items = try? fm.contentsOfDirectory(at: temp, includingPropertiesForKeys: nil) else { return }
+        for item in items where item.lastPathComponent.hasPrefix("export-") {
+            try? fm.removeItem(at: item)
+        }
     }
 }
 
@@ -271,9 +285,12 @@ struct ShareItem: Identifiable {
 /// System share sheet (save to Files, AirDrop, Mail, print...).
 struct ShareSheet: UIViewControllerRepresentable {
     var items: [Any]
+    var onComplete: () -> Void = {}
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, _, _, _ in onComplete() }
+        return vc
     }
 
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}

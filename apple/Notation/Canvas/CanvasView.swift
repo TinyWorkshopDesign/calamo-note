@@ -15,12 +15,31 @@ enum InkClipboard {
 
     /// Another one in tests, that must not take what the person copied.
     static var board = UIPasteboard.general
+    private static var secureChangeCount: Int?
 
     static var json: String? {
         get { InkClipboard.board.data(forPasteboardType: pasteboardType).flatMap { String(data: $0, encoding: .utf8) } }
         set {
-            if let newValue { InkClipboard.board.setData(Data(newValue.utf8), forPasteboardType: pasteboardType) }
+            if let newValue { put(newValue, isSecure: false) }
         }
+    }
+
+    static func put(_ json: String, isSecure: Bool) {
+        let data = Data(json.utf8)
+        if isSecure {
+            InkClipboard.board.setItems([[pasteboardType: data]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+            secureChangeCount = InkClipboard.board.changeCount
+        } else {
+            InkClipboard.board.setData(data, forPasteboardType: pasteboardType)
+            secureChangeCount = nil
+        }
+    }
+
+    static func clearSecure() {
+        if let count = secureChangeCount, InkClipboard.board.changeCount == count {
+            InkClipboard.board.items = []
+        }
+        secureChangeCount = nil
     }
 
     static var hasContent: Bool { InkClipboard.board.contains(pasteboardTypes: [pasteboardType]) }
@@ -2390,7 +2409,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
                 refreshSelection()
             }
         }
-        if let json = session?.core.copySelection() { InkClipboard.json = json }
+        if let json = session?.core.copySelection() { InkClipboard.put(json, isSecure: session?.isSecure == true) }
     }
 
     func cutSelection() {
@@ -3280,6 +3299,7 @@ final class CanvasView: UIView, TextEditing, UIScrollViewDelegate, UIPencilInter
 
     /// Of the notebook, for the ids of what is copied.
     var notebookKey: String { session?.info.id ?? "" }
+    var isSecureSession: Bool { session?.isSecure == true }
 
     /// Cut, the formulas that read it wait for it: they read it again once it is pasted, on any page.
     func copyTable(_ id: String, cut: Bool) {

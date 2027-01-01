@@ -138,6 +138,9 @@ final class NotebookStore: ObservableObject {
         guard location == nil else { return }
         Task.detached(priority: .userInitiated) {
             if testLibraryName == nil {
+                #if canImport(UIKit)
+                await MainActor.run { Exporter.discardStaleExports() }
+                #endif
                 let old = URL.cachesDirectory.appendingPathComponent("document-text-1", isDirectory: true)
                 do { try DocumentIndex.clearOldFiles(in: old) }
                 catch { await MainActor.run { self.lastError = error.localizedDescription } }
@@ -1219,7 +1222,14 @@ final class NotebookStore: ObservableObject {
         secure = []
         deleted = deleted.map { $0.isSecure ? $0.closed : $0 }
         PdfAssets.closeAll()
-        Task { await HandwritingReader.shared.forgetMemory() }
+        #if canImport(UIKit)
+        InkClipboard.clearSecure()
+        TableClipboard.clearSecure()
+        #endif
+        Task {
+            await HandwritingReader.shared.forgetMemory()
+            await HandwritingReader.shared.closeNotebook()
+        }
         updateSecureState()
         refresh()
     }

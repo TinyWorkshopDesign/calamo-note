@@ -411,6 +411,7 @@ impl App {
         }
         secure::lock();
         self.form = Default::default();
+        (self.clipboard, self.cells, self.letters) = (None, None, None);
         (self.unlock_sheet, self.after_unlock, self.left_at) = (false, None, None);
         self.library.lock();
         let _ = self.jobs.send(Job::Secure);

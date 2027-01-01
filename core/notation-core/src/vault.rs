@@ -224,7 +224,7 @@ impl Wrap {
         }
         let kdf = Kdf::new()?;
         let vault_key = BASE64_STANDARD.encode(kdf.key(password)?.seal(&key.0[..], &Self::about(vault))?);
-        let mut wrap = Wrap { vault: vault.into(), revision: crate::notebook::now_ms().max(after + 1), kdf, vault_key, proof: String::new() };
+        let mut wrap = Wrap { vault: vault.into(), revision: crate::notebook::now_ms().max(after.saturating_add(1)), kdf, vault_key, proof: String::new() };
         wrap.proof = BASE64_STANDARD.encode(key.seal(&[], &wrap.contents())?);
         Ok(wrap)
     }
@@ -232,6 +232,21 @@ impl Wrap {
     fn contents(&self) -> String {
         let k = &self.kdf;
         format!("notation-lock:{}:{}:{}:{}:{}:{}:{}:{}", self.vault, self.revision, k.name, k.memory, k.passes, k.lanes, k.salt, self.vault_key)
+    }
+
+    fn is_well_formed(&self) -> bool {
+        let k = &self.kdf;
+        k.name == "argon2id"
+            && k.memory > 0
+            && k.memory <= 256 << 10
+            && k.passes > 0
+            && k.passes <= 8
+            && k.lanes > 0
+            && k.lanes <= 8
+            && ![&self.vault, &k.name, &k.salt, &self.vault_key].iter().any(|field| field.contains(':'))
+            && decode(&k.salt).is_ok_and(|b| !b.is_empty())
+            && decode(&self.vault_key).is_ok_and(|b| b.len() >= NONCE + KEY + TAG)
+            && decode(&self.proof).is_ok_and(|b| b.len() >= NONCE + TAG)
     }
 
     fn is_genuine(&self, key: &Key) -> bool {
@@ -366,7 +381,8 @@ pub fn change_password(vault: &str, password: &str) -> io::Result<()> {
 // MARK: - Packages
 
 fn read_lock(package: &Path) -> io::Result<Lock> {
-    serde_json::from_slice(&fs::read(package.join(LOCK_FILE))?).map_err(|_| invalid("damaged lock"))
+    let bytes = store::read_regular_limited(&package.join(LOCK_FILE), store::MAX_META_BYTES, "lock")?;
+    serde_json::from_slice(&bytes).map_err(|_| invalid("damaged lock"))
 }
 
 fn write_lock(package: &Path, lock: &Lock) -> io::Result<()> {
@@ -463,10 +479,26 @@ pub fn update_lock(package: &Path) -> io::Result<bool> {
 
 /// Of two copies of a lock, whether the first has a later password.
 pub(crate) fn is_newer_lock(a: &Path, b: &Path) -> bool {
-    let read = |p: &Path| fs::read(p).ok().and_then(|t| serde_json::from_slice::<Lock>(&t).ok());
+    let read = |p: &Path| {
+        store::read_regular_limited(p, store::MAX_META_BYTES, "lock")
+            .ok()
+            .and_then(|t| serde_json::from_slice::<Lock>(&t).ok())
+    };
+    let accepts = |lock: &Lock| {
+        if !lock.wrap.is_well_formed() {
+            return false;
+        }
+        match unlocked().get(&lock.wrap.vault) {
+            Some(u) => lock.wrap.is_genuine(&u.key),
+            None => true,
+        }
+    };
     match (read(a), read(b)) {
-        (Some(a), Some(b)) => a.wrap.vault == b.wrap.vault && a.notebook_key == b.notebook_key && a.wrap.revision > b.wrap.revision,
-        (a, b) => a.is_some() && b.is_none(),
+        (Some(a), Some(b)) => {
+            a.wrap.vault == b.wrap.vault && a.notebook_key == b.notebook_key && a.wrap.revision > b.wrap.revision && accepts(&a)
+        }
+        (Some(a), None) => accepts(&a),
+        (None, _) => false,
     }
 }
 

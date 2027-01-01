@@ -89,7 +89,8 @@ private struct ServerSection: View {
 
     private func copyButton(_ title: String, _ text: String) -> some View {
         Button(copied == title ? loc("Copied") : title) {
-            UIPasteboard.general.string = text
+            UIPasteboard.general.setItems([["public.utf8-plain-text": text]],
+                                          options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
             copied = title
         }
     }

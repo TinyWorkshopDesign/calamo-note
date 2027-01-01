@@ -31,7 +31,7 @@ struct CoverEditor: View {
         let t = edit.title.trimmingCharacters(in: .whitespaces)
         return t.isEmpty ? loc("Untitled") : t
     }
-    private var photo: URL? { edit.draft.photo ?? session.info.cover.asset.map { session.url.appendingPathComponent($0) } }
+    private var photo: CoverPhoto? { edit.draft.photo.map(CoverPhoto.temporary) ?? session.info.cover.asset.map { .asset($0, in: session.url) } }
 
     var body: some View {
         GeometryReader { geo in

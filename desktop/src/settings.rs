@@ -620,8 +620,14 @@ fn password_sheet(app: &mut App, ctx: &egui::Context) {
     });
     match done {
         Some(true) => app.set_password(change),
-        Some(false) => app.password_sheet = None,
-        None if modal.should_close() && !app.busy => app.password_sheet = None,
+        Some(false) => {
+            app.password_sheet = None;
+            app.form = Default::default();
+        }
+        None if modal.should_close() && !app.busy => {
+            app.password_sheet = None;
+            app.form = Default::default();
+        }
         None => {}
     }
 }

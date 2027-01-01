@@ -1,6 +1,7 @@
 // Run with scripts/test-unreadable-lock.sh, with a home folder of its own.
 import CoreGraphics
 import Foundation
+import ImageIO
 
 func check(_ ok: Bool, _ what: String, line: Int = #line) {
     print(ok ? "ok      \(what)" : "FAILED  \(what) (line \(line))")
@@ -77,6 +78,29 @@ for (how, bytes) in [("missing", nil), ("damaged", whole.prefix(whole.count / 2)
 let count = assets(secure.url).count
 check(PdfAssets.open(inSecure!.path, in: secure.url, file: { _ in nil }, data: { $0 }) == original, "lock back: the document opens")
 check(imports(pdf, secure.url) != nil && assets(secure.url).count == count + 1, "lock back: another one can be added")
+
+// Photo covers must never read outside a package or bypass PdfAssets validation.
+let outsideImg = folder.appendingPathComponent("outside.png")
+let ctx = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+ctx.setFillColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1)
+ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+let img = ctx.makeImage()!
+let dst = CGImageDestinationCreateWithURL(outsideImg as CFURL, "public.png" as CFString, 1, nil)!
+CGImageDestinationAddImage(dst, img, nil)
+CGImageDestinationFinalize(dst)
+let photoCover = CoverInfo(design: CoverInfo.photoDesign, asset: "../outside.png")
+check(Covers.image(photoCover, title: "T", notebook: plain.core.info.id, photo: .asset("../outside.png", in: plain.url), width: 120) == nil,
+      "photo cover traversal outside package is refused")
+check(Covers.image(photoCover, title: "T", notebook: plain.core.info.id, photo: .asset("assets/sub/../../outside.png", in: plain.url), width: 120) == nil,
+      "photo cover nested traversal is refused")
+check(Covers.image(photoCover, title: "T", notebook: plain.core.info.id, photo: .temporary(outsideImg), width: 120) == nil,
+      "photo cover temporary path outside temp dir is refused")
+try PdfAssets.store(outsideImg, as: "assets/cover.png", in: plain.url)
+check(Covers.image(CoverInfo(design: CoverInfo.photoDesign, asset: "assets/cover.png"), title: "T",
+                   notebook: plain.core.info.id, photo: .asset("assets/cover.png", in: plain.url), width: 120) != nil,
+      "photo cover inside package assets is allowed")
 
 print(failures == 0 ? "All passed." : "\(failures) failed.")
 exit(failures == 0 ? 0 : 1)

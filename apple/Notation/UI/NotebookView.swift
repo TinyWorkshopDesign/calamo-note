@@ -511,7 +511,13 @@ struct NotebookView: View {
             }
         }
         .sheet(item: $shareItem) { item in
-            ShareSheet(items: [item.url])
+            let folder = item.url.deletingLastPathComponent()
+            ShareSheet(items: [item.url]) {
+                try? FileManager.default.removeItem(at: folder)
+            }
+            .onDisappear {
+                try? FileManager.default.removeItem(at: folder)
+            }
         }
         .overlay {
             if let dropPage {
