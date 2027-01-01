@@ -6,7 +6,7 @@ struct CoverView: View {
     var cover: CoverInfo
     var title: String
     var notebook: String?
-    var photo: URL?
+    var photo: CoverPhoto?
     /// In points.
     var width: CGFloat
     /// Shows a small drawing while a large one is made.
@@ -17,7 +17,7 @@ struct CoverView: View {
     @State private var image: CGImage?
 
     private struct Key: Equatable {
-        var cover: CoverInfo, title: String, photo: URL?, width: CGFloat
+        var cover: CoverInfo, title: String, photo: CoverPhoto?, width: CGFloat
     }
 
     var body: some View {
@@ -151,7 +151,7 @@ struct CoverChooser: View {
     var title: String
     var notebook: String?
     /// Picture the notebook already has.
-    var currentPhoto: URL?
+    var currentPhoto: CoverPhoto?
 
     private enum Tab: String, CaseIterable, Identifiable {
         case simple, paper, pattern, other
@@ -275,7 +275,7 @@ struct CoverChooser: View {
         } label: {
             item(draft.cover.isPhoto ? loc("Change Photo…") : loc("Photo…"), selected: draft.cover.isPhoto) {
                 if draft.cover.isPhoto {
-                    CoverView(cover: draft.cover, title: title, photo: draft.photo ?? currentPhoto, width: 84)
+                    CoverView(cover: draft.cover, title: title, photo: draft.photo.map(CoverPhoto.temporary) ?? currentPhoto, width: 84)
                 } else {
                     placeholder("photo")
                 }
@@ -284,7 +284,7 @@ struct CoverChooser: View {
         .buttonStyle(.plain)
         .onEnlarge {
             guard draft.cover.isPhoto else { return }
-            zoomed = ZoomedCover(cover: draft.cover, title: title, photo: draft.photo ?? currentPhoto)
+            zoomed = ZoomedCover(cover: draft.cover, title: title, photo: draft.photo.map(CoverPhoto.temporary) ?? currentPhoto)
         }
     }
 
@@ -345,7 +345,7 @@ struct CoverSheet: View {
         _draft = State(initialValue: CoverDraft(cover: notebook.info.cover))
     }
 
-    private var currentPhoto: URL? { notebook.info.cover.asset.map { notebook.url.appendingPathComponent($0) } }
+    private var currentPhoto: CoverPhoto? { notebook.info.cover.asset.map { .asset($0, in: notebook.url) } }
 
     var body: some View {
         NavigationStack {
@@ -364,10 +364,10 @@ struct CoverSheet: View {
                             .shadow(color: .black.opacity(0.2), radius: 5, y: 2)
                         } else {
                             CoverView(cover: draft.cover, title: notebook.title, notebook: notebook.info.id,
-                                      photo: draft.photo ?? currentPhoto, width: 190)
+                                      photo: draft.photo.map(CoverPhoto.temporary) ?? currentPhoto, width: 190)
                                 .onEnlarge {
                                     zoomed = ZoomedCover(cover: draft.cover, title: notebook.title, notebook: notebook.info.id,
-                                                         photo: draft.photo ?? currentPhoto)
+                                                         photo: draft.photo.map(CoverPhoto.temporary) ?? currentPhoto)
                                 }
                                 .accessibilityIdentifier("coverPreview")
                         }

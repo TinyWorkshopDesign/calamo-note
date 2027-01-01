@@ -766,6 +766,7 @@ impl NtTitleSize {
 /// How large the title may be (thread safe). False: no title, or an unknown design.
 #[no_mangle]
 pub unsafe extern "C" fn nt_cover_title_room(cover: *const c_char, out: *mut NtTitleRoom) -> bool {
+    if out.is_null() { return false; }
     let Some(r) = parse_cover(cover).and_then(|c| cover::title_room(&c)) else { return false };
     let (w, h) = (cover::COVER_WIDTH as f32, cover::COVER_HEIGHT as f32);
     *out = NtTitleRoom {

@@ -7,7 +7,7 @@
 //! clear in either folder (`is_replaced`).
 
 use crate::library::LIBRARY_DIR;
-use crate::store::{device_of_log, log_bytes, read_manifest, replace, Manifest, Replaced, PACKAGE_EXTENSION};
+use crate::store::{device_of_log, ensure_real_dir, log_bytes, read_manifest, replace, Manifest, Replaced, PACKAGE_EXTENSION};
 use crate::transfer::{self, files, join_logs, merge_package};
 use crate::vault::LOCK_FILE;
 use serde::{Deserialize, Serialize};
@@ -82,7 +82,11 @@ fn look(dir: &Path, dates: bool) -> String {
 fn packages(root: &Path) -> io::Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     for entry in fs::read_dir(root)? {
-        let Ok(name) = entry?.file_name().into_string() else { continue };
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else { continue };
         if !name.starts_with('.') && Path::new(&name).extension().is_some_and(|e| e == PACKAGE_EXTENSION) {
             out.insert(name);
         }
@@ -251,6 +255,8 @@ pub fn joined(main: &Path, copy: &Path, state_file: &Path, changed: &Changed) ->
 /// there were some to add; with `only_look` they are not.
 pub fn bring_library(from: &Path, into: &Path, only_look: bool) -> io::Result<bool> {
     let (from, into) = (from.join(LIBRARY_DIR), into.join(LIBRARY_DIR));
+    ensure_real_dir(&from)?;
+    ensure_real_dir(&into)?;
     let entries = match fs::read_dir(&from) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -258,12 +264,23 @@ pub fn bring_library(from: &Path, into: &Path, only_look: bool) -> io::Result<bo
     };
     let mut added = false;
     for entry in entries {
-        let name = entry?.file_name();
+        let entry = entry?;
+        let name = entry.file_name();
         if name.to_str().and_then(device_of_log).is_none() {
             continue;
         }
+        if !entry.file_type()?.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "symlinks and special files are not allowed in notebooks"));
+        }
         let dest = into.join(&name);
-        let old = if dest.exists() { log_bytes(&dest)? } else { Vec::new() };
+        let old = match fs::symlink_metadata(&dest) {
+            Ok(meta) if !meta.file_type().is_file() => {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "symlinks and special files are not allowed in notebooks"));
+            }
+            Ok(_) => log_bytes(&dest)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
         if let Some(joined) = join_logs(&log_bytes(&from.join(&name))?, &old)? {
             added = true;
             if !only_look {

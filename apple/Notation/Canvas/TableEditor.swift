@@ -703,7 +703,8 @@ final class TableEditor: ObservableObject {
         let rows = area.rows.map { table.rows[$0].id }, columns = area.columns.map { table.columns[$0].id }
         guard let cells = core.copyCells(table.id, rows: rows, columns: columns) else { return }
         // A formula alone is given to other apps as it is written.
-        TableClipboard.put(TableClipboard.Cells(notebook: canvas.notebookKey, table: table.id, rows: rows, columns: columns, cells: cells), text: area.count == 1 && isFormula ? draft : copied, cut: cut)
+        TableClipboard.put(TableClipboard.Cells(notebook: canvas.notebookKey, table: table.id, rows: rows, columns: columns, cells: cells),
+                           text: area.count == 1 && isFormula ? draft : copied, cut: cut, isSecure: canvas.isSecureSession)
         if cut { clear() }
     }
 
@@ -1187,12 +1188,26 @@ enum TableClipboard {
     static let type = "design.tinyworkshop.notation.cells"
     /// What the clipboard counted when they were cut: only the first time they are pasted they move.
     private static var cut: Int?
+    private static var secureChangeCount: Int?
 
-    static func put(_ cells: Cells, text: String, cut isCut: Bool) {
+    static func put(_ cells: Cells, text: String, cut isCut: Bool, isSecure: Bool = false) {
         var item: [String: Any] = ["public.utf8-plain-text": text]
         if let data = try? JSONEncoder().encode(cells) { item[type] = data }
-        InkClipboard.board.setItems([item])
+        if isSecure {
+            InkClipboard.board.setItems([item], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+            secureChangeCount = InkClipboard.board.changeCount
+        } else {
+            InkClipboard.board.setItems([item])
+            secureChangeCount = nil
+        }
         cut = isCut ? InkClipboard.board.changeCount : nil
+    }
+
+    static func clearSecure() {
+        if let count = secureChangeCount, InkClipboard.board.changeCount == count {
+            InkClipboard.board.items = []
+        }
+        secureChangeCount = nil
     }
 
     static var hasContent: Bool { InkClipboard.board.contains(pasteboardTypes: [type]) }

@@ -508,3 +508,71 @@ fn rotation_creates_an_independent_encrypted_copy() {
     assert_eq!(vault::read_asset(&to, "assets/doc.pdf").unwrap(), b"private document");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn forged_lock_does_not_replace_genuine_lock_during_merge() {
+    let (_guard, dir) = start("forged-merge");
+    let (a, b) = (dir.join("a.notation"), dir.join("b.notation"));
+    let id = vault::create("first").unwrap();
+    secure(&id, &a, "nb1", "One").flush().unwrap();
+    copy(&a, &b);
+    let path = a.join(vault::LOCK_FILE);
+    let mut forged: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    forged["revision"] = serde_json::json!(u64::MAX);
+    forged["vaultKey"] = serde_json::json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    fs::write(&path, forged.to_string()).unwrap();
+    // Vault is unlocked: merge_package refuses to overwrite b's valid lock with a forged one.
+    merge_package(&a, &b).unwrap();
+    vault::lock_all();
+    assert_eq!(vault::unlock(&b, "first").unwrap(), id);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_manifest_lock_and_ops_are_refused() {
+    use std::os::unix::fs::symlink;
+    let (_guard, dir) = start("symlink-core");
+    let outside = dir.join("outside.txt");
+    fs::write(&outside, "outside").unwrap();
+    let plain = dir.join("plain.notation");
+    let mut nb = Notebook::create(&plain, "deviceA", "nb1", "Plain", PageTemplate::Lined).unwrap();
+    nb.flush().unwrap();
+
+    // Symlinked log file must not be read or appended to.
+    let target = dir.join("victim.jsonl");
+    fs::write(&target, "").unwrap();
+    symlink(&target, plain.join("ops/deviceB.jsonl")).unwrap();
+    assert!(Notebook::open(&plain, "deviceB").is_err());
+    let mut writer = Notebook::create(&dir.join("w.notation"), "deviceB", "nb2", "W", PageTemplate::Lined).unwrap();
+    fs::remove_file(dir.join("w.notation/ops/deviceB.jsonl")).unwrap();
+    symlink(&target, dir.join("w.notation/ops/deviceB.jsonl")).unwrap();
+    writer.set_title("Injected");
+    assert!(writer.flush().is_err());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "");
+
+    // Symlinked ops directory must be refused.
+    let linked_ops = dir.join("linked_ops.notation");
+    copy(&plain, &linked_ops);
+    fs::remove_dir_all(linked_ops.join("ops")).unwrap();
+    let external_dir = dir.join("external_dir");
+    fs::create_dir(&external_dir).unwrap();
+    symlink(&external_dir, linked_ops.join("ops")).unwrap();
+    assert!(Notebook::open(&linked_ops, "deviceC").is_err());
+
+    // Symlinked manifest must be refused.
+    let linked_manifest = dir.join("linked_manifest.notation");
+    fs::create_dir_all(linked_manifest.join("ops")).unwrap();
+    symlink(&outside, linked_manifest.join("manifest.json")).unwrap();
+    assert!(store::read_manifest(&linked_manifest).is_err());
+
+    // Oversized manifest (> 1 MiB) must be refused.
+    let big = dir.join("big.notation");
+    fs::create_dir_all(big.join("ops")).unwrap();
+    let f = fs::File::create(big.join("manifest.json")).unwrap();
+    f.set_len((1 << 20) + 1).unwrap();
+    drop(f);
+    assert!(store::read_manifest(&big).is_err());
+
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -137,8 +137,9 @@ check "now it is installed" has v1.2
 
 # v1.10 comes after v1.9.
 version 1.9; "$work/scripts/release.sh" v1.9 >/dev/null 2>&1; "$update" now >/dev/null
+mkdir -p "$HOME/.local/share/calamo-note-updates/busy"
 version 1.10; "$work/scripts/release.sh" v1.10 >/dev/null 2>&1; "$update" now >/dev/null
-check "1.10 comes after 1.9" has v1.10
+check "1.10 comes after 1.9 and recovers from a stale lock" has v1.10
 check "it is turned off" "$update" off
 check "it does not look by itself any more" sh -c '"$1" status | grep -q "itself: no"' - "$update"
 

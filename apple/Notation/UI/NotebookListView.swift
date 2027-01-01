@@ -912,7 +912,7 @@ struct NewNotebookSheet: View {
                                 .background(.white)
                                 .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
                         } else {
-                            CoverView(cover: cover.cover, title: name, photo: cover.photo, width: 120)
+                            CoverView(cover: cover.cover, title: name, photo: cover.photo.map(CoverPhoto.temporary), width: 120)
                         }
                     }
                     .frame(maxWidth: .infinity)

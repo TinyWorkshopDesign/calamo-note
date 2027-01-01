@@ -77,7 +77,11 @@ keep_tools() { # $1: the scripts folder they are taken from
 look() { # $1: "asked", or "alone" when the timer does
     [ -s "$home/signers" ] || fail "Turn it on first: scripts/update.sh on"
     if ! mkdir "$home/busy" 2>/dev/null; then
-        if kill -0 "$(cat "$home/busy/pid" 2>/dev/null || echo 0)" 2>/dev/null; then fail "Another update is going on."; fi
+        pid=$(cat "$home/busy/pid" 2>/dev/null || true)
+        case $pid in
+            ''|*[!0-9]*) ;;
+            *) if [ "$pid" -gt 0 ] && kill -0 "$pid" 2>/dev/null; then fail "Another update is going on."; fi ;;
+        esac
     fi
     echo $$ > "$home/busy/pid"
     trap 'rm -rf "$home/busy"' EXIT

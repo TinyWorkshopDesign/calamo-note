@@ -31,7 +31,7 @@ final class Thumbnails: @unchecked Sendable {
     func picture(_ nb: CoreNotebook, info: NotebookInfo, package: URL, width: Int = pixelWidth, allowFirstPage: Bool = true) -> (image: UIImage?, isCover: Bool, complete: Bool) {
         var complete = true
         if !info.cover.isFirstPage {
-            let photo = info.cover.asset.map { package.appendingPathComponent($0) }
+            let photo = info.cover.asset.map { CoverPhoto.asset($0, in: package) }
             let title = info.title.isEmpty ? loc("Untitled") : info.title
             if let cg = Covers.image(info.cover, title: title, notebook: info.id, photo: photo, width: width) {
                 return (UIImage(cgImage: cg, scale: 2, orientation: .up), true, true)

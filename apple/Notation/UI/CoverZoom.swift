@@ -6,7 +6,7 @@ struct ZoomedCover: Identifiable {
     var cover: CoverInfo
     var title: String
     var notebook: String?
-    var photo: URL?
+    var photo: CoverPhoto?
 
     /// Design and color, e.g. "Yagasuri · Indigo".
     var name: String {

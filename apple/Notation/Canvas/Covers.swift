@@ -8,6 +8,14 @@ import UIKit
 import AppKit
 #endif
 
+/// Where the picture of a photo cover comes from.
+enum CoverPhoto: Hashable, Sendable {
+    /// Stored inside a notebook package (`assets/<id>.jpg`).
+    case asset(String, in: URL)
+    /// Temporary file chosen before the cover is saved.
+    case temporary(URL)
+}
+
 /// Cover of a notebook as stored in its log. An empty design shows the first page.
 struct CoverInfo: Codable, Hashable {
     var design = ""
@@ -125,7 +133,7 @@ enum Covers {
 
     /// `notebook` varies the paper (nil: sample); `photo`: picture of a photo cover.
     /// nil if the design is not known or the picture is not there (yet). Thread safe.
-    static func image(_ cover: CoverInfo, title: String, notebook: String?, photo: URL? = nil, width: Int) -> CGImage? {
+    static func image(_ cover: CoverInfo, title: String, notebook: String?, photo: CoverPhoto? = nil, width: Int) -> CGImage? {
         guard !cover.isFirstPage else { return nil }
         let serif = motifs.contains(cover.design) || label(of: cover) == .slip || label(of: cover) == .plate || design(cover.design).map { $0.group != .simple } == true
         let layout = TitleLayout(title, cover: cover, serif: serif, width: CGFloat(width))
@@ -154,9 +162,9 @@ enum Covers {
     // MARK: - Photo
 
     /// The picture filling a cover, as opaque RGBA.
-    private static func picture(_ url: URL, width: Int) -> (data: [UInt8], width: Int, height: Int)? {
+    private static func picture(_ photo: CoverPhoto, width: Int) -> (data: [UInt8], width: Int, height: Int)? {
         let height = Int((CGFloat(width) / aspectRatio).rounded())
-        guard let image = decode(url, maxPixels: height * 2), let ctx = bitmap(width: width, height: height), let data = ctx.data else { return nil }
+        guard let image = decode(photo, maxPixels: height * 2), let ctx = bitmap(width: width, height: height), let data = ctx.data else { return nil }
         let scale = max(CGFloat(width) / CGFloat(image.width), CGFloat(height) / CGFloat(image.height))
         let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
         ctx.interpolationQuality = .high
@@ -165,12 +173,19 @@ enum Covers {
     }
 
     /// Upright, at most `maxPixels` on the long side.
-    private static func decode(_ url: URL, maxPixels: Int) -> CGImage? {
+    private static func decode(_ photo: CoverPhoto, maxPixels: Int) -> CGImage? {
         func read(_ file: URL) -> CGImageSource? { CGImageSourceCreateWithURL(file as CFURL, nil) }
-        let package = url.deletingLastPathComponent().deletingLastPathComponent()
-        let isInPackage = package.pathExtension == Core.packageExtension
-        let source = isInPackage ? PdfAssets.open("\(PdfAssets.directory)/\(url.lastPathComponent)", in: package, file: read,
-                                                  data: { CGImageSourceCreateWithData($0 as CFData, nil) }) : read(url)
+        let source: CGImageSource?
+        switch photo {
+        case .asset(let path, in: let package):
+            source = PdfAssets.open(path, in: package, file: read, data: { CGImageSourceCreateWithData($0 as CFData, nil) })
+        case .temporary(let url):
+            let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+            guard attrs?[.type] as? FileAttributeType == .typeRegular, parent == temp else { return nil }
+            source = read(url)
+        }
         guard let source else { return nil }
         return thumbnail(source, maxPixels: maxPixels)
     }
@@ -190,7 +205,7 @@ enum Covers {
             throw CoreError(message: loc("This picture could not be read."))
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("cover-\(UUID().uuidString).jpg")
-        try jpeg.write(to: url)
+        try jpeg.write(to: url, options: [.atomic, .completeFileProtection])
         return url
     }
 }

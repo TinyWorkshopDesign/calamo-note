@@ -111,7 +111,7 @@ struct CoverThumbnail: View {
                 .frame(width: width, height: width / Covers.aspectRatio)
         } else {
             CoverView(cover: info.cover, title: info.title.isEmpty ? loc("Untitled") : info.title, notebook: info.id,
-                      photo: info.cover.asset.map { session.url.appendingPathComponent($0) }, width: width)
+                      photo: info.cover.asset.map { .asset($0, in: session.url) }, width: width)
         }
     }
 }

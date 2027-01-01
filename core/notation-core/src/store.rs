@@ -73,8 +73,8 @@ pub fn write_manifest(dir: &Path, m: &Manifest) -> io::Result<()> {
 }
 
 pub fn read_manifest(dir: &Path) -> io::Result<Manifest> {
-    let text = fs::read_to_string(manifest_path(dir))?;
-    let m: Manifest = serde_json::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let bytes = read_regular_limited(&manifest_path(dir), MAX_META_BYTES, "manifest")?;
+    let m: Manifest = serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     if m.format != FORMAT_NAME {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "not a notation notebook"));
     }
@@ -104,14 +104,19 @@ pub fn device_of_log(name: &str) -> Option<&str> {
 /// aside. None if the directory is not there.
 pub(crate) fn log_files(ops_dir: &Path) -> io::Result<BTreeMap<String, Vec<PathBuf>>> {
     let mut out: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    ensure_real_dir(ops_dir)?;
     let entries = match fs::read_dir(ops_dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
         Err(e) => return Err(e),
     };
     for entry in entries {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
         if let Some(device) = path.file_name().and_then(|n| n.to_str()).and_then(device_of_log) {
+            if !entry.file_type()?.is_file() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "symlinks and special files are not allowed in notebooks"));
+            }
             out.entry(device.to_owned()).or_default().push(path);
         }
     }
@@ -123,16 +128,40 @@ pub(crate) fn log_files(ops_dir: &Path) -> io::Result<BTreeMap<String, Vec<PathB
 }
 
 pub(crate) const MAX_LOG_BYTES: u64 = 128 << 20;
+pub(crate) const MAX_META_BYTES: u64 = 1 << 20;
+
+/// Reject symlinks and special files where a package directory belongs.
+/// Missing directories are allowed so callers can create or skip them.
+pub(crate) fn ensure_real_dir(dir: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_dir() => Ok(()),
+        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "symlinks and special files are not allowed in notebooks")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Reads a regular file (never following symlinks) up to `max` bytes.
+pub(crate) fn read_regular_limited(path: &Path, max: u64, what: &str) -> io::Result<Vec<u8>> {
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "symlinks and special files are not allowed in notebooks"));
+    }
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "symlinks and special files are not allowed in notebooks"));
+    }
+    let too_large = || io::Error::new(io::ErrorKind::InvalidData, format!("{what} exceeds {} MiB", max >> 20));
+    if meta.len() > max { return Err(too_large()); }
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max { return Err(too_large()); }
+    Ok(bytes)
+}
 
 /// Bound allocation even if a sync provider grows the file during the read.
 pub(crate) fn log_bytes(path: &Path) -> io::Result<Vec<u8>> {
-    let file = File::open(path)?;
-    let too_large = || io::Error::new(io::ErrorKind::InvalidData, "log exceeds 128 MiB");
-    if file.metadata()?.len() > MAX_LOG_BYTES { return Err(too_large()); }
-    let mut bytes = Vec::new();
-    file.take(MAX_LOG_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_LOG_BYTES { return Err(too_large()); }
-    Ok(bytes)
+    read_regular_limited(path, MAX_LOG_BYTES, "log")
 }
 
 /// A log that was listed a moment ago; None if it was taken away meanwhile, as when a
@@ -253,8 +282,16 @@ pub(crate) fn append_lines(dir: &Path, device: &str, lines: &str) -> io::Result<
     if !is_valid_device_id(device) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid device id"));
     }
+    ensure_real_dir(dir)?;
     fs::create_dir_all(dir)?;
     let path = dir.join(format!("{device}.{LOG_EXTENSION}"));
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if !meta.file_type().is_file() => {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "symlinks and special files are not allowed in notebooks"));
+        }
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let mut f = OpenOptions::new().read(true).append(true).create(true).open(&path)?;
     let len = f.metadata()?.len();
     let mut last = [b'\n'];
