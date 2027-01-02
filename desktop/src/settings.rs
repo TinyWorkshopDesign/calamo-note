@@ -20,6 +20,7 @@ pub enum Screen {
     FolderFont,
     Icon,
     Theme,
+    Updates,
 }
 
 /// What the window shows: the list of settings, or one of them on top.
@@ -173,6 +174,7 @@ fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
             Some(Screen::FolderFont) => tr("Folder Font"),
             Some(Screen::Icon) => tr("App Icon"),
             Some(Screen::Theme) => tr("Theme"),
+            Some(Screen::Updates) => tr("Updates"),
         };
         ui.horizontal(|ui| {
             ui.set_height(38.0);
@@ -198,6 +200,7 @@ fn window(app: &mut App, ctx: &egui::Context, view: &mut View) -> bool {
             Some(Screen::FolderFont) => font_list(app, ui, view, true),
             Some(Screen::Icon) => icon_list(app, ui),
             Some(Screen::Theme) => themes(app, ui),
+            Some(Screen::Updates) => updates_screen(app, ui),
         });
     });
     let others = app.password_sheet.is_some() || app.unlock_sheet || app.moving_to.is_some() || app.copying.is_some();
@@ -257,6 +260,76 @@ fn main(app: &mut App, ui: &mut Ui, view: &mut View) {
             view.stack.push(Screen::FolderFont);
         }
     });
+    section(ui, None, None, |ui| {
+        let value = match &app.updates.available {
+            Some(rel) => tr_args("Version %@", &[&rel.version]),
+            None => crate::updates::CURRENT.to_owned(),
+        };
+        if row(ui, &tr("Updates"), &value, FontFamily::Proportional, true).clicked() {
+            view.stack.push(Screen::Updates);
+        }
+    });
+}
+
+/// Automatic and manual update checks.
+fn updates_screen(app: &mut App, ui: &mut Ui) {
+    let available = app.updates.available.clone();
+    let checking = app.updates.checking;
+    let error = app.updates.error.clone();
+    let checked = app.config.settings.updates.last_checked > 0;
+    section(ui, None, None, |ui| {
+        row(ui, &tr("Current Version"), crate::updates::CURRENT, FontFamily::Proportional, false);
+        ui.horizontal(|ui| {
+            ui.set_height(40.0);
+            ui.add_space(10.0);
+            ui.label(tr("Status"));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(10.0);
+                if checking {
+                    ui.label(tr("Checking…"));
+                    ui.spinner();
+                } else if let Some(rel) = &available {
+                    ui.label(RichText::new(tr_args("Version %@ is available", &[&rel.version])).color(accent()));
+                } else if let Some(err) = &error {
+                    ui.label(RichText::new(tr(err)).color(red()));
+                } else if checked {
+                    ui.label(RichText::new(tr("Up to date")).color(Color32::from_rgb(0x2E, 0x9E, 0x5B)));
+                } else {
+                    ui.label(RichText::new("—").weak());
+                }
+            });
+        });
+        if let Some(rel) = &available {
+            if action(ui, &tr("View Release"), true) {
+                crate::updates::open_release(&rel.url);
+            }
+        }
+        if action(ui, &tr("Check Now"), !checking) {
+            app.check_updates(true);
+        }
+    });
+    let note = tr("Checks GitHub once a day for a newer version. Only the version check uses the network; your notebooks stay on your devices.");
+    section(ui, None, Some(&note), |ui| {
+        toggle_row(ui, &tr("Check Automatically"), &mut app.config.settings.updates.automatic);
+    });
+}
+
+fn toggle_row(ui: &mut Ui, name: &str, on: &mut bool) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, crate::theme::CORNER, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
+    }
+    if response.clicked() {
+        *on = !*on;
+    }
+    let text = ui.visuals().text_color();
+    ui.painter().text(rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(15.0), text);
+    let track = Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(36.0, 20.0));
+    let t = ui.ctx().animate_bool(response.id, *on);
+    let off = ui.visuals().widgets.inactive.bg_fill;
+    ui.painter().rect_filled(track, 10.0, egui::lerp(egui::Rgba::from(off)..=egui::Rgba::from(accent()), t));
+    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 10.0..=track.right() - 10.0, t), track.center().y), 8.0, Color32::WHITE);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, name));
 }
 
 /// The themes, each in its own colors.

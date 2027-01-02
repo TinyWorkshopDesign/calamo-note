@@ -14,12 +14,18 @@ It needs Rust (1.92 or later), and a C compiler for linking: on Arch Linux
 
 ## Updates
 
+The app checks GitHub Releases once a day for a newer version (enabled by default; can be
+turned off or triggered manually in Settings › Updates) and shows a dismissible banner in
+the library when one is available. Only the version check uses the network; your notebooks
+never leave your devices.
+
+For automatic local rebuilds and installation:
+
     scripts/update.sh on
 
 From then on a timer of systemd looks every three hours for a newer version, builds it
 here and installs it as `install.sh` does; what is open goes on with the old one until it
-is closed. `now` looks at once, `off` stops it, `status` says how it is. The app itself
-never uses the network: the script does, and only to ask GitHub for the versions.
+is closed. `now` looks at once, `off` stops it, `status` says how it is.
 
 Only tags signed with the release key are taken. `scripts/release.sh` makes the key, once,
 and then publishes a version; the key is on the computer of who publishes, not on GitHub.
@@ -186,6 +192,7 @@ computer writes. On another computer, told by `/etc/machine-id`, copied settings
 | `dialogs.rs` | sheets over the list: new notebook, cover, folder, questions |
 | `secure.rs` | the password of secure notes, unlocking and locking |
 | `settings.rs` | the window of the settings, and the questions it asks |
+| `updates.rs` | in-app update check against GitHub Releases |
 | `covers.rs` | covers in the list, with their titles, and pages for the search and to go on |
 | `cover_art.rs` | covers with a motif when small, and the winch of the theme Leonardo |
 | `home.rs` | the page to go on with, and the search of all notebooks |

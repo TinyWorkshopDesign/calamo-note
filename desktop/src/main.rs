@@ -39,6 +39,7 @@ mod theme;
 mod thumbs;
 mod tools;
 mod ui;
+mod updates;
 mod window;
 mod written;
 

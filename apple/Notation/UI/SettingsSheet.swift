@@ -2,9 +2,10 @@ import SwiftUI
 
 /// Options of the app, from the notebook list.
 struct SettingsSheet: View {
-    enum Screen: String, Hashable { case library, secure, assistants, theme, interfaceFont, folderFont, icon }
+    enum Screen: String, Hashable { case library, secure, assistants, theme, interfaceFont, folderFont, icon, updates }
 
     @EnvironmentObject private var store: NotebookStore
+    @ObservedObject private var updates = UpdateChecker.shared
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppFonts.interfaceKey) private var interface = AppFont.system
     @AppStorage(AppFonts.foldersKey) private var folders = AppFont.sameAsInterface
@@ -57,6 +58,17 @@ struct SettingsSheet: View {
                         }
                     }
                 }
+                Section {
+                    NavigationLink(value: Screen.updates) {
+                        LabeledContent("Updates") {
+                            if let available = updates.available {
+                                Text("Version \(available.version)").foregroundStyle(.tint)
+                            } else {
+                                Text(UpdateChecker.currentVersion).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
             }
             .navigationTitle("Settings")
             .barTitleFont()
@@ -71,6 +83,7 @@ struct SettingsSheet: View {
                 case .interfaceFont: FontChooser(title: loc("Interface Font"), selection: $interface)
                 case .folderFont: FontChooser(title: loc("Folder Font"), selection: $folders, inherits: interface)
                 case .icon: AppIconView()
+                case .updates: UpdateSettingsView()
                 }
             }
         }

@@ -274,6 +274,9 @@ fn items(app: &mut App, ui: &mut Ui, wide: bool, place: Place) {
         ui.add_space(6.0);
         let in_folder = matches!(place, Place::Folder(_));
         if place == Place::Main && app.selection.is_none() {
+            if let Some(release) = app.updates.banner(&app.config.settings.updates.dismissed).cloned() {
+                update_banner(app, ui, &release);
+            }
             crate::home::resume(app, ui);
         }
         if !folders.is_empty() {
@@ -296,6 +299,38 @@ fn items(app: &mut App, ui: &mut Ui, wide: bool, place: Place) {
         let items: Vec<Item> = notebooks.into_iter().map(Item::Notebook).collect();
         grid(app, ui, &items, Kind::Normal);
     });
+}
+
+/// Discreet banner shown in the main library when a newer release is available.
+fn update_banner(app: &mut App, ui: &mut Ui, release: &crate::updates::Release) {
+    let mut dismiss = false;
+    Frame::new()
+        .fill(theme::now().card)
+        .stroke((1.0, theme::now().border))
+        .corner_radius(theme::BIG_CORNER)
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                icons::draw(ui.painter(), rect, Icon::Down, accent());
+                ui.add_space(6.0);
+                ui.label(RichText::new(tr_args("Version %@ is available", &[&release.version])).size(14.0).family(crate::fonts::bold()));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if icon_button(ui, Icon::Close, &tr("Close"), true, false).clicked() {
+                        dismiss = true;
+                    }
+                    let button = egui::Button::new(RichText::new(tr("View Release")).color(on_accent())).fill(accent());
+                    if ui.add(button).clicked() {
+                        crate::updates::open_release(&release.url);
+                    }
+                });
+            });
+        });
+    ui.add_space(12.0);
+    if dismiss {
+        app.dismiss_update_banner();
+    }
 }
 
 /// The path of a folder, each step leading back to it.

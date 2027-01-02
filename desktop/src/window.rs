@@ -139,6 +139,9 @@ impl Shell {
         let mut app = App::new(gfx, settings, move || proxy.wake_up())?;
         app.follow_desktop();
         app.gives_icon = self.is_installed;
+        if self.is_installed {
+            app.check_updates_if_needed();
+        }
         if let Some(path) = self.open.take() {
             app.open(&path);
         }

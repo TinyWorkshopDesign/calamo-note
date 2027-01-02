@@ -11,8 +11,9 @@ Your notebooks are files in a folder of yours. No account, no server, no trackin
 
 ## Your notes stay yours
 
-- **They are on your devices.** There is no account to make and no server of ours. The app
-  works offline and sends nothing anywhere.
+- **They are on your devices.** There is no account to make and no server of ours. Your
+  notebooks stay offline and are never sent anywhere. By default the app checks GitHub once
+  a day for newer versions; you can turn this off in Settings › Updates.
 - **They are plain files.** A notebook is a folder with a [documented format](docs/file-format.md):
   text logs that are only ever added to, with the PDFs you imported beside them. You can copy
   them, back them up and read them without this app.

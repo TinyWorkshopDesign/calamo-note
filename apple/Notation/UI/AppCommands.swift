@@ -4,7 +4,7 @@ import SwiftUI
 /// Carries what is chosen in the menu bar, or with the keys, to the screen shown.
 @MainActor
 final class AppActions: ObservableObject {
-    enum Library { case newNotebook, importPDF, newFolder, find, settings, closeSheets }
+    enum Library { case newNotebook, importPDF, newFolder, find, settings, updates, closeSheets }
     enum Notebook: Equatable {
         case undo, redo, close, find, addPage, allPages, pagesRail, cover, importPDF, exportPDF, zoomIn, zoomOut, fitWidth, ruler, dock(DockEdge)
     }
@@ -62,6 +62,8 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { actions.library.send(.settings) }
                 .keyboardShortcut(",")
+                .disabled(inNotebook || !actions.hasWindow)
+            Button("Check for Updates…") { actions.library.send(.updates) }
                 .disabled(inNotebook || !actions.hasWindow)
         }
         CommandGroup(replacing: .newItem) {

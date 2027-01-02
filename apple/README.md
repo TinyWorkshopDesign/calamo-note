@@ -41,6 +41,7 @@ the app forwards Pencil samples to it and draws the triangle meshes it returns.
 | `Notation/Canvas/Exporter.swift` | pages as PDF or PNG |
 | `QuickLook/` | the extensions that draw icons and previews of notebooks in Finder and Files |
 | `Notation/UI/Theme.swift` | the themes and their colors, and the choice of one |
+| `Notation/UI/Updates.swift` | in-app update check against GitHub Releases, banner and settings screen |
 | `Notation/UI/ToolDock.swift`, `Notation/UI/ToolPicker.swift` | the bar of the tools, that attaches to the four sides; the choice made by holding one |
 | `Notation/UI/PagesRail.swift`, `Notation/UI/CoverEditor.swift` | the cover and the pages beside the canvas, and the cover being changed |
 | `Notation/UI/LastPages.swift` | the page to go on writing from, and the pictures of pages in the library |
@@ -301,6 +302,11 @@ from builds with another signature.
 
 ### Updates on the Mac
 
+The app checks GitHub Releases once a day for a newer version (enabled by default; can be
+turned off or triggered manually in Settings › Updates, or from the menu bar with
+*Check for Updates…*). When a newer release is published, a dismissible banner appears in
+the library with a link to the release page.
+
 `NOTATION_TEAM=<team> scripts/install-mac.sh` does the build above and puts it in
 Applications, if macOS lets its service start: if not, the copy that is there stays. Then `scripts/update.sh on` keeps it up to date: a launch agent looks every
 three hours for a newer version signed with the release key, builds it here and puts it in
@@ -424,7 +430,7 @@ An invalid name selects a fresh temporary namespace for the run.
 | `-showNew YES` | open the sheet for a new notebook |
 | `-showCover <title>` | open the cover of the notebook with that title |
 | `-coverDemo YES` | make a folder with a notebook for every cover design |
-| `-showSettings <screen>` | open the settings: `main`, `library`, `secure`, `assistants`, `theme`, `interfaceFont`, `folderFont` or `icon` |
+| `-showSettings <screen>` | open the settings: `main`, `library`, `secure`, `assistants`, `theme`, `interfaceFont`, `folderFont`, `icon` or `updates` |
 | `-font.interface <font>`, `-font.folders <font>` | use a font, e.g. `rounded`, `serif`, `"Avenir Next"` (`interface` for folders: the same) |
 | `-showIcons YES` | open the choice of the app icon |
 | `-testIcon <asset>` | take that icon, e.g. `IconAnime` (`AppIcon` is the default) |
