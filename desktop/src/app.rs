@@ -174,6 +174,9 @@ pub struct App {
     pub working: Option<&'static str>,
     /// The thread of imported documents.
     pub documents: (Sender<crate::pdf::Job>, Receiver<crate::pdf::Done>),
+    /// In-app update check state and channel.
+    pub updates: crate::updates::State,
+    update_checks: (Sender<crate::updates::Outcome>, Receiver<crate::updates::Outcome>),
     wake: Arc<dyn Fn() + Send + Sync>,
     /// When the window was left, for secure notes to lock.
     left_at: Option<f64>,
@@ -242,6 +245,8 @@ impl App {
             files: std::sync::mpsc::channel(),
             working: None,
             documents,
+            updates: Default::default(),
+            update_checks: std::sync::mpsc::channel(),
             ctx,
             renderer,
             under_renderer,
@@ -468,6 +473,53 @@ impl App {
         self.left_at = if focused { None } else { Some(self.time) };
         if let Some((ask, _)) = self.follower.as_ref().filter(|_| focused) {
             let _ = ask.send(());
+        }
+        if focused && self.gives_icon {
+            self.check_updates_if_needed();
+        }
+    }
+
+    // MARK: - Updates
+
+    pub fn check_updates_if_needed(&mut self) {
+        let u = &self.config.settings.updates;
+        if crate::updates::is_due(u.automatic, u.last_checked, crate::updates::now_unix()) {
+            self.check_updates(false);
+        }
+    }
+
+    pub fn check_updates(&mut self, manual: bool) {
+        if self.updates.checking {
+            return;
+        }
+        self.updates.checking = true;
+        if manual {
+            self.updates.error = None;
+        }
+        crate::updates::spawn_check(manual, self.update_checks.0.clone(), self.wake.clone());
+    }
+
+    pub fn dismiss_update_banner(&mut self) {
+        if let Some(rel) = &self.updates.available {
+            self.config.settings.updates.dismissed = rel.tag.clone();
+        }
+    }
+
+    fn take_updates(&mut self) {
+        while let Ok(outcome) = self.update_checks.1.try_recv() {
+            self.updates.checking = false;
+            match outcome.result {
+                Ok(release) => {
+                    self.config.settings.updates.last_checked = outcome.checked_at;
+                    self.updates.available = release;
+                    self.updates.error = None;
+                }
+                Err(_) => {
+                    if outcome.manual {
+                        self.updates.error = Some("Could not check for updates.".into());
+                    }
+                }
+            }
         }
     }
 
@@ -1450,6 +1502,7 @@ impl App {
         self.take_news();
         self.take_documents();
         self.take_found();
+        self.take_updates();
         while let Ok(chosen) = self.files.1.try_recv() {
             self.chosen_file(chosen);
         }

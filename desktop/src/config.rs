@@ -21,6 +21,7 @@ pub struct Settings {
     pub fonts: Fonts,
     pub look: Look,
     pub secure: Secure,
+    pub updates: Updates,
     pub list: List,
     pub desk: Desk,
 }
@@ -169,6 +170,25 @@ impl Default for Secure {
     /// As on the Mac: another app is often used beside the note that is open.
     fn default() -> Secure {
         Secure { vault: None, auto_lock: 300 }
+    }
+}
+
+/// Automatic and manual update check preferences.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Updates {
+    /// Checks GitHub once a day for a newer version.
+    pub automatic: bool,
+    /// Unix timestamp (seconds) of the last successful check; 0 until checked.
+    pub last_checked: u64,
+    /// Release tag whose banner was dismissed in the library.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dismissed: String,
+}
+
+impl Default for Updates {
+    fn default() -> Updates {
+        Updates { automatic: true, last_checked: 0, dismissed: String::new() }
     }
 }
 

@@ -69,12 +69,15 @@ struct NotebookListView: View {
     @State private var choosingLibrary = false
     #if DEBUG
     @State private var showingSettings = UserDefaults.standard.bool(forKey: "showIcons") || UserDefaults.standard.string(forKey: "showSettings") != nil
+    @State private var settingsRoute: SettingsSheet.Screen? = NotebookListView.settingsScreen
     #else
     @State private var showingSettings = false
+    @State private var settingsRoute: SettingsSheet.Screen?
     #endif
 
     @StateObject private var search = LibrarySearch()
     @ObservedObject private var actions = AppActions.shared
+    @ObservedObject private var updates = UpdateChecker.shared
     /// Not under another screen of the navigation.
     @State private var isShown = false
     #if DEBUG
@@ -147,7 +150,13 @@ struct NotebookListView: View {
             case .importPDF: importing = true
             case .newFolder: if canAddFolder { askFolder() }
             case .find: searchShown = true
-            case .settings: showingSettings = true
+            case .settings:
+                settingsRoute = nil
+                showingSettings = true
+            case .updates:
+                settingsRoute = .updates
+                showingSettings = true
+                UpdateChecker.shared.check(manual: true)
             case .closeSheets:
                 (creating, importing, scanning, showingSettings, choosingLibrary) = (false, false, false, false, false)
                 (renameTarget, coverTarget, folderEdit, deletedFolders, toProtect, unprotecting) = (nil, nil, nil, nil, [], nil)
@@ -238,7 +247,7 @@ struct NotebookListView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
         }
-        .sheet(isPresented: $showingSettings) { SettingsSheet(screen: Self.settingsScreen) }
+        .sheet(isPresented: $showingSettings) { SettingsSheet(screen: settingsRoute) }
         .sheet(isPresented: $choosingLibrary) { SettingsSheet(screen: .library) }
         .sheet(isPresented: $creating) {
             NewNotebookSheet { title, template, cover in
@@ -271,6 +280,11 @@ struct NotebookListView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 28)
                     .padding(.vertical, 4)
+            }
+            if place == .main, selection == nil, let release = updates.bannerAvailable {
+                UpdateBanner(release: release) { updates.dismissBanner() }
+                    .padding(.horizontal, isPhone ? 20 : 28)
+                    .padding(.top, 4)
             }
             if place == .main, selection == nil, let last = store.recents.first(where: { !$0.isSecure && !$0.info.pages.isEmpty }) {
                 ResumeCard(notebook: last) { openFound(last.url, FoundText(query: "", pageID: $0, hit: "")) }
@@ -595,7 +609,10 @@ struct NotebookListView: View {
     }
 
     private var settingsButton: some View {
-        Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+        Button {
+            settingsRoute = nil
+            showingSettings = true
+        } label: { Label("Settings", systemImage: "gearshape") }
     }
 
     private var selectButton: some View {

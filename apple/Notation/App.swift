@@ -41,9 +41,11 @@ struct NotationApp: App {
                     SearchService.shared.appStarted()
                     AssistantServer.shared.update()
                     #endif
+                    UpdateChecker.shared.checkIfNeeded()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                     Task.detached(priority: .utility) { BiometricKey.refreshName() }
+                    UpdateChecker.shared.checkIfNeeded()
                 }
         }
         .commands { AppCommands(actions: .shared) }
@@ -97,7 +99,7 @@ extension NotebookSession: Identifiable {}
 ///   -showNew YES      open the sheet for a new notebook
 ///   -folderDemo YES   make some folders with colors and symbols
 ///   -coverDemo YES    make a folder with a notebook for every cover design
-///   -showSettings <screen>  open the settings: main, library, secure, assistants, theme, interfaceFont, folderFont or icon
+///   -showSettings <screen>  open the settings: main, library, secure, assistants, theme, interfaceFont, folderFont, icon or updates
 ///   -notation.theme <theme>  e.g. leonardo, gruvbox or tokyoNight
 ///   -font.interface <font>, -font.folders <font>  e.g. rounded, serif, "Avenir Next"
 ///   -showIcons YES   open the choice of the app icon
